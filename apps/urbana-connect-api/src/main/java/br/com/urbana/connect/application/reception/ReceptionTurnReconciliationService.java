@@ -203,6 +203,10 @@ public final class ReceptionTurnReconciliationService {
                     "O pagamento está preparado. Esta etapa da POC é uma simulação: considere 1 serviço para "
                             + "cada ambiente contratado e envie o comprovante por aqui.",
                     AgentNextAction.AWAIT_PAYMENT_PROOF);
+            case AWAITING_PROVIDER -> new AgentOutput(
+                    "O Pix já foi gerado. A confirmação é automática; o briefing será liberado após o "
+                            + "pagamento integral da cobrança.",
+                    AgentNextAction.AWAIT_PAYMENT_CONFIRMATION);
             case NOT_STARTED, REJECTED -> new AgentOutput(
                     conversation.paymentStatus() == br.com.urbana.connect.domain.reception.model.PaymentStatus.NOT_STARTED
                             ? "Para continuar, escolha uma forma de pagamento: PIX ou cartão de crédito."

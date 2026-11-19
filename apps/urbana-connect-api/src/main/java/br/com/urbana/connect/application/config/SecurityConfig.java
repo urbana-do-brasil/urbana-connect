@@ -15,16 +15,23 @@ public class SecurityConfig {
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http,
-            @Value("${hermes.poc.enabled:false}") boolean pocEnabled) throws Exception {
+            @Value("${hermes.poc.enabled:false}") boolean pocEnabled,
+            @Value("${urbana.payments.poc-api.enabled:false}") boolean paymentsPocEnabled) throws Exception {
         http
             .csrf(AbstractHttpConfigurer::disable)
             .authorizeHttpRequests(auth -> {
                 auth.requestMatchers("/api/v1/health", "/api/v1/readiness", "/api/webhook", "/actuator/**").permitAll();
+                // Provider and briefing endpoints perform their own token/gate
+                // checks; the controllers are only present when the feature is enabled.
+                auth.requestMatchers("/api/payments/asaas/webhook", "/briefing/**").permitAll();
                 // The controller performs the bearer-token check; only its
                 // intended HTTP method is reachable anonymously.
                 auth.requestMatchers(HttpMethod.POST, "/internal/poc/domain-tools/**").permitAll();
                 if (pocEnabled) {
                     auth.requestMatchers("/api/poc/conversations/**").permitAll();
+                }
+                if (paymentsPocEnabled) {
+                    auth.requestMatchers("/api/poc/payments/**").permitAll();
                 }
                 auth.anyRequest().authenticated();
             });

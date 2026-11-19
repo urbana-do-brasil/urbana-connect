@@ -46,6 +46,11 @@ public final class AgentOutputReconciler {
                     throw new ReconciliationException("payment proof cannot be awaited before payment preparation");
                 }
             }
+            case AWAIT_PAYMENT_CONFIRMATION -> {
+                if (conversation.paymentStatus() != PaymentStatus.AWAITING_PROVIDER) {
+                    throw new ReconciliationException("provider confirmation cannot be awaited before a Pix charge");
+                }
+            }
             case AWAIT_PAYMENT_APPROVAL -> {
                 if (conversation.paymentStatus() != PaymentStatus.PROOF_RECEIVED) {
                     throw new ReconciliationException("payment approval cannot be awaited without proof");
@@ -63,6 +68,8 @@ public final class AgentOutputReconciler {
         return switch (conversation.paymentStatus()) {
             case PREPARED -> output.nextAction() == AgentNextAction.AWAIT_PAYMENT_PROOF
                     ? output : new AgentOutput(output.message(), AgentNextAction.AWAIT_PAYMENT_PROOF);
+            case AWAITING_PROVIDER -> output.nextAction() == AgentNextAction.AWAIT_PAYMENT_CONFIRMATION
+                    ? output : new AgentOutput(output.message(), AgentNextAction.AWAIT_PAYMENT_CONFIRMATION);
             case PROOF_RECEIVED -> output.nextAction() == AgentNextAction.AWAIT_PAYMENT_APPROVAL
                     ? output : new AgentOutput(output.message(), AgentNextAction.AWAIT_PAYMENT_APPROVAL);
             default -> output;

@@ -1,0 +1,203 @@
+package br.com.urbana.connect.domain.payment.model;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.Objects;
+
+/**
+ * One server-owned Pix charge. A charge is current while it is the only
+ * charge for a contracting unit; a new terms acceptance supersedes it.
+ */
+public record PaymentCharge(
+        String id,
+        String provider,
+        String providerChargeId,
+        String conversationId,
+        String contactId,
+        String contractingUnitId,
+        String serviceType,
+        String termsPresentationId,
+        String termsResource,
+        BigDecimal expectedAmount,
+        String billingType,
+        PaymentChargeStatus status,
+        boolean current,
+        String externalReference,
+        String idempotencyKey,
+        String invoiceUrl,
+        String pixPayload,
+        String pixEncodedImage,
+        Instant pixExpiresAt,
+        String providerStatus,
+        String briefingTokenHash,
+        boolean requiresHumanReview,
+        String reviewReason,
+        String supersededByChargeId,
+        Instant createdAt,
+        Instant updatedAt,
+        Instant releasedAt,
+        long version) {
+
+    public PaymentCharge {
+        id = require(id, "id");
+        provider = require(provider, "provider");
+        conversationId = require(conversationId, "conversationId");
+        contactId = require(contactId, "contactId");
+        contractingUnitId = require(contractingUnitId, "contractingUnitId");
+        serviceType = require(serviceType, "serviceType");
+        termsPresentationId = require(termsPresentationId, "termsPresentationId");
+        termsResource = require(termsResource, "termsResource");
+        expectedAmount = Objects.requireNonNull(expectedAmount, "expectedAmount");
+        if (expectedAmount.signum() <= 0) {
+            throw new IllegalArgumentException("expectedAmount must be positive");
+        }
+        billingType = require(billingType, "billingType");
+        status = Objects.requireNonNull(status, "status");
+        externalReference = require(externalReference, "externalReference");
+        idempotencyKey = require(idempotencyKey, "idempotencyKey");
+        briefingTokenHash = require(briefingTokenHash, "briefingTokenHash");
+        createdAt = Objects.requireNonNull(createdAt, "createdAt");
+        updatedAt = Objects.requireNonNull(updatedAt, "updatedAt");
+        if (version < 0) {
+            throw new IllegalArgumentException("version must be non-negative");
+        }
+        if (status == PaymentChargeStatus.RELEASED && releasedAt == null) {
+            throw new IllegalArgumentException("released charge must carry releasedAt");
+        }
+    }
+
+    public static PaymentCharge pendingCreation(String id, String conversationId, String contactId,
+                                                String contractingUnitId, String serviceType,
+                                                String termsPresentationId, String termsResource,
+                                                BigDecimal amount, String briefingTokenHash,
+                                                String idempotencyKey, Instant now) {
+        return pendingCreation(id, conversationId, contactId, contractingUnitId, serviceType,
+                termsPresentationId, termsResource, amount, briefingTokenHash, idempotencyKey, true, now);
+    }
+
+    public static PaymentCharge pendingCreation(String id, String conversationId, String contactId,
+                                                String contractingUnitId, String serviceType,
+                                                String termsPresentationId, String termsResource,
+                                                BigDecimal amount, String briefingTokenHash,
+                                                String idempotencyKey, boolean current, Instant now) {
+        return new PaymentCharge(id, "ASAAS", null, conversationId, contactId, contractingUnitId,
+                serviceType, termsPresentationId, termsResource, amount, "PIX",
+                PaymentChargeStatus.PENDING_CREATION, current, id, idempotencyKey, null, null,
+                null, null, "PENDING", briefingTokenHash, false, null, null, now, now, null, 0);
+    }
+
+    public PaymentCharge activate(AsaasPixCharge providerCharge, Instant now) {
+        if (status != PaymentChargeStatus.PENDING_CREATION) {
+            throw new IllegalStateException("only a pending charge can be activated");
+        }
+        Objects.requireNonNull(providerCharge, "providerCharge");
+        return new PaymentCharge(id, provider, providerCharge.providerChargeId(), conversationId, contactId,
+                contractingUnitId, serviceType, termsPresentationId, termsResource, expectedAmount, billingType,
+                PaymentChargeStatus.AWAITING_PAYMENT, current, externalReference, idempotencyKey,
+                providerCharge.invoiceUrl(), providerCharge.pixPayload(), providerCharge.pixEncodedImage(),
+                providerCharge.pixExpiresAt(), providerCharge.providerStatus(), briefingTokenHash,
+                requiresHumanReview, reviewReason, supersededByChargeId, createdAt, now, releasedAt, version + 1);
+    }
+
+    public PaymentCharge failCreation(String reason, Instant now) {
+        if (status != PaymentChargeStatus.PENDING_CREATION) {
+            return this;
+        }
+        return new PaymentCharge(id, provider, providerChargeId, conversationId, contactId, contractingUnitId,
+                serviceType, termsPresentationId, termsResource, expectedAmount, billingType,
+                PaymentChargeStatus.CREATION_FAILED, current, externalReference, idempotencyKey, invoiceUrl,
+                pixPayload, pixEncodedImage, pixExpiresAt, providerStatus, briefingTokenHash,
+                requiresHumanReview, reason, supersededByChargeId, createdAt, now, releasedAt, version + 1);
+    }
+
+    public PaymentCharge supersede(String nextChargeId, Instant now) {
+        if (status == PaymentChargeStatus.RELEASED) {
+            throw new IllegalStateException("a released charge cannot be superseded");
+        }
+        require(nextChargeId, "nextChargeId");
+        return new PaymentCharge(id, provider, providerChargeId, conversationId, contactId, contractingUnitId,
+                serviceType, termsPresentationId, termsResource, expectedAmount, billingType,
+                PaymentChargeStatus.SUPERSEDED, false, externalReference, idempotencyKey, invoiceUrl,
+                pixPayload, pixEncodedImage, pixExpiresAt, providerStatus, briefingTokenHash,
+                requiresHumanReview, reviewReason, nextChargeId, createdAt, now, releasedAt, version + 1);
+    }
+
+    public PaymentCharge markPaidOnSuperseded(String providerStatus, Instant now) {
+        if (status != PaymentChargeStatus.SUPERSEDED && status != PaymentChargeStatus.PAID_ON_SUPERSEDED) {
+            throw new IllegalStateException("only a superseded charge can record a late payment");
+        }
+        return new PaymentCharge(id, provider, providerChargeId, conversationId, contactId, contractingUnitId,
+                serviceType, termsPresentationId, termsResource, expectedAmount, billingType,
+                PaymentChargeStatus.PAID_ON_SUPERSEDED, false, externalReference, idempotencyKey, invoiceUrl,
+                pixPayload, pixEncodedImage, pixExpiresAt, providerStatus, briefingTokenHash, true,
+                "PAYMENT_ON_SUPERSEDED_CHARGE", supersededByChargeId, createdAt, now, releasedAt, version + 1);
+    }
+
+    public PaymentCharge markReview(String reason, String providerStatus, Instant now) {
+        if (status == PaymentChargeStatus.RELEASED) {
+            return this;
+        }
+        return new PaymentCharge(id, provider, providerChargeId, conversationId, contactId, contractingUnitId,
+                serviceType, termsPresentationId, termsResource, expectedAmount, billingType,
+                PaymentChargeStatus.PAID_REVIEW_REQUIRED, current, externalReference, idempotencyKey, invoiceUrl,
+                pixPayload, pixEncodedImage, pixExpiresAt, providerStatus, briefingTokenHash, true,
+                require(reason, "reason"), supersededByChargeId, createdAt, now, releasedAt, version + 1);
+    }
+
+    public PaymentCharge recordProviderStatus(String providerStatus, Instant now) {
+        if (status != PaymentChargeStatus.AWAITING_PAYMENT) {
+            return this;
+        }
+        return new PaymentCharge(id, provider, providerChargeId, conversationId, contactId, contractingUnitId,
+                serviceType, termsPresentationId, termsResource, expectedAmount, billingType, status, current,
+                externalReference, idempotencyKey, invoiceUrl, pixPayload, pixEncodedImage, pixExpiresAt,
+                providerStatus, briefingTokenHash, requiresHumanReview, reviewReason, supersededByChargeId,
+                createdAt, now, releasedAt, version + 1);
+    }
+
+    public PaymentCharge release(String providerStatus, Instant now) {
+        if (status != PaymentChargeStatus.AWAITING_PAYMENT || !current) {
+            throw new IllegalStateException("only the current awaiting charge can be released");
+        }
+        return new PaymentCharge(id, provider, providerChargeId, conversationId, contactId, contractingUnitId,
+                serviceType, termsPresentationId, termsResource, expectedAmount, billingType,
+                PaymentChargeStatus.RELEASED, current, externalReference, idempotencyKey, invoiceUrl,
+                pixPayload, pixEncodedImage, pixExpiresAt, providerStatus, briefingTokenHash, false, null,
+                supersededByChargeId, createdAt, now, now, version + 1);
+    }
+
+    public PaymentCharge makeCurrent(Instant now) {
+        if (status != PaymentChargeStatus.AWAITING_PAYMENT || current) {
+            throw new IllegalStateException("only an awaiting replacement charge can become current");
+        }
+        return new PaymentCharge(id, provider, providerChargeId, conversationId, contactId, contractingUnitId,
+                serviceType, termsPresentationId, termsResource, expectedAmount, billingType, status, true,
+                externalReference, idempotencyKey, invoiceUrl, pixPayload, pixEncodedImage, pixExpiresAt,
+                providerStatus, briefingTokenHash, requiresHumanReview, reviewReason, supersededByChargeId,
+                createdAt, now, releasedAt, version + 1);
+    }
+
+    public boolean released() {
+        return status == PaymentChargeStatus.RELEASED;
+    }
+
+    public boolean awaitingPayment() {
+        return status == PaymentChargeStatus.AWAITING_PAYMENT && current;
+    }
+
+    public boolean sameTerms(String presentationId, String resource) {
+        return Objects.equals(termsPresentationId, presentationId)
+                && Objects.equals(termsResource, resource);
+    }
+
+    public boolean matchesAcceptedAmount(BigDecimal providerValue) {
+        return providerValue != null && expectedAmount.compareTo(providerValue) == 0;
+    }
+
+    private static String require(String value, String field) {
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException(field + " must not be blank");
+        }
+        return value;
+    }
+}

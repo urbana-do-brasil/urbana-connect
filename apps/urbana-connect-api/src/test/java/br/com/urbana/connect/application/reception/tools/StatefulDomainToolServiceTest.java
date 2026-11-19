@@ -1,6 +1,9 @@
 package br.com.urbana.connect.application.reception.tools;
 
+import br.com.urbana.connect.application.payment.PixCheckoutResult;
+import br.com.urbana.connect.application.payment.PixCheckoutService;
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
+import br.com.urbana.connect.domain.payment.model.PaymentProviderUnavailableException;
 import br.com.urbana.connect.domain.reception.model.ActiveTurnLease;
 import br.com.urbana.connect.domain.reception.model.ActiveTurnLeaseStatus;
 import br.com.urbana.connect.domain.reception.model.CustomerFact;
@@ -27,6 +30,7 @@ import br.com.urbana.connect.domain.reception.port.out.TermsConsentAuditGateway;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -37,9 +41,13 @@ import java.util.Collection;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class StatefulDomainToolServiceTest {
     private static final Instant NOW = Instant.parse("2026-08-05T12:00:00Z");
@@ -924,6 +932,55 @@ class StatefulDomainToolServiceTest {
 
         assertThat(result).containsEntry("status", "PRESENTED");
         assertThat(conversations.value.termsStatus()).isEqualTo(TermsStatus.PRESENTED);
+    }
+
+    @Test
+    void delegatesPixPreparationToTheServerOwnedCheckoutAndAwaitsProviderConfirmation() {
+        CommercialPolicyService policy = new CommercialPolicyService();
+        MemoryConversation conversations = new MemoryConversation();
+        AuditedAcceptance audited = auditedAccepted(policy, conversations, "contact-1");
+        StatefulDomainToolService tools = new StatefulDomainToolService(policy, conversations,
+                new MemoryFacts(), new MemoryTranscript());
+        tools.setTermsAcceptanceUseCase(audited.useCase());
+        PixCheckoutService checkout = mock(PixCheckoutService.class);
+        when(checkout.enabled()).thenReturn(true);
+        when(checkout.createOrResume(any(ReceptionConversation.class), eq("PIX"), any(Instant.class)))
+                .thenReturn(new PixCheckoutResult("charge-1", "pay_1", "AWAITING_PAYMENT",
+                        new BigDecimal("400.00"), "https://sandbox.asaas.com/i/pay_1", "PIX-COPY-PASTE",
+                        NOW.plusSeconds(3600), null, false, false));
+        tools.setPixCheckoutService(checkout);
+
+        Map<String, Object> result = tools.execute(DomainToolName.PREPARE_PAYMENT, "contact-1",
+                Map.of("serviceType", "DECOR", "method", "PIX"), context("message-pix"));
+
+        assertThat(result).containsEntry("status", "AWAITING_PAYMENT")
+                .containsEntry("nextAction", "AWAIT_PAYMENT_CONFIRMATION")
+                .containsEntry("pixPayload", "PIX-COPY-PASTE")
+                .containsEntry("amount", "400.00")
+                .doesNotContainKey("instruction");
+        verify(checkout).createOrResume(any(ReceptionConversation.class), eq("PIX"), any(Instant.class));
+    }
+
+    @Test
+    void mapsAnUnavailablePixProviderToASafeCommercialRejection() {
+        CommercialPolicyService policy = new CommercialPolicyService();
+        MemoryConversation conversations = new MemoryConversation();
+        AuditedAcceptance audited = auditedAccepted(policy, conversations, "contact-1");
+        StatefulDomainToolService tools = new StatefulDomainToolService(policy, conversations,
+                new MemoryFacts(), new MemoryTranscript());
+        tools.setTermsAcceptanceUseCase(audited.useCase());
+        PixCheckoutService checkout = mock(PixCheckoutService.class);
+        when(checkout.enabled()).thenReturn(true);
+        when(checkout.createOrResume(any(ReceptionConversation.class), eq("PIX"), any(Instant.class)))
+                .thenThrow(new PaymentProviderUnavailableException("provider offline"));
+        tools.setPixCheckoutService(checkout);
+
+        assertThatThrownBy(() -> tools.execute(DomainToolName.PREPARE_PAYMENT, "contact-1",
+                Map.of("serviceType", "DECOR", "method", "PIX"), context("message-pix")))
+                .isInstanceOf(DomainToolInvocationUseCase.DomainRejectionException.class)
+                .satisfies(error -> assertThat(
+                        ((DomainToolInvocationUseCase.DomainRejectionException) error).code())
+                        .isEqualTo("PAYMENT_PROVIDER_UNAVAILABLE"));
     }
 
     private static ToolExecutionContext context(String sourceMessageId) {

@@ -74,6 +74,8 @@ public final class ReceptionOrchestrator {
             "O pagamento está preparado. No link da POC, que é uma simulação, considere 1 serviço para cada ambiente contratado. Depois do pagamento, envie o comprovante por aqui.";
     private static final String SAFE_PAYMENT_PROOF_HANDOFF_MESSAGE =
             "Recebi o comprovante. Vou encaminhar sua conversa para a arquiteta, que fará a validação do pagamento por aqui.";
+    private static final String SAFE_PAYMENT_PROVIDER_MESSAGE =
+            "O Pix já foi gerado. A confirmação é automática; o briefing será liberado após o pagamento integral da cobrança.";
     private static final String SAFE_COMMERCIAL_RECOVERY_MESSAGE =
             "Não consigo confirmar essa etapa com segurança. Posso te orientar sobre o próximo passo?";
     private static final ObjectMapper RESUME_JSON = new ObjectMapper()
@@ -933,6 +935,8 @@ public final class ReceptionOrchestrator {
                     AgentNextAction.AWAIT_PAYMENT_APPROVAL);
             case PREPARED -> new AgentOutput(SAFE_PAYMENT_PROOF_MESSAGE,
                     AgentNextAction.AWAIT_PAYMENT_PROOF);
+            case AWAITING_PROVIDER -> new AgentOutput(SAFE_PAYMENT_PROVIDER_MESSAGE,
+                    AgentNextAction.AWAIT_PAYMENT_CONFIRMATION);
             case NOT_STARTED, REJECTED -> new AgentOutput(
                     conversation.paymentStatus() == PaymentStatus.NOT_STARTED
                             ? SAFE_PAYMENT_PREPARATION_MESSAGE : SAFE_COMMERCIAL_RECOVERY_MESSAGE,

@@ -1,0 +1,19 @@
+package br.com.urbana.connect.infrastructure.payment.asaas;
+
+import br.com.urbana.connect.domain.payment.model.AsaasPixCharge;
+import br.com.urbana.connect.domain.payment.model.PaymentProviderUnavailableException;
+import br.com.urbana.connect.domain.payment.model.PixChargeRequest;
+import br.com.urbana.connect.domain.payment.port.out.AsaasPaymentGateway;
+
+/** Default-off boundary: no network client exists until Asaas is explicitly enabled. */
+public final class DisabledAsaasPaymentGateway implements AsaasPaymentGateway {
+    @Override
+    public boolean available() {
+        return false;
+    }
+
+    @Override
+    public AsaasPixCharge createPixCharge(PixChargeRequest request) {
+        throw new PaymentProviderUnavailableException("Asaas Pix integration is disabled");
+    }
+}

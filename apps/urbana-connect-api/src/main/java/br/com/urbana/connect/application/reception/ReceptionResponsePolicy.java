@@ -170,6 +170,8 @@ public final class ReceptionResponsePolicy {
         return switch (candidate.nextAction()) {
             case AWAIT_PAYMENT_PROOF -> conversation.paymentStatus() == PaymentStatus.PREPARED
                     ? null : INVALID_NEXT_ACTION;
+            case AWAIT_PAYMENT_CONFIRMATION -> conversation.paymentStatus() == PaymentStatus.AWAITING_PROVIDER
+                    ? null : INVALID_NEXT_ACTION;
             case AWAIT_PAYMENT_APPROVAL -> conversation.paymentStatus() == PaymentStatus.PROOF_RECEIVED
                     ? null : INVALID_NEXT_ACTION;
             default -> null;
