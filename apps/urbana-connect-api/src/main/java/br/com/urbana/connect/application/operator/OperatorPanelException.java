@@ -6,6 +6,7 @@ public final class OperatorPanelException extends RuntimeException {
         NOT_HUMAN,
         NOT_ASSUMED,
         RECIPIENT_UNAVAILABLE,
+        WINDOW_CLOSED,
         SEND_FAILED
     }
 

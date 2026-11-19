@@ -54,6 +54,19 @@ describe('cliente do painel da arquiteta', () => {
     expect(init.body).toBe(JSON.stringify({ expectedVersion: 7 }));
   });
 
+  it('exibe a mensagem do servidor quando a janela do WhatsApp está fechada', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(json({
+      code: 'WINDOW_CLOSED',
+      message: 'A janela de atendimento do WhatsApp expirou. Nenhuma mensagem foi enviada.',
+    }, 409));
+    const client = new OperatorClient('segredo', fetchMock as unknown as typeof fetch);
+
+    await expect(client.send('wa:abc', 'operator-1', 'Oi')).rejects.toMatchObject({
+      status: 409,
+      message: 'A janela de atendimento do WhatsApp expirou. Nenhuma mensagem foi enviada.',
+    } satisfies Partial<OperatorApiError>);
+  });
+
   it('informa quando o token não autoriza o painel', async () => {
     const fetchMock = vi.fn().mockResolvedValue(json({}, 401));
     const client = new OperatorClient('errado', fetchMock as unknown as typeof fetch);

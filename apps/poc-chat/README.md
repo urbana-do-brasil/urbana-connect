@@ -42,6 +42,13 @@ exposta. O token não é embutido no bundle; ele é informado na tela de acesso 
 mantido apenas em `sessionStorage`. A identidade individual de produção (SSO ou
 sessão autenticada) ainda é um item de provisionamento operacional.
 
+Respostas humanas e a mensagem proativa de devolução só saem com a janela de
+atendimento do WhatsApp aberta, calculada pelo relógio do servidor a partir da
+última mensagem real do cliente naquela conversa. Fora da janela, o painel
+informa que ela expirou e não envia texto; o modelo aprovado para esse caso
+continua no escopo do T09. Contatos sintéticos `poc:` continuam demonstráveis,
+mas são registrados apenas no transcript local.
+
 ## Container
 
 O contrato estático do container pode ser verificado com:

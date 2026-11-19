@@ -20,6 +20,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -37,6 +38,7 @@ import java.util.UUID;
 public final class OperatorPanelService {
     private static final Logger LOGGER = LoggerFactory.getLogger(OperatorPanelService.class);
     private static final int MAX_MESSAGE_LENGTH = 8000;
+    private static final Duration CUSTOMER_SERVICE_WINDOW = Duration.ofHours(24);
 
     private final ReceptionConversationGateway conversations;
     private final ReceptionTranscriptGateway transcript;
@@ -141,7 +143,12 @@ public final class OperatorPanelService {
                 .orElseThrow(() -> new OperatorPanelException(
                         OperatorPanelException.Code.RECIPIENT_UNAVAILABLE,
                         "O destinatário desta conversa não está disponível."));
-        if (isSyntheticRecipient(address)) {
+        boolean synthetic = isSyntheticRecipient(address);
+        if (!synthetic && !customerWindowOpen(conversation.id())) {
+            throw new OperatorPanelException(OperatorPanelException.Code.WINDOW_CLOSED,
+                    "A janela de atendimento do WhatsApp expirou. Nenhuma mensagem foi enviada.");
+        }
+        if (synthetic) {
             // POC-only fictitious conversations are recorded in the canonical
             // transcript but never call the WhatsApp provider.
             LOGGER.info("Simulated operator message recorded for synthetic contact {}", contactId);
@@ -172,26 +179,37 @@ public final class OperatorPanelService {
             throw new OperatorPanelException(OperatorPanelException.Code.NOT_ASSUMED,
                     "Assuma a conversa antes de devolvê-la.");
         }
+        boolean synthetic = isSyntheticContact(contactId);
+        HermesResumeGateway gateway = synthetic
+                ? resumeGateway
+                : new WindowGuardedResumeGateway(resumeGateway,
+                        () -> customerWindowOpen(conversation.id()));
         ReceptionOrchestrator.ResumeReceipt receipt = orchestrator.returnToUrba(
-                contactId, idempotencyKey, expectedVersion, resumeGateway);
+                contactId, idempotencyKey, expectedVersion, gateway);
         if ("URBA".equals(receipt.ownership())) {
             attendance.deleteByConversationId(conversation.id());
             if (!receipt.duplicate() && receipt.customerMessage() != null
                     && !receipt.customerMessage().isBlank()) {
-                sendProactiveContinuation(contactId, receipt.customerMessage());
+                sendProactiveContinuation(contactId, conversation.id(), receipt.customerMessage(), synthetic);
             }
         }
         return receipt;
     }
 
-    private void sendProactiveContinuation(String contactId, String message) {
+    private void sendProactiveContinuation(String contactId, String conversationId,
+                                           String message, boolean synthetic) {
         Optional<String> address = resolveRecipient(contactId);
         if (address.isEmpty()) {
             LOGGER.warn("Proactive return message skipped: channel address unavailable for contact {}", contactId);
             return;
         }
-        if (isSyntheticRecipient(address.orElseThrow())) {
+        if (synthetic || isSyntheticRecipient(address.orElseThrow())) {
             LOGGER.info("Simulated proactive message recorded for synthetic contact {}", contactId);
+            return;
+        }
+        if (!customerWindowOpen(conversationId)) {
+            LOGGER.info("Proactive return message suppressed: WhatsApp customer window closed for contact {}",
+                    contactId);
             return;
         }
         try {
@@ -201,6 +219,22 @@ public final class OperatorPanelService {
             // duplicate the accumulated context, so fail closed and log.
             LOGGER.warn("Proactive return message not delivered for contact {}", contactId, failure);
         }
+    }
+
+    private boolean customerWindowOpen(String conversationId) {
+        Instant now = clock.instant();
+        return transcript.findByConversationId(conversationId).stream()
+                .filter(message -> message.direction() == ReceptionMessageDirection.INBOUND
+                        && message.senderType() == ReceptionMessageSender.CONTACT)
+                .map(ReceptionMessage::createdAt)
+                .max(Comparator.naturalOrder())
+                .map(lastInbound -> now.isBefore(lastInbound.plus(CUSTOMER_SERVICE_WINDOW)))
+                .orElse(false);
+    }
+
+    private boolean isSyntheticContact(String contactId) {
+        return resolveRecipient(contactId).map(OperatorPanelService::isSyntheticRecipient)
+                .orElseGet(() -> contactId.startsWith("poc:"));
     }
 
     private Optional<String> resolveRecipient(String contactId) {

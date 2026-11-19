@@ -481,8 +481,10 @@ public final class ReceptionOrchestrator {
             if (decision.action() == HermesResumeGateway.Action.SEND_MESSAGE) {
                 appendOutbound(completed, "resume:" + resumeId, resumeId, decision.message());
             }
+            String customerMessage = decision.action() == HermesResumeGateway.Action.SEND_MESSAGE
+                    ? decision.message() : null;
             return new ResumeReceipt(completed.resumeId(), completed.resumeStatus(), "URBA",
-                    decision.message(), false, "A Urba retomou o atendimento.");
+                    decision.message(), false, customerMessage);
         } catch (RuntimeException failure) {
             LOGGER.warn("resume transition failed closed for contact {}", contactId, failure);
             ReceptionConversation human = failResumeAfterError(contactId, state, SAFE_RESUME_FAILURE);

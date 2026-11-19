@@ -156,6 +156,75 @@ test.describe('painel autorizado da arquiteta', () => {
     expect(sentText).toBe(HUMAN_REPLY);
   });
 
+  test('informa a janela fechada sem sinalizar resposta enviada', async ({ page }) => {
+    let assumed = false;
+    await page.route('**/api/operator/**', async (route) => {
+      const request = route.request();
+      const path = decodeURIComponent(new URL(request.url()).pathname);
+      if (request.method() === 'GET' && path === '/api/operator/conversations') {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ conversations: [{
+            contactId: 'poc:ana', status: 'WAITING', reason: 'dúvida técnica',
+            serviceType: 'DECOR_INTERIORES', commercialStage: 'ICP', paymentStatus: 'NOT_STARTED',
+            updatedAt: '2026-11-19T12:00:00Z', assumedAt: null,
+          }], waitingCount: 1 }),
+        });
+        return;
+      }
+      if (request.method() === 'GET' && path === '/api/operator/conversations/poc:ana') {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            contactId: 'poc:ana', ownership: 'HUMAN', status: assumed ? 'ASSUMED' : 'WAITING',
+            assumedAt: assumed ? '2026-11-19T12:01:00Z' : null,
+            conversation: { version: 3, id: 'conversation-1' },
+            messages: [{
+              id: 'message-1', eventId: 'event-1', correlationId: 'corr-1', contactId: 'poc:ana',
+              direction: 'INBOUND', senderType: 'CONTACT', type: 'TEXT',
+              text: HISTORY_TEXT, createdAt: '2026-11-19T12:00:00Z',
+            }],
+          }),
+        });
+        return;
+      }
+      if (request.method() === 'POST' && path.endsWith('/assume')) {
+        assumed = true;
+        await route.fulfill({
+          status: 200, contentType: 'application/json',
+          body: JSON.stringify({ contactId: 'poc:ana', status: 'ASSUMED',
+            assumedAt: '2026-11-19T12:01:00Z', duplicate: false }),
+        });
+        return;
+      }
+      if (request.method() === 'POST' && path.endsWith('/messages')) {
+        await route.fulfill({
+          status: 409,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            code: 'WINDOW_CLOSED',
+            message: 'A janela de atendimento do WhatsApp expirou. Nenhuma mensagem foi enviada.',
+          }),
+        });
+        return;
+      }
+      await route.fulfill({ status: 404, contentType: 'application/json', body: '{}' });
+    });
+
+    await page.goto('/painel');
+    await page.getByLabel(/token do painel/i).fill('e2e-token');
+    await page.getByRole('button', { name: /entrar no painel/i }).click();
+    await page.getByRole('button', { name: /poc:ana/i }).click();
+    await page.getByRole('button', { name: /assumir conversa/i }).click();
+    await page.getByLabel(/resposta da arquiteta/i).fill(HUMAN_REPLY);
+    await page.getByRole('button', { name: /enviar resposta/i }).click();
+
+    await expect(page.getByRole('alert')).toContainText(/janela de atendimento do whatsapp expirou/i);
+    await expect(page.getByText(/resposta enviada/i)).toHaveCount(0);
+  });
+
   test('recusa token inválido antes de mostrar fila ou histórico', async ({ page }) => {
     await page.route('**/api/operator/**', async (route) => {
       await route.fulfill({ status: 401, contentType: 'application/json', body: '{}' });

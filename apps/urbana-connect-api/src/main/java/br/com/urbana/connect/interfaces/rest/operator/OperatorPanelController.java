@@ -123,12 +123,13 @@ public class OperatorPanelController {
     }
 
     private ResponseEntity<?> mapped(OperatorPanelException failure) {
-        return switch (failure.code()) {
-            case NOT_FOUND -> ResponseEntity.status(HttpStatus.NOT_FOUND).body(failure.getMessage());
-            case NOT_HUMAN, NOT_ASSUMED -> ResponseEntity.status(HttpStatus.CONFLICT).body(failure.getMessage());
-            case RECIPIENT_UNAVAILABLE -> ResponseEntity.status(HttpStatus.CONFLICT).body(failure.getMessage());
-            case SEND_FAILED -> ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(failure.getMessage());
+        HttpStatus status = switch (failure.code()) {
+            case NOT_FOUND -> HttpStatus.NOT_FOUND;
+            case NOT_HUMAN, NOT_ASSUMED, RECIPIENT_UNAVAILABLE, WINDOW_CLOSED -> HttpStatus.CONFLICT;
+            case SEND_FAILED -> HttpStatus.BAD_GATEWAY;
         };
+        return ResponseEntity.status(status)
+                .body(new OperatorError(failure.code().name(), failure.getMessage()));
     }
 
     private boolean authorized(String authorization) {
@@ -161,4 +162,6 @@ public class OperatorPanelController {
 
     @JsonIgnoreProperties(ignoreUnknown = false)
     public record ReturnRequest(Long expectedVersion) { }
+
+    public record OperatorError(String code, String message) { }
 }
