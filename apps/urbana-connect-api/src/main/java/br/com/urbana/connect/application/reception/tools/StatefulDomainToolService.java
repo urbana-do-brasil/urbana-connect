@@ -5,6 +5,7 @@ import br.com.urbana.connect.application.reception.TermsAcceptanceUseCase;
 import br.com.urbana.connect.domain.reception.model.CustomerFact;
 import br.com.urbana.connect.domain.reception.model.CustomerFactType;
 import br.com.urbana.connect.domain.reception.model.FactConfidence;
+import br.com.urbana.connect.domain.reception.model.HumanHandoffIds;
 import br.com.urbana.connect.domain.reception.model.HumanHandoffNotification;
 import br.com.urbana.connect.domain.reception.model.IcpObservationEvent;
 import br.com.urbana.connect.domain.reception.model.PaymentStatus;
@@ -95,7 +96,7 @@ public final class StatefulDomainToolService implements DomainToolService {
     }
 
     @Autowired(required = false)
-    void setHumanHandoffNotificationGateway(HumanHandoffNotificationGateway handoffNotifications) {
+    public void setHumanHandoffNotificationGateway(HumanHandoffNotificationGateway handoffNotifications) {
         this.handoffNotifications = handoffNotifications;
     }
 
@@ -456,8 +457,7 @@ public final class StatefulDomainToolService implements DomainToolService {
     }
 
     public static String handoffId(ReceptionConversation human) {
-        String material = human.id() + ":" + human.version();
-        return UUID.nameUUIDFromBytes(material.getBytes(StandardCharsets.UTF_8)).toString();
+        return HumanHandoffIds.idempotencyKey(human.id(), human.version());
     }
 
     public static String handoffAckEventId(ReceptionConversation human) {

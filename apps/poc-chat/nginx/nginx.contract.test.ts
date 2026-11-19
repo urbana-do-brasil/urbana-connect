@@ -22,20 +22,20 @@ describe("poc-chat container contract", () => {
     expect(template).toMatch(/location\s+~\*?\s+"?\^\/api\/poc\/conversations\/\(manual-[^\n]+\)\$"?\s*\{/);
     expect(template).toMatch(/location\s*=\s*\/health\s*\{/);
     expect(template).toContain("human/messages|ownership/urba|payment-proof/approve");
+    expect(template).toContain("location /api/operator/");
     expect(template).toMatch(/location\s+\/api\/\s*\{\s*return\s+404;/s);
     expect(template).toContain("# No other API route is proxied by default.");
     expect(template).toMatch(/try_files\s+\$uri\s*=404;/);
+    expect(template).toMatch(/location\s+~\s+\^\/painel\/\?\$\s*\{/);
   });
 
-  it("replaces browser authorization with the server-side POC token", () => {
+  it("replaces browser authorization with the server-side POC token and preserves the operator token separately", () => {
     const template = readApp("nginx/default.conf.template");
 
-    expect(template).toContain(
-      'proxy_set_header Authorization "Bearer ${HERMES_POC_API_TOKEN}";',
-    );
-    expect(template).not.toMatch(
-      /proxy_set_header\s+Authorization\s+\$http_authorization/,
-    );
+    expect(template.match(
+      /proxy_set_header Authorization "Bearer \$\{HERMES_POC_API_TOKEN\}";/g,
+    )).toHaveLength(3);
+    expect(template).toContain("proxy_set_header Authorization $http_authorization;");
     expect(template).toMatch(/proxy_set_header\s+Proxy-Authorization\s+""/);
     expect(template).not.toMatch(/add_header\s+Access-Control-Allow-Origin/);
     expect(template).not.toMatch(/proxy_pass\s+http:\/\/hermes/);

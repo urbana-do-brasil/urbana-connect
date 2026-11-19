@@ -15,7 +15,8 @@ public class SecurityConfig {
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http,
-            @Value("${hermes.poc.enabled:false}") boolean pocEnabled) throws Exception {
+            @Value("${hermes.poc.enabled:false}") boolean pocEnabled,
+            @Value("${operator.panel.enabled:false}") boolean operatorPanelEnabled) throws Exception {
         http
             .csrf(AbstractHttpConfigurer::disable)
             .authorizeHttpRequests(auth -> {
@@ -25,6 +26,11 @@ public class SecurityConfig {
                 auth.requestMatchers(HttpMethod.POST, "/internal/poc/domain-tools/**").permitAll();
                 if (pocEnabled) {
                     auth.requestMatchers("/api/poc/conversations/**").permitAll();
+                }
+                if (pocEnabled && operatorPanelEnabled) {
+                    // The controller enforces its own required bearer token;
+                    // no history or outbound operator route is anonymous.
+                    auth.requestMatchers("/api/operator/**").permitAll();
                 }
                 auth.anyRequest().authenticated();
             });

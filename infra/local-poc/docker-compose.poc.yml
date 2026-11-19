@@ -122,6 +122,13 @@ services:
       HERMES_SESSION_TIMEOUT_MS: ${HERMES_SESSION_TIMEOUT_MS:-180000}
       HERMES_ACTIVE_TURN_LEASE_SECONDS: ${HERMES_ACTIVE_TURN_LEASE_SECONDS:-240}
       HERMES_POC_CLAIM_TTL: ${HERMES_POC_CLAIM_TTL:-240s}
+      # Safe default-off operator panel. Enabling it requires a non-blank
+      # token; production operator identity provisioning remains out of scope.
+      OPERATOR_PANEL_ENABLED: ${OPERATOR_PANEL_ENABLED:-false}
+      OPERATOR_PANEL_API_TOKEN: ${OPERATOR_PANEL_API_TOKEN:-}
+      OPERATOR_PANEL_BASE_URL: ${OPERATOR_PANEL_BASE_URL:-http://127.0.0.1:3000}
+      OPERATOR_PANEL_NOTIFICATIONS_ENABLED: ${OPERATOR_PANEL_NOTIFICATIONS_ENABLED:-false}
+      OPERATOR_PANEL_NOTIFICATIONS_RECIPIENT: ${OPERATOR_PANEL_NOTIFICATIONS_RECIPIENT:-}
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=64m

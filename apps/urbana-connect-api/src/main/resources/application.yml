@@ -58,3 +58,15 @@ ai:
 handoff:
   human:
     recipient: ${HANDOFF_EMAIL_RECIPIENT:comunicacao@urbanadobrasil.com}
+
+# Authorized architect panel. Disabled by default; enabling it also requires
+# hermes.poc.enabled=true and a non-blank bearer token supplied by the runtime.
+# Production operator identity (SSO/session) remains an open provisioning item.
+operator:
+  panel:
+    enabled: ${OPERATOR_PANEL_ENABLED:false}
+    api-token: ${OPERATOR_PANEL_API_TOKEN:}
+    base-url: ${OPERATOR_PANEL_BASE_URL:http://localhost:4173}
+    notifications:
+      enabled: ${OPERATOR_PANEL_NOTIFICATIONS_ENABLED:false}
+      recipient: ${OPERATOR_PANEL_NOTIFICATIONS_RECIPIENT:}
