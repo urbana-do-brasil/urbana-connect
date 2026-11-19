@@ -134,6 +134,24 @@ class OperatorPanelControllerTest {
     }
 
     @Test
+    void reportsTheClosedWhatsAppWindowWithoutPretendingTheMessageWasSent() throws Exception {
+        OperatorPanelService service = mock(OperatorPanelService.class);
+        when(service.send(eq("wa:closed"), eq("operator-closed"), eq("Oi"), any()))
+                .thenThrow(new OperatorPanelException(OperatorPanelException.Code.WINDOW_CLOSED,
+                        "A janela de atendimento do WhatsApp expirou. Nenhuma mensagem foi enviada."));
+        MockMvc mvc = mvc(service);
+
+        mvc.perform(post("/api/operator/conversations/wa:closed/messages")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + TOKEN)
+                        .header("Idempotency-Key", "operator-closed")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"text\":\"Oi\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("WINDOW_CLOSED"))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("janela")));
+    }
+
+    @Test
     void returnsTheConversationToUrbaAndMapsSafeConflicts() throws Exception {
         OperatorPanelService service = mock(OperatorPanelService.class);
         when(service.returnToUrba("wa:abc", "return-1", 4L)).thenReturn(

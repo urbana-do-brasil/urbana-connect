@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import OperatorPanelApp from './OperatorPanelApp';
+import { OperatorApiError } from './operatorClient';
 import type {
   OperatorApi,
   OperatorHistory,
@@ -58,6 +59,7 @@ const history = (status: 'WAITING' | 'ASSUMED'): OperatorHistory => ({
 class FakeApi implements OperatorApi {
   currentStatus: 'WAITING' | 'ASSUMED' = 'WAITING';
   closed = false;
+  failSend: Error | null = null;
   readonly queueCalls: number[] = [];
   readonly assumed: string[] = [];
   readonly sent: Array<{ contactId: string; key: string; text: string }> = [];
@@ -81,6 +83,7 @@ class FakeApi implements OperatorApi {
   }
 
   async send(contactId: string, idempotencyKey: string, text: string): Promise<OperatorReceipt> {
+    if (this.failSend !== null) throw this.failSend;
     this.sent.push({ contactId, key: idempotencyKey, text });
     return { eventId: 'event-sent', status: 'SENT', duplicate: false, message: 'Mensagem enviada.' };
   }
@@ -121,6 +124,22 @@ describe('painel da arquiteta', () => {
     await waitFor(() => expect(factory).toHaveBeenCalledWith('segredo-local'));
     expect(await screen.findByRole('heading', { name: /aguardando atendimento humano/i })).toBeVisible();
     expect(screen.getByText('poc:ana')).toBeVisible();
+  });
+
+  it('mostra a janela fechada sem sinalizar uma resposta enviada', async () => {
+    const user = userEvent.setup();
+    const api = new FakeApi();
+    api.failSend = new OperatorApiError(
+      'A janela de atendimento do WhatsApp expirou. Nenhuma mensagem foi enviada.', 409);
+    render(<OperatorPanelApp createApi={() => api} initialToken="segredo-local" />);
+
+    await user.click(await screen.findByRole('button', { name: /poc:ana/i }));
+    await user.click(await screen.findByRole('button', { name: /assumir conversa/i }));
+    await user.type(await screen.findByLabelText(/resposta da arquiteta/i), 'Oi');
+    await user.click(screen.getByRole('button', { name: /enviar resposta/i }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/janela de atendimento do whatsapp expirou/i);
+    expect(screen.queryByText(/resposta enviada/i)).not.toBeInTheDocument();
   });
 
   it('assume, responde e devolve a conversa pelo painel', async () => {

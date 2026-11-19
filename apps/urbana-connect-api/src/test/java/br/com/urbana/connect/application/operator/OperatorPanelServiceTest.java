@@ -112,6 +112,7 @@ class OperatorPanelServiceTest {
         MemoryAddresses addresses = new MemoryAddresses();
         addresses.remember("wa:abc", "5511999999999");
         MemoryTranscript transcript = new MemoryTranscript();
+        transcript.appendIfAbsent(inboundAt(human, "customer-1", NOW.minusSeconds(3600)));
         RecordingWhatsApp whatsapp = new RecordingWhatsApp();
         OperatorPanelService service = service(conversations, transcript, attendance, addresses, whatsapp,
                 mock(ReceptionOrchestrator.class));
@@ -158,6 +159,76 @@ class OperatorPanelServiceTest {
     }
 
     @Test
+    void refusesManualSendWhenTheCustomerWindowIsClosedUsingServerClock() {
+        MemoryConversations conversations = new MemoryConversations();
+        ReceptionConversation human = human("conversation-human", "wa:abc", "dúvida técnica", NOW);
+        conversations.save(human);
+        MemoryAttendance attendance = new MemoryAttendance();
+        attendance.save(HumanAttendance.assumed(human.id(), NOW));
+        MemoryAddresses addresses = new MemoryAddresses();
+        addresses.remember("wa:abc", "5511999999999");
+        MemoryTranscript transcript = new MemoryTranscript();
+        transcript.appendIfAbsent(inboundAt(human, "customer-24h", NOW.minus(java.time.Duration.ofHours(24))));
+        RecordingWhatsApp whatsapp = new RecordingWhatsApp();
+        OperatorPanelService service = service(conversations, transcript, attendance, addresses, whatsapp,
+                mock(ReceptionOrchestrator.class));
+
+        assertThatThrownBy(() -> service.send("wa:abc", "operator-window", "Oi", NOW))
+                .isInstanceOf(OperatorPanelException.class)
+                .extracting(failure -> ((OperatorPanelException) failure).code())
+                .isEqualTo(OperatorPanelException.Code.WINDOW_CLOSED);
+        assertThat(whatsapp.sent).isEmpty();
+        assertThat(transcript.messages).filteredOn(message ->
+                message.senderType() == ReceptionMessageSender.HUMAN).isEmpty();
+    }
+
+    @Test
+    void refusesManualSendWhenTheConversationHasNoGenuineCustomerInbound() {
+        MemoryConversations conversations = new MemoryConversations();
+        ReceptionConversation human = human("conversation-human", "wa:abc", "dúvida técnica", NOW);
+        conversations.save(human);
+        MemoryAttendance attendance = new MemoryAttendance();
+        attendance.save(HumanAttendance.assumed(human.id(), NOW));
+        MemoryAddresses addresses = new MemoryAddresses();
+        addresses.remember("wa:abc", "5511999999999");
+        MemoryTranscript transcript = new MemoryTranscript();
+        transcript.appendIfAbsent(message(human, "outbound-1", ReceptionMessageSender.URBA, "Olá"));
+        RecordingWhatsApp whatsapp = new RecordingWhatsApp();
+        OperatorPanelService service = service(conversations, transcript, attendance, addresses, whatsapp,
+                mock(ReceptionOrchestrator.class));
+
+        assertThatThrownBy(() -> service.send("wa:abc", "operator-window", "Oi", NOW))
+                .isInstanceOf(OperatorPanelException.class)
+                .extracting(failure -> ((OperatorPanelException) failure).code())
+                .isEqualTo(OperatorPanelException.Code.WINDOW_CLOSED);
+        assertThat(whatsapp.sent).isEmpty();
+    }
+
+    @Test
+    void doesNotUseAnotherConversationsRecentInboundAsWindowEvidence() {
+        MemoryConversations conversations = new MemoryConversations();
+        ReceptionConversation human = human("conversation-human", "wa:abc", "dúvida técnica", NOW);
+        conversations.save(human);
+        MemoryAttendance attendance = new MemoryAttendance();
+        attendance.save(HumanAttendance.assumed(human.id(), NOW));
+        MemoryAddresses addresses = new MemoryAddresses();
+        addresses.remember("wa:abc", "5511999999999");
+        MemoryTranscript transcript = new MemoryTranscript();
+        ReceptionConversation other = ReceptionConversation.start("other-conversation", "poc:other", NOW);
+        transcript.appendIfAbsent(message(other, "customer-other",
+                ReceptionMessageSender.CONTACT, "Oi", NOW.minusSeconds(60)));
+        RecordingWhatsApp whatsapp = new RecordingWhatsApp();
+        OperatorPanelService service = service(conversations, transcript, attendance, addresses, whatsapp,
+                mock(ReceptionOrchestrator.class));
+
+        assertThatThrownBy(() -> service.send("wa:abc", "operator-window", "Oi", NOW))
+                .isInstanceOf(OperatorPanelException.class)
+                .extracting(failure -> ((OperatorPanelException) failure).code())
+                .isEqualTo(OperatorPanelException.Code.WINDOW_CLOSED);
+        assertThat(whatsapp.sent).isEmpty();
+    }
+
+    @Test
     void refusesToSendBeforeTheConversationIsAssumedOrWhenThereIsNoRecipient() {
         MemoryConversations conversations = new MemoryConversations();
         ReceptionConversation human = human("conversation-human", "wa:abc", "dúvida técnica", NOW);
@@ -194,6 +265,7 @@ class OperatorPanelServiceTest {
         MemoryAddresses addresses = new MemoryAddresses();
         addresses.remember("wa:abc", "5511999999999");
         MemoryTranscript transcript = new MemoryTranscript();
+        transcript.appendIfAbsent(inboundAt(human, "customer-1", NOW.minusSeconds(3600)));
         RecordingWhatsApp whatsapp = new RecordingWhatsApp();
         whatsapp.failure = new IllegalStateException("provider down");
         OperatorPanelService service = service(conversations, transcript, attendance, addresses, whatsapp,
@@ -203,7 +275,8 @@ class OperatorPanelServiceTest {
                 .isInstanceOf(OperatorPanelException.class)
                 .extracting(failure -> ((OperatorPanelException) failure).code())
                 .isEqualTo(OperatorPanelException.Code.SEND_FAILED);
-        assertThat(transcript.messages).isEmpty();
+        assertThat(transcript.messages).filteredOn(message ->
+                message.senderType() == ReceptionMessageSender.HUMAN).isEmpty();
     }
 
     @Test
@@ -229,6 +302,8 @@ class OperatorPanelServiceTest {
         attendance.save(HumanAttendance.assumed(human.id(), NOW));
         MemoryAddresses addresses = new MemoryAddresses();
         addresses.remember("wa:abc", "5511999999999");
+        MemoryTranscript transcript = new MemoryTranscript();
+        transcript.appendIfAbsent(inboundAt(human, "customer-1", NOW.minusSeconds(3600)));
         RecordingWhatsApp whatsapp = new RecordingWhatsApp();
         ReceptionOrchestrator orchestrator = mock(ReceptionOrchestrator.class);
         org.mockito.Mockito.when(orchestrator.returnToUrba(
@@ -239,7 +314,7 @@ class OperatorPanelServiceTest {
                 .thenReturn(new ReceptionOrchestrator.ResumeReceipt(
                         "resume-1", ResumeStatus.COMPLETED, "URBA",
                         "Vamos seguir com o briefing.", false, "Vamos seguir com o briefing."));
-        OperatorPanelService service = service(conversations, new MemoryTranscript(), attendance,
+        OperatorPanelService service = service(conversations, transcript, attendance,
                 addresses, whatsapp, orchestrator);
 
         ReceptionOrchestrator.ResumeReceipt receipt = service.returnToUrba("wa:abc", "return-1", 3L);
@@ -252,6 +327,37 @@ class OperatorPanelServiceTest {
                 org.mockito.ArgumentMatchers.eq("return-1"),
                 org.mockito.ArgumentMatchers.eq(3L),
                 org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void returnsOwnershipToUrbaWithoutAnyOutwardTextWhenTheWindowIsClosed() {
+        MemoryConversations conversations = new MemoryConversations();
+        ReceptionConversation human = human("conversation-human", "wa:abc", "dúvida técnica", NOW);
+        conversations.save(human);
+        MemoryAttendance attendance = new MemoryAttendance();
+        attendance.save(HumanAttendance.assumed(human.id(), NOW));
+        MemoryAddresses addresses = new MemoryAddresses();
+        addresses.remember("wa:abc", "5511999999999");
+        MemoryTranscript transcript = new MemoryTranscript();
+        transcript.appendIfAbsent(inboundAt(human, "customer-24h", NOW.minus(java.time.Duration.ofHours(24))));
+        RecordingWhatsApp whatsapp = new RecordingWhatsApp();
+        ReceptionOrchestrator orchestrator = mock(ReceptionOrchestrator.class);
+        org.mockito.Mockito.when(orchestrator.returnToUrba(
+                        org.mockito.ArgumentMatchers.eq("wa:abc"),
+                        org.mockito.ArgumentMatchers.eq("return-closed"),
+                        org.mockito.ArgumentMatchers.eq(3L),
+                        org.mockito.ArgumentMatchers.any()))
+                .thenReturn(new ReceptionOrchestrator.ResumeReceipt(
+                        "resume-closed", ResumeStatus.COMPLETED, "URBA", null, false, null));
+        OperatorPanelService service = service(conversations, transcript, attendance,
+                addresses, whatsapp, orchestrator);
+
+        ReceptionOrchestrator.ResumeReceipt receipt = service.returnToUrba("wa:abc", "return-closed", 3L);
+
+        assertThat(receipt.ownership()).isEqualTo("URBA");
+        assertThat(receipt.customerMessage()).isNull();
+        assertThat(whatsapp.sent).isEmpty();
+        assertThat(attendance.findByConversationId(human.id())).isEmpty();
     }
 
     private static OperatorPanelService service(MemoryConversations conversations,
@@ -271,11 +377,21 @@ class OperatorPanelServiceTest {
         return conversation.requestHumanHandoff(reason, at);
     }
 
+    private static ReceptionMessage inboundAt(ReceptionConversation conversation, String eventId, Instant at) {
+        return message(conversation, eventId, ReceptionMessageSender.CONTACT, "Mensagem do cliente", at);
+    }
+
     private static ReceptionMessage message(ReceptionConversation conversation, String eventId,
                                             ReceptionMessageSender sender, String text) {
+        return message(conversation, eventId, sender, text, NOW);
+    }
+
+    private static ReceptionMessage message(ReceptionConversation conversation, String eventId,
+                                            ReceptionMessageSender sender, String text, Instant at) {
         return new ReceptionMessage(eventId + "-id", eventId, "corr", conversation.id(),
-                conversation.contactId(), ReceptionMessageDirection.INBOUND, sender,
-                ReceptionMessageType.TEXT, text, null, null, NOW);
+                conversation.contactId(), sender == ReceptionMessageSender.CONTACT
+                ? ReceptionMessageDirection.INBOUND : ReceptionMessageDirection.OUTBOUND,
+                sender, ReceptionMessageType.TEXT, text, null, null, at);
     }
 
     private record Sent(String address, String text) { }

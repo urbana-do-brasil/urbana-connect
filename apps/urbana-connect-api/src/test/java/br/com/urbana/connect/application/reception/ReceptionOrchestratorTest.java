@@ -21,6 +21,7 @@ import br.com.urbana.connect.domain.reception.model.TermsStatus;
 import br.com.urbana.connect.domain.reception.model.TermsConsentAudit;
 import br.com.urbana.connect.domain.reception.model.TermsConsentStatus;
 import br.com.urbana.connect.domain.reception.model.CommercialStage;
+import br.com.urbana.connect.application.operator.WindowGuardedResumeGateway;
 import br.com.urbana.connect.domain.reception.port.out.AgentSessionLinkGateway;
 import br.com.urbana.connect.domain.reception.port.out.ActiveTurnLeaseGateway;
 import br.com.urbana.connect.domain.reception.model.AgentSessionLink;
@@ -586,6 +587,39 @@ class ReceptionOrchestratorTest {
         assertThat(failedConversations.value.mode()).isEqualTo(
                 br.com.urbana.connect.domain.reception.model.ReceptionMode.HUMAN);
         assertThat(failedTranscript.messages).hasSize(1);
+    }
+
+    @Test
+    void closedCustomerWindowSuppressesTheProactiveMessageWithoutFabricatingAnOutboundRecord() {
+        MemoryConversation conversations = new MemoryConversation();
+        ReceptionConversation human = new ReceptionConversation("conversation-window", "poc:ana",
+                ReceptionMode.HUMAN, CommercialStage.BRIEFING, "DECOR_INTERIORES", TermsStatus.ACCEPTED,
+                PaymentStatus.CONFIRMED, "cliente pediu uma pessoa", NOW, NOW, 0);
+        conversations.value = human;
+        MemoryTranscript transcript = new MemoryTranscript();
+        transcript.messages.add(new ReceptionMessage("contact-message", "contact-event", "turn-1",
+                human.id(), human.contactId(), ReceptionMessageDirection.INBOUND,
+                ReceptionMessageSender.CONTACT, ReceptionMessageType.TEXT, "Olá", null, null,
+                NOW.minus(Duration.ofHours(25))));
+        CapturingResumeGateway send = new CapturingResumeGateway(
+                HermesResumeGateway.Action.SEND_MESSAGE, "Retomamos o atendimento por aqui.");
+        send.nextStep = "BRIEFING";
+        WindowGuardedResumeGateway guarded = new WindowGuardedResumeGateway(send, () -> false);
+        ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
+                new HermesSessionService(new FakeSessions("unused"), new MemoryLinks()), conversations,
+                new MemoryFacts(), transcript, new MemoryTurns(), new CommercialPolicyService(),
+                new ReceptionTurnCoordinator(), Clock.fixed(NOW, ZoneOffset.UTC));
+
+        ReceptionOrchestrator.ResumeReceipt receipt = orchestrator.returnToUrba(
+                "poc:ana", "return-window", human.version(), guarded);
+
+        assertThat(receipt.ownership()).isEqualTo("URBA");
+        assertThat(receipt.status()).isEqualTo(ResumeStatus.COMPLETED);
+        assertThat(receipt.customerMessage()).isNull();
+        assertThat(conversations.value.mode()).isEqualTo(ReceptionMode.AI);
+        assertThat(transcript.messages).hasSize(1);
+        assertThat(transcript.messages).noneMatch(message ->
+                message.direction() == ReceptionMessageDirection.OUTBOUND);
     }
 
     @Test

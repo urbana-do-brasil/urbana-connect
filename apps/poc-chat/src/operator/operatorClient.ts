@@ -86,9 +86,19 @@ export class OperatorClient implements OperatorApi {
       throw new OperatorApiError('Não foi possível alcançar o painel.', 0);
     }
     if (!response.ok) {
-      throw new OperatorApiError(response.status === 401
+      const fallback = response.status === 401
         ? 'Token do painel inválido ou expirado.'
-        : `O painel não concluiu a ação (HTTP ${response.status}).`, response.status);
+        : `O painel não concluiu a ação (HTTP ${response.status}).`;
+      let message = fallback;
+      try {
+        const value = await response.json() as unknown;
+        if (isRecord(value) && typeof value.message === 'string' && value.message.trim().length > 0) {
+          message = value.message;
+        }
+      } catch {
+        // Keep the status-based message when the error body is not JSON.
+      }
+      throw new OperatorApiError(message, response.status);
     }
     try {
       return await response.json() as unknown;
