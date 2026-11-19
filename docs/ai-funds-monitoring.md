@@ -24,7 +24,7 @@ Reference: <https://openrouter.ai/docs/api-reference/get-credits> and <https://o
 - If the first observation in a cycle is already exhausted, only the exhausted notice is sent (the low notice is marked as superseded) to avoid two simultaneous e-mails.
 - Notices are claimed in the durable `ai_funds_alerts` outbox before e-mail delivery. A duplicate observation, restart or overlapping poll cannot send the same cycle notice twice.
 - The internal e-mail goes to the responsible operator and the CEO. It contains balances, the cycle and the observation instant only. It never contains customer data, transcript content, API keys or credentials.
-- Monthly consumption is derived from the provider's cumulative `total_usage` inside the current UTC month. It is included in the internal notices and in the safe structured `ai_funds_observed` log line, so the existing Loki/Prometheus operations stack can follow it without a new dashboard.
+- Monthly consumption is derived from the provider's cumulative `total_usage` inside the current UTC month. It is included in the internal notices and in the safe structured `ai_funds_observed` log line, so the existing Loki/Prometheus operations stack can follow it without a new dashboard. On the first observation ever, the baseline is the current cumulative usage, so only consumption after monitoring starts is reported for that partial month.
 - A provider failure preserves the previous durable state. It does not clear exhaustion, send a notice, or reopen paid inference.
 
 ## Exhaustion and human handoff
