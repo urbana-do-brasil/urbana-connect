@@ -1,0 +1,97 @@
+package br.com.urbana.connect.application.payment;
+
+import br.com.urbana.connect.application.reception.CommercialPolicyService;
+import br.com.urbana.connect.application.reception.TermsAcceptanceUseCase;
+import br.com.urbana.connect.domain.payment.port.out.AsaasPaymentGateway;
+import br.com.urbana.connect.domain.payment.port.out.BriefingReleaseNoticeGateway;
+import br.com.urbana.connect.domain.payment.port.out.PaymentChargeGateway;
+import br.com.urbana.connect.domain.payment.port.out.PaymentEventGateway;
+import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
+import br.com.urbana.connect.infrastructure.payment.asaas.DisabledAsaasPaymentGateway;
+import br.com.urbana.connect.infrastructure.payment.asaas.HttpAsaasPaymentGateway;
+import br.com.urbana.connect.infrastructure.persistence.mongodb.payment.MongoBriefingReleaseNoticeGateway;
+import br.com.urbana.connect.infrastructure.persistence.mongodb.payment.MongoPaymentChargeGateway;
+import br.com.urbana.connect.infrastructure.persistence.mongodb.payment.MongoPaymentEventGateway;
+import br.com.urbana.connect.infrastructure.persistence.mongodb.payment.SpringDataBriefingReleaseNoticeRepository;
+import br.com.urbana.connect.infrastructure.persistence.mongodb.payment.SpringDataPaymentChargeRepository;
+import br.com.urbana.connect.infrastructure.persistence.mongodb.payment.SpringDataPaymentEventRepository;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Profile;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.web.client.RestClient;
+
+import java.time.Clock;
+
+/**
+ * Payment wiring is always present so the default-off flag is enforced in one
+ * place. No Asaas HTTP client is constructed unless the integration is both
+ * enabled and configured for the http transport.
+ */
+@Configuration(proxyBeanMethods = false)
+@Profile("!test")
+@EnableConfigurationProperties(PaymentProperties.class)
+public class PaymentConfiguration {
+
+    @Bean
+    public PaymentChargeGateway paymentChargeGateway(SpringDataPaymentChargeRepository repository,
+                                                     MongoTemplate template) {
+        return new MongoPaymentChargeGateway(repository, template);
+    }
+
+    @Bean
+    public PaymentEventGateway paymentEventGateway(SpringDataPaymentEventRepository repository) {
+        return new MongoPaymentEventGateway(repository);
+    }
+
+    @Bean
+    public BriefingReleaseNoticeGateway briefingReleaseNoticeGateway(
+            SpringDataBriefingReleaseNoticeRepository repository) {
+        return new MongoBriefingReleaseNoticeGateway(repository);
+    }
+
+    @Bean
+    public Clock paymentClock() {
+        return Clock.systemUTC();
+    }
+
+    @Bean
+    public AsaasPaymentGateway asaasPaymentGateway(PaymentProperties properties,
+                                                   RestClient.Builder restClientBuilder) {
+        PaymentProperties.Asaas asaas = properties.getAsaas();
+        if (asaas.isEnabled() && "http".equalsIgnoreCase(asaas.getTransport())) {
+            return new HttpAsaasPaymentGateway(restClientBuilder, asaas.getBaseUrl(), asaas.getApiKey(),
+                    asaas.getUserAgent(), asaas.getTimeout());
+        }
+        return new DisabledAsaasPaymentGateway();
+    }
+
+    @Bean
+    public PixCheckoutService pixCheckoutService(PaymentProperties properties,
+                                                 ReceptionConversationGateway conversations,
+                                                 TermsAcceptanceUseCase termsAcceptance,
+                                                 CommercialPolicyService policy,
+                                                 PaymentChargeGateway charges,
+                                                 BriefingReleaseNoticeGateway notices,
+                                                 AsaasPaymentGateway gateway,
+                                                 Clock paymentClock) {
+        return new PixCheckoutService(properties, conversations, termsAcceptance, policy, charges,
+                notices, gateway, paymentClock);
+    }
+
+    @Bean
+    public AsaasWebhookService asaasWebhookService(PaymentEventGateway events,
+                                                   PaymentChargeGateway charges,
+                                                   ReceptionConversationGateway conversations,
+                                                   CommercialPolicyService policy,
+                                                   BriefingReleaseNoticeGateway notices,
+                                                   Clock paymentClock) {
+        return new AsaasWebhookService(events, charges, conversations, policy, notices, paymentClock);
+    }
+
+    @Bean
+    public BriefingPageService briefingPageService(PaymentChargeGateway charges) {
+        return new BriefingPageService(charges);
+    }
+}

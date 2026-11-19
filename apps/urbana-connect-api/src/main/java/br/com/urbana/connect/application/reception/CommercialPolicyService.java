@@ -7,6 +7,7 @@ import br.com.urbana.connect.domain.reception.model.CustomerFactType;
 import br.com.urbana.connect.domain.reception.model.PaymentStatus;
 import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
 import br.com.urbana.connect.domain.reception.model.ReceptionMode;
+import br.com.urbana.connect.domain.reception.model.TermsStatus;
 import br.com.urbana.connect.domain.servicecatalog.model.AreaRule;
 import br.com.urbana.connect.domain.servicecatalog.model.ServiceCatalogItem;
 
@@ -378,11 +379,28 @@ public final class CommercialPolicyService {
         service(conversation.selectedService());
         if (conversation.paymentStatus() == PaymentStatus.PREPARED
                 || conversation.paymentStatus() == PaymentStatus.PROOF_RECEIVED
-                || conversation.paymentStatus() == PaymentStatus.CONFIRMED) {
+                || conversation.paymentStatus() == PaymentStatus.CONFIRMED
+                || conversation.paymentStatus() == PaymentStatus.AWAITING_PROVIDER) {
             return conversation;
         }
         String normalizedMethod = normalizeMethod(method);
         return conversation.preparePayment(false, normalizedMethod, Objects.requireNonNull(now, "now"));
+    }
+
+    /** Provider-owned Pix path; the caller must have verified current durable consent evidence. */
+    public ReceptionConversation prepareProviderPayment(ReceptionConversation conversation, Instant now) {
+        requireConversation(conversation);
+        if (conversation.selectedService() == null || conversation.termsStatus() != TermsStatus.ACCEPTED) {
+            throw new IllegalStateException("payment requires service and accepted terms");
+        }
+        service(conversation.selectedService());
+        return conversation.prepareProviderPayment(Objects.requireNonNull(now, "now"));
+    }
+
+    /** Provider confirmation is authoritative; proof/human approval is never required on this path. */
+    public ReceptionConversation confirmProviderPayment(ReceptionConversation conversation, Instant now) {
+        requireConversation(conversation);
+        return conversation.confirmProviderPayment(Objects.requireNonNull(now, "now"));
     }
 
     /** A media/document proof can only move PREPARED to PROOF_RECEIVED. */
@@ -443,6 +461,10 @@ public final class CommercialPolicyService {
                 && conversation.paymentStatus() != PaymentStatus.PREPARED) {
             throw new IllegalArgumentException("payment proof cannot be awaited before payment preparation");
         }
+        if (candidate.nextAction() == AgentNextAction.AWAIT_PAYMENT_CONFIRMATION
+                && conversation.paymentStatus() != PaymentStatus.AWAITING_PROVIDER) {
+            throw new IllegalArgumentException("provider confirmation cannot be awaited before a Pix charge");
+        }
         if (conversation.paymentStatus() == PaymentStatus.PROOF_RECEIVED) {
             return new AgentOutput(PAYMENT_PROOF_PENDING_MESSAGE, AgentNextAction.AWAIT_PAYMENT_APPROVAL);
         }
@@ -456,6 +478,7 @@ public final class CommercialPolicyService {
                     && !briefingIsExplicitlyDeferred(normalized);
             boolean prematurePaymentInstruction = conversation.paymentStatus() != PaymentStatus.PREPARED
                     && conversation.paymentStatus() != PaymentStatus.PROOF_RECEIVED
+                    && conversation.paymentStatus() != PaymentStatus.AWAITING_PROVIDER
                     && claimsPaymentInstruction(normalized);
             boolean claimsPaymentConfirmation = claimsPaymentConfirmation(normalized);
             if (briefingReleaseClaim || prematurePaymentInstruction || (claimsPaymentConfirmation

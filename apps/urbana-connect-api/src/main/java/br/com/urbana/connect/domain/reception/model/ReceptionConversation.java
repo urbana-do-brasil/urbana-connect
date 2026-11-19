@@ -180,6 +180,36 @@ public record ReceptionConversation(
                 PaymentStatus.PREPARED, handoffReason, now);
     }
 
+    /** Moves an accepted unit to the provider-owned Pix confirmation path. */
+    public ReceptionConversation prepareProviderPayment(Instant now) {
+        if (termsStatus != TermsStatus.ACCEPTED) {
+            throw new IllegalStateException("payment requires accepted terms");
+        }
+        if (paymentStatus == PaymentStatus.CONFIRMED || paymentStatus == PaymentStatus.AWAITING_PROVIDER) {
+            return this;
+        }
+        if (paymentStatus == PaymentStatus.PREPARED || paymentStatus == PaymentStatus.PROOF_RECEIVED) {
+            throw new IllegalStateException("legacy payment evidence is already in progress");
+        }
+        if (selectedService == null) {
+            throw new IllegalStateException("service must be selected before payment");
+        }
+        return copy(mode, CommercialStage.PAYMENT, selectedService, termsStatus,
+                PaymentStatus.AWAITING_PROVIDER, handoffReason, Objects.requireNonNull(now, "now"));
+    }
+
+    /** Backend-only transition after the provider confirms the full current charge. */
+    public ReceptionConversation confirmProviderPayment(Instant now) {
+        if (paymentStatus == PaymentStatus.CONFIRMED) {
+            return this;
+        }
+        if (paymentStatus != PaymentStatus.AWAITING_PROVIDER) {
+            throw new IllegalStateException("only a provider-awaiting payment can be confirmed");
+        }
+        return copy(mode, CommercialStage.BRIEFING, selectedService, termsStatus,
+                PaymentStatus.CONFIRMED, handoffReason, Objects.requireNonNull(now, "now"));
+    }
+
     public ReceptionConversation receivePaymentProof(Instant now) {
         if (paymentStatus != PaymentStatus.PREPARED) {
             throw new IllegalStateException("payment must be prepared before proof");

@@ -2,6 +2,9 @@ package br.com.urbana.connect.application.reception.tools;
 
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
 import br.com.urbana.connect.application.reception.TermsAcceptanceUseCase;
+import br.com.urbana.connect.application.payment.PixCheckoutResult;
+import br.com.urbana.connect.application.payment.PixCheckoutService;
+import br.com.urbana.connect.domain.payment.model.PaymentProviderUnavailableException;
 import br.com.urbana.connect.domain.reception.model.CustomerFact;
 import br.com.urbana.connect.domain.reception.model.CustomerFactType;
 import br.com.urbana.connect.domain.reception.model.FactConfidence;
@@ -53,6 +56,7 @@ public final class StatefulDomainToolService implements DomainToolService {
     private IcpObservationEventGateway icpObservations;
     private HumanHandoffNotificationGateway handoffNotifications;
     private TermsAcceptanceUseCase termsAcceptance;
+    private PixCheckoutService pixCheckout;
 
     public StatefulDomainToolService(CommercialPolicyService policy,
                                      ReceptionConversationGateway conversations,
@@ -104,6 +108,11 @@ public final class StatefulDomainToolService implements DomainToolService {
         this.termsAcceptance = termsAcceptance;
     }
 
+    @Autowired(required = false)
+    public void setPixCheckoutService(PixCheckoutService pixCheckout) {
+        this.pixCheckout = pixCheckout;
+    }
+
     @Override
     public Map<String, Object> execute(DomainToolName toolName, String contactId, Map<String, Object> arguments) {
         throw new IllegalStateException("stateful domain tools require backend execution context");
@@ -137,6 +146,10 @@ public final class StatefulDomainToolService implements DomainToolService {
             };
         } catch (DomainToolInvocationUseCase.DomainRejectionException rejection) {
             throw rejection;
+        } catch (PaymentProviderUnavailableException unavailable) {
+            throw new DomainToolInvocationUseCase.DomainRejectionException(
+                    "PAYMENT_PROVIDER_UNAVAILABLE", "WAIT_OR_HANDOFF", List.of(),
+                    "Não consegui gerar o Pix agora. Posso tentar novamente ou chamar a arquiteta.");
         } catch (IllegalArgumentException | IllegalStateException rejection) {
             throw safeRejection(toolName, args, currentConversation, rejection);
         }
@@ -357,12 +370,48 @@ public final class StatefulDomainToolService implements DomainToolService {
             throw new IllegalStateException("durable terms acceptance evidence is unavailable");
         }
         termsAcceptance.requireAcceptedEvidence(conversation);
+        String method = stringArg(args, "method");
+        if (pixCheckout != null && pixCheckout.enabled() && "PIX".equalsIgnoreCase(method.trim())) {
+            return pixCheckoutResult(conversation, pixCheckout.createOrResume(conversation, method, now));
+        }
         ReceptionConversation prepared = policy.preparePayment(conversation, facts.findByContactId(contactId),
-                stringArg(args, "method"), now);
+                method, now);
         if (prepared != conversation) {
             conversations.save(prepared);
         }
         return paymentPreparationResult(prepared, conversation.paymentStatus());
+    }
+
+    private Map<String, Object> pixCheckoutResult(ReceptionConversation conversation,
+                                                  PixCheckoutResult result) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        if ("RELEASED".equals(result.status())) {
+            payload.put("status", "CONFIRMED");
+            payload.put("nextAction", "NONE");
+            payload.put(CUSTOMER_MESSAGE, "O pagamento já foi confirmado e o briefing está liberado.");
+        } else if (result.requiresHumanReview()) {
+            payload.put("status", "PAYMENT_REVIEW");
+            payload.put("nextAction", "WAIT_OR_HANDOFF");
+            payload.put(CUSTOMER_MESSAGE, "O pagamento precisa de uma conferência antes de continuar.");
+        } else {
+            payload.put("status", "AWAITING_PAYMENT");
+            payload.put("nextAction", "AWAIT_PAYMENT_CONFIRMATION");
+            payload.put(CUSTOMER_MESSAGE, "Pix gerado. A confirmação é automática; o briefing será "
+                    + "liberado após o pagamento integral da cobrança.");
+        }
+        payload.put("serviceType", conversation.selectedService());
+        payload.put("amount", result.amount().toPlainString());
+        putIfNotNull(payload, "paymentUrl", result.invoiceUrl());
+        putIfNotNull(payload, "pixPayload", result.pixPayload());
+        putIfNotNull(payload, "pixExpiresAt", result.pixExpiresAt() == null ? null
+                : result.pixExpiresAt().toString());
+        return payload;
+    }
+
+    private static void putIfNotNull(Map<String, Object> target, String key, Object value) {
+        if (value != null) {
+            target.put(key, value);
+        }
     }
 
     private Map<String, Object> paymentPreparationResult(ReceptionConversation conversation,
@@ -380,6 +429,11 @@ public final class StatefulDomainToolService implements DomainToolService {
             case PROOF_RECEIVED -> Map.of("status", "PROOF_RECEIVED", "serviceType", conversation.selectedService(),
                     "nextAction", "AWAIT_PAYMENT_APPROVAL",
                     CUSTOMER_MESSAGE, "O comprovante já foi recebido e aguarda validação humana.");
+            case AWAITING_PROVIDER -> Map.of("status", "AWAITING_PAYMENT",
+                    "serviceType", conversation.selectedService(),
+                    "nextAction", "AWAIT_PAYMENT_CONFIRMATION",
+                    CUSTOMER_MESSAGE, "O Pix já foi gerado. A confirmação é automática; o briefing será "
+                            + "liberado após o pagamento integral da cobrança.");
             case CONFIRMED -> Map.of("status", "CONFIRMED", "serviceType", conversation.selectedService(),
                     "nextAction", "NONE",
                     CUSTOMER_MESSAGE, "O pagamento já foi confirmado pela arquiteta.");

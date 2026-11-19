@@ -49,7 +49,8 @@ class PocReceptionConfigurationTest {
         SpringDataPocPendingEventRepository pendingEventRepository = mock(SpringDataPocPendingEventRepository.class);
         SpringDataTermsConsentAuditRepository termsConsentAuditRepository = mock(SpringDataTermsConsentAuditRepository.class);
         new ApplicationContextRunner()
-                .withUserConfiguration(PocReceptionConfiguration.class, ControllerConfiguration.class)
+                .withUserConfiguration(PocReceptionConfiguration.class, ReceptionCoreConfiguration.class,
+                        ControllerConfiguration.class)
                 .withBean(SpringDataActiveTurnLeaseRepository.class, () -> leaseRepository)
                 .withBean(SpringDataAgentSessionLinkRepository.class, () -> linkRepository)
                 .withBean(SpringDataDomainToolInvocationRepository.class, () -> invocationRepository)

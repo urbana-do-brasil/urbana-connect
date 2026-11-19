@@ -1,5 +1,6 @@
 package br.com.urbana.connect.application.reception;
 
+import br.com.urbana.connect.application.payment.PixCheckoutService;
 import br.com.urbana.connect.application.reception.tools.DomainToolInvocationUseCase;
 import br.com.urbana.connect.application.reception.tools.DomainToolService;
 import br.com.urbana.connect.application.reception.tools.StatefulDomainToolService;
@@ -19,7 +20,6 @@ import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.MongoA
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.MongoAgentSessionLinkGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.MongoDomainToolInvocationGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.MongoCustomerFactGateway;
-import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.MongoReceptionConversationGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.MongoReceptionTranscriptGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.MongoReceptionTurnGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.MongoPocPendingEventGateway;
@@ -27,13 +27,11 @@ import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.Spring
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataAgentSessionLinkRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataDomainToolInvocationRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataCustomerFactRepository;
-import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataReceptionConversationRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataReceptionMessageRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataReceptionTurnRepository;
-import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataTermsConsentAuditRepository;
-import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.MongoTermsConsentAuditGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataPocPendingEventRepository;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.convert.DurationStyle;
 import org.springframework.context.annotation.Bean;
@@ -74,9 +72,11 @@ public class PocReceptionConfiguration {
                                                        ReceptionConversationGateway conversations,
                                                        CustomerFactGateway facts,
                                                        ReceptionTranscriptGateway transcript,
-                                                       TermsAcceptanceUseCase termsAcceptance) {
+                                                       TermsAcceptanceUseCase termsAcceptance,
+                                                       ObjectProvider<PixCheckoutService> pixCheckout) {
         StatefulDomainToolService tools = new StatefulDomainToolService(policy, conversations, facts, transcript);
         tools.setTermsAcceptanceUseCase(termsAcceptance);
+        tools.setPixCheckoutService(pixCheckout.getIfAvailable());
         return tools;
     }
 
@@ -91,24 +91,6 @@ public class PocReceptionConfiguration {
             ActiveTurnLeaseService leases, DomainToolInvocationGateway invocations,
             DomainToolService tools, ReceptionConversationGateway conversations, ReceptionMetrics metrics) {
         return new DomainToolInvocationUseCase(leases, invocations, tools, Clock.systemUTC(), conversations, metrics);
-    }
-
-    @Bean
-    public ReceptionConversationGateway receptionConversationGateway(
-            SpringDataReceptionConversationRepository repository, MongoTemplate template) {
-        return new MongoReceptionConversationGateway(repository, template);
-    }
-
-    @Bean
-    public TermsConsentAuditGateway termsConsentAuditGateway(
-            SpringDataTermsConsentAuditRepository repository, MongoTemplate template) {
-        return new MongoTermsConsentAuditGateway(repository, template);
-    }
-
-    @Bean
-    public TermsAcceptanceUseCase termsAcceptanceUseCase(TermsConsentAuditGateway audits,
-                                                         ReceptionConversationGateway conversations) {
-        return new TermsAcceptanceUseCase(audits, conversations);
     }
 
     @Bean
@@ -142,11 +124,6 @@ public class PocReceptionConfiguration {
     public ReceptionTurnCoordinator receptionTurnCoordinator(ReceptionTranscriptGateway transcript,
                                                              ReceptionTurnGateway turns) {
         return new ReceptionTurnCoordinator(transcript, turns);
-    }
-
-    @Bean
-    public CommercialPolicyService commercialPolicyService() {
-        return new CommercialPolicyService();
     }
 
     @Bean
