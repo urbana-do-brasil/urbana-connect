@@ -5,6 +5,8 @@ import br.com.urbana.connect.domain.reception.model.AgentNextAction;
 import br.com.urbana.connect.domain.reception.model.AgentOutput;
 import br.com.urbana.connect.domain.reception.model.AgentUsage;
 import br.com.urbana.connect.domain.reception.model.CustomerFact;
+import br.com.urbana.connect.domain.reception.model.HumanHandoffIds;
+import br.com.urbana.connect.domain.reception.model.HumanHandoffNotification;
 import br.com.urbana.connect.domain.reception.model.PaymentStatus;
 import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
 import br.com.urbana.connect.domain.reception.model.ReceptionMessage;
@@ -24,6 +26,7 @@ import br.com.urbana.connect.domain.reception.port.out.CustomerFactGateway;
 import br.com.urbana.connect.domain.reception.port.out.DomainToolInvocationGateway;
 import br.com.urbana.connect.domain.reception.port.out.HermesResumeGateway;
 import br.com.urbana.connect.domain.reception.port.out.HermesSessionsGateway;
+import br.com.urbana.connect.domain.reception.port.out.HumanHandoffNotificationGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionTranscriptGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionTurnGateway;
@@ -99,6 +102,7 @@ public final class ReceptionOrchestrator {
     private final NonProspectPolicy nonProspectPolicy;
     private final Duration delayThreshold;
     private TermsAcceptanceUseCase termsAcceptance;
+    private HumanHandoffNotificationGateway handoffNotifications;
     private final Map<String, NonProspectPolicy.State> nonProspectStates = new ConcurrentHashMap<>();
     private final Map<String, LongAdder> hermesChatCallsByContact = new ConcurrentHashMap<>();
 
@@ -203,6 +207,11 @@ public final class ReceptionOrchestrator {
     /** Optional additive wiring preserves existing test constructors. */
     public void setTermsAcceptanceUseCase(TermsAcceptanceUseCase termsAcceptance) {
         this.termsAcceptance = termsAcceptance;
+    }
+
+    /** Optional additive wiring keeps handoff e-mail out of the domain policy. */
+    public void setHumanHandoffNotificationGateway(HumanHandoffNotificationGateway handoffNotifications) {
+        this.handoffNotifications = handoffNotifications;
     }
 
     public ReceptionOrchestrator(HermesSessionService hermes,
@@ -581,6 +590,31 @@ public final class ReceptionOrchestrator {
                 && "BRIEFING".equalsIgnoreCase(decision.nextStep());
     }
 
+    private void notifyHumanHandoff(ReceptionConversation conversation, String turnId) {
+        if (handoffNotifications == null || conversation == null || !conversation.isHuman()) {
+            return;
+        }
+        Instant now = clock.instant();
+        List<CustomerFact> currentFacts = facts.findCurrentByContactId(conversation.contactId(), now);
+        if (currentFacts == null) {
+            currentFacts = List.of();
+        }
+        List<String> missing = policy.missingIcpFields(currentFacts, now);
+        List<String> present = policy.mandatoryIcpFields().stream()
+                .filter(field -> !missing.contains(field)).toList();
+        HumanHandoffNotification notification = HumanHandoffNotification.create(
+                HumanHandoffIds.idempotencyKey(conversation.id(), conversation.version()),
+                conversation.id(), turnId, conversation.handoffReason(), conversation.selectedService(),
+                conversation.commercialStage().name(), conversation.paymentStatus().name(),
+                present, missing, now);
+        try {
+            handoffNotifications.notifyIfAbsent(notification);
+        } catch (RuntimeException ignored) {
+            // Human ownership and the visible acknowledgement remain safe
+            // even when the optional internal notification sink is down.
+        }
+    }
+
     private void appendHumanDecision(ReceptionConversation conversation, String eventId,
                                      String correlationId, String text) {
         ReceptionMessage message = new ReceptionMessage(UUID.randomUUID().toString(),
@@ -809,6 +843,9 @@ public final class ReceptionOrchestrator {
                 "policy:" + canonical.id(), inboundMessages.stream().map(ReceptionMessage::id).toList(),
                 ReceptionTurnStatus.QUEUED, null, null, AgentUsage.empty(), null).start(last.occurredAt());
         turns.save(turn);
+        if (canonical.isHuman()) {
+            notifyHumanHandoff(canonical, turn.id());
+        }
         appendOutbound(canonical, last.eventId() + ":outbound", correlationId, decision.output().message());
         ReceptionTurn completed = turn.complete(AgentUsage.empty(), clock.instant(), decision.output());
         turns.save(completed);
@@ -855,6 +892,7 @@ public final class ReceptionOrchestrator {
             if (human != beforeChat) {
                 human = conversations.save(human);
             }
+            notifyHumanHandoff(human, turn.id());
             ensureHandoffAck(human, turn.correlationId(), clock.instant(), SAFE_PAYMENT_PROOF_HANDOFF_MESSAGE);
             ReceptionTurn blocked = turn.blockByHuman(clock.instant());
             turns.save(blocked);

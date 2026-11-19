@@ -1,6 +1,7 @@
 package br.com.urbana.connect.infrastructure.persistence.mongodb.reception;
 
 import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
+import br.com.urbana.connect.domain.reception.model.ReceptionMode;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -8,6 +9,7 @@ import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
 
+import java.util.List;
 import java.util.Optional;
 
 public class MongoReceptionConversationGateway implements ReceptionConversationGateway {
@@ -27,6 +29,11 @@ public class MongoReceptionConversationGateway implements ReceptionConversationG
     @Override
     public Optional<ReceptionConversation> findByContactId(String contactId) {
         return repository.findByContactId(contactId).map(this::toDomain);
+    }
+
+    @Override
+    public List<ReceptionConversation> findByMode(ReceptionMode mode) {
+        return repository.findByModeOrderByUpdatedAtAsc(mode).stream().map(this::toDomain).toList();
     }
 
     @Override

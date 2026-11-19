@@ -2,13 +2,9 @@ package br.com.urbana.connect.infrastructure.persistence.mongodb.reception;
 
 import br.com.urbana.connect.domain.reception.model.HumanHandoffNotification;
 import br.com.urbana.connect.domain.reception.port.out.HumanHandoffNotificationGateway;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.stereotype.Component;
 
 /** Durable internal outbox record for a handoff notification. */
-@Component
-@ConditionalOnProperty(name = "hermes.poc.enabled", havingValue = "true")
 public final class MongoHumanHandoffNotificationGateway implements HumanHandoffNotificationGateway {
     private final SpringDataHumanHandoffNotificationRepository repository;
 

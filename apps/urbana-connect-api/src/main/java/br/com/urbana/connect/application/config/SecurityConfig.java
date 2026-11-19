@@ -16,7 +16,8 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http,
             @Value("${hermes.poc.enabled:false}") boolean pocEnabled,
-            @Value("${urbana.payments.poc-api.enabled:false}") boolean paymentsPocEnabled) throws Exception {
+            @Value("${urbana.payments.poc-api.enabled:false}") boolean paymentsPocEnabled,
+            @Value("${operator.panel.enabled:false}") boolean operatorPanelEnabled) throws Exception {
         http
             .csrf(AbstractHttpConfigurer::disable)
             .authorizeHttpRequests(auth -> {
@@ -32,6 +33,11 @@ public class SecurityConfig {
                 }
                 if (paymentsPocEnabled) {
                     auth.requestMatchers("/api/poc/payments/**").permitAll();
+                }
+                if (pocEnabled && operatorPanelEnabled) {
+                    // The controller enforces its own required bearer token;
+                    // no history or outbound operator route is anonymous.
+                    auth.requestMatchers("/api/operator/**").permitAll();
                 }
                 auth.anyRequest().authenticated();
             });

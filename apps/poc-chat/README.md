@@ -29,6 +29,19 @@ Os testes rápidos ficam em `src/` e os cenários Playwright em `e2e/`:
 npm run test:e2e
 ```
 
+## Painel da arquiteta
+
+O painel autorizado fica em `/painel`. Ele lista **Aguardando atendimento
+humano**, mostra o histórico canônico, permite assumir a conversa, responder
+pelo mesmo destinatário do WhatsApp e devolver a conversa à Urba.
+
+O acesso exige um token configurado no backend. No stack local, defina
+`OPERATOR_PANEL_ENABLED=true` e `OPERATOR_PANEL_API_TOKEN=<valor aleatório>`
+em `.env.poc` (veja `.env.poc.example`). Sem os dois, a API do painel não é
+exposta. O token não é embutido no bundle; ele é informado na tela de acesso e
+mantido apenas em `sessionStorage`. A identidade individual de produção (SSO ou
+sessão autenticada) ainda é um item de provisionamento operacional.
+
 ## Container
 
 O contrato estático do container pode ser verificado com:
