@@ -1,13 +1,28 @@
 package br.com.urbana.connect.application.payment;
 
+import br.com.urbana.connect.application.operator.OperatorPanelService;
+import br.com.urbana.connect.application.reception.ReceptionOrchestrator;
+import br.com.urbana.connect.application.reception.ReceptionTurnCoordinator;
+import br.com.urbana.connect.domain.conversation.port.out.WhatsAppMessageGateway;
 import br.com.urbana.connect.domain.payment.model.AsaasPixCharge;
 import br.com.urbana.connect.domain.payment.model.PixChargeRequest;
 import br.com.urbana.connect.domain.payment.port.out.AsaasPaymentGateway;
+import br.com.urbana.connect.domain.reception.model.CommercialStage;
+import br.com.urbana.connect.domain.reception.model.PaymentStatus;
 import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
+import br.com.urbana.connect.domain.reception.model.ReceptionMessageDirection;
+import br.com.urbana.connect.domain.reception.model.ReceptionMode;
+import br.com.urbana.connect.domain.reception.model.ResumeStatus;
 import br.com.urbana.connect.domain.reception.model.TermsConsentAudit;
 import br.com.urbana.connect.domain.reception.model.TermsConsentStatus;
+import br.com.urbana.connect.domain.reception.port.out.ChannelAddressGateway;
+import br.com.urbana.connect.domain.reception.port.out.HermesResumeGateway;
+import br.com.urbana.connect.domain.reception.port.out.HumanAttendanceGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
+import br.com.urbana.connect.domain.reception.port.out.ReceptionTranscriptGateway;
 import br.com.urbana.connect.domain.reception.port.out.TermsConsentAuditGateway;
+import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.MongoReceptionTranscriptGateway;
+import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataReceptionMessageRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -23,6 +38,7 @@ import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.containers.MongoDBContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -30,12 +46,16 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.math.BigDecimal;
 import java.net.URI;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -89,6 +109,12 @@ class PixBriefingIntegrationTest {
 
     @Autowired
     private TermsConsentAuditGateway audits;
+
+    @Autowired
+    private ReceptionTranscriptGateway transcript;
+
+    @MockitoBean
+    private WhatsAppMessageGateway whatsapp;
 
     @Autowired
     private FakeAsaasPaymentGateway asaas;
@@ -283,6 +309,55 @@ class PixBriefingIntegrationTest {
                 .andExpect(jsonPath("$.noticeCount").value(0));
     }
 
+    @Test
+    void providerConfirmationDuringHumanOwnershipUpdatesPanelStatusWithoutOutboundMessage()
+            throws Exception {
+        acceptedConversation("presentation-human");
+        JsonNode charge = createCharge();
+
+        ReceptionConversation ai = conversations.findByContactId(CONTACT_ID).orElseThrow();
+        ReceptionConversation human = conversations.save(ai.requestHumanHandoff(
+                "cliente pediu a arquiteta", NOW.plusSeconds(20)));
+        conversations.save(human.beginResume("resume-1", "idem-1", "sha256:abc", 1,
+                NOW.plusSeconds(21)));
+
+        webhook(event("evt-human-paid", "PAYMENT_RECEIVED",
+                charge.get("providerChargeId").asText(), "RECEIVED", "400.00",
+                charge.get("chargeId").asText(), "PIX"), "Bearer " + WEBHOOK_TOKEN)
+                .andExpect(status().isOk());
+
+        ReceptionConversation updated = conversations.findByContactId(CONTACT_ID).orElseThrow();
+        assertThat(updated.mode()).isEqualTo(ReceptionMode.HUMAN);
+        assertThat(updated.paymentStatus()).isEqualTo(PaymentStatus.CONFIRMED);
+        assertThat(updated.commercialStage()).isEqualTo(CommercialStage.BRIEFING);
+        assertThat(updated.handoffReason()).isEqualTo("cliente pediu a arquiteta");
+        assertThat(updated.resumeStatus()).isEqualTo(ResumeStatus.SYNCHRONIZING);
+        assertThat(updated.resumeId()).isEqualTo("resume-1");
+
+        OperatorPanelService panel = panelService();
+        assertThat(panel.queue().conversations()).singleElement().satisfies(item -> {
+            assertThat(item.contactId()).isEqualTo(CONTACT_ID);
+            assertThat(item.status()).isEqualTo("WAITING");
+            assertThat(item.paymentStatus()).isEqualTo("CONFIRMED");
+            assertThat(item.commercialStage()).isEqualTo("BRIEFING");
+            assertThat(item.reason()).isEqualTo("cliente pediu a arquiteta");
+        });
+        assertThat(panel.history(CONTACT_ID).ownership()).isEqualTo("HUMAN");
+        assertThat(panel.history(CONTACT_ID).conversation().paymentStatus())
+                .isEqualTo(PaymentStatus.CONFIRMED);
+        assertThat(transcript.findByConversationId(updated.id()))
+                .noneMatch(message -> message.direction() == ReceptionMessageDirection.OUTBOUND);
+        verifyNoInteractions(whatsapp);
+    }
+
+    private OperatorPanelService panelService() {
+        return new OperatorPanelService(conversations, transcript,
+                mock(HumanAttendanceGateway.class), mock(ChannelAddressGateway.class), whatsapp,
+                mock(ReceptionOrchestrator.class), mock(HermesResumeGateway.class),
+                new ReceptionTurnCoordinator(),
+                Clock.fixed(NOW.plusSeconds(60), ZoneOffset.UTC));
+    }
+
     private JsonNode createCharge() throws Exception {
         String body = mvc.perform(post("/api/poc/payments/pix-charges/" + CONTACT_ALIAS)
                         .header("Authorization", "Bearer " + POC_TOKEN))
@@ -378,6 +453,12 @@ class PixBriefingIntegrationTest {
         @Primary
         FakeAsaasPaymentGateway fakeAsaasPaymentGateway() {
             return new FakeAsaasPaymentGateway();
+        }
+
+        @Bean
+        ReceptionTranscriptGateway receptionTranscriptGateway(
+                SpringDataReceptionMessageRepository repository) {
+            return new MongoReceptionTranscriptGateway(repository);
         }
     }
 
