@@ -9,7 +9,6 @@ import br.com.urbana.connect.domain.payment.port.out.BriefingReleaseNoticeGatewa
 import br.com.urbana.connect.domain.payment.port.out.PaymentChargeGateway;
 import br.com.urbana.connect.domain.payment.port.out.PaymentEventGateway;
 import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
-import br.com.urbana.connect.domain.reception.model.ReceptionMode;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -138,24 +137,35 @@ public class AsaasWebhookService {
     }
 
     private void confirmConversation(PaymentCharge charge, Instant now) {
-        try {
-            conversations.findByContactId(charge.contactId()).ifPresent(conversation -> {
-                if (conversation.mode() != ReceptionMode.AI
-                        || !conversation.id().equals(charge.conversationId())) {
-                    return;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            Optional<ReceptionConversation> found = conversations.findByContactId(charge.contactId());
+            if (found.isEmpty()) {
+                return;
+            }
+            ReceptionConversation current = found.orElseThrow();
+            if (!current.id().equals(charge.conversationId())
+                    || !Objects.equals(current.contractingUnitId(), charge.contractingUnitId())
+                    || !Objects.equals(current.selectedService(), charge.serviceType())
+                    || !Objects.equals(current.activeTermsConsentId(), charge.termsPresentationId())) {
+                return;
+            }
+            try {
+                ReceptionConversation confirmed = policy.confirmProviderPayment(current, now);
+                if (confirmed != current) {
+                    // The version CAS preserves HUMAN ownership, handoff and
+                    // resume state if another writer advanced the conversation.
+                    conversations.saveExpected(confirmed, current.version());
                 }
-                ReceptionConversation confirmed = policy.confirmProviderPayment(conversation, now);
-                if (confirmed != conversation) {
-                    conversations.save(confirmed);
-                }
-            });
-        } catch (RuntimeException failure) {
-            // The provider confirmation is authoritative for page access; a
-            // conversation projection failure must not make Asaas redeliver an
-            // already-applied event.
-            LOGGER.warn("payment released for charge {} but conversation projection did not update",
-                    charge.id());
+                return;
+            } catch (IllegalStateException staleOrRacing) {
+                // Reload and re-apply the financial projection. The payment
+                // release itself is already durable and provider-authoritative.
+            }
         }
+        // The page release remains authoritative; only the panel projection
+        // could not be refreshed after repeated ownership races.
+        LOGGER.warn("payment released for charge {} but conversation projection did not update",
+                charge.id());
     }
 
     private static boolean isPaidPix(AsaasWebhookEvent event, AsaasWebhookEvent.Payment payment) {

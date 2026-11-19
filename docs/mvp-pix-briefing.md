@@ -63,6 +63,10 @@ O endpoint de demonstração não é uma porta de produção: a conversa usa o m
 6. A transição de liberação é atômica (`AWAITING_PAYMENT -> RELEASED`). O aviso
    (`briefing_release_notices`) tem chave única por cobrança; a entrega externa
    fica para o canal/T04 e não é feita neste recorte.
+7. Se a conversa já estiver em atendimento humano, a confirmação financeira
+   atualiza o status de pagamento da unidade atual no painel, mas preserva
+   `HUMAN`, o motivo do encaminhamento e o estado de retomada. O webhook não
+   envia WhatsApp nem mensagem ao cliente.
 
 ## Demonstração local da página
 
