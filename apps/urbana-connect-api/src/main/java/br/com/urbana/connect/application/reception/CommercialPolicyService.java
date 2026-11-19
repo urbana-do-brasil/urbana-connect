@@ -397,9 +397,14 @@ public final class CommercialPolicyService {
         return conversation.prepareProviderPayment(Objects.requireNonNull(now, "now"));
     }
 
-    /** Provider confirmation is authoritative; proof/human approval is never required on this path. */
+    /**
+     * Provider confirmation is a financial event and remains valid while a
+     * human owns the conversation. It is authoritative, never a new business
+     * authorization, and must preserve the current mode, handoff and resume
+     * state.
+     */
     public ReceptionConversation confirmProviderPayment(ReceptionConversation conversation, Instant now) {
-        requireConversation(conversation);
+        Objects.requireNonNull(conversation, "conversation");
         return conversation.confirmProviderPayment(Objects.requireNonNull(now, "now"));
     }
 
