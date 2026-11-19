@@ -40,7 +40,6 @@ import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.Spring
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataPocPendingEventRepository;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.convert.DurationStyle;
@@ -105,7 +104,6 @@ public class PocReceptionConfiguration {
     }
 
     @Bean
-    @ConditionalOnBean(SpringDataChannelAddressRepository.class)
     public ChannelAddressGateway channelAddressGateway(SpringDataChannelAddressRepository repository) {
         return new MongoChannelAddressGateway(repository);
     }
