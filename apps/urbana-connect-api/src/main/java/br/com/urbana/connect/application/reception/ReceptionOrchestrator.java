@@ -1,6 +1,8 @@
 package br.com.urbana.connect.application.reception;
 
 import br.com.urbana.connect.application.reception.tools.StatefulDomainToolService;
+import br.com.urbana.connect.application.funds.AiFundsGate;
+import br.com.urbana.connect.application.funds.AiFundsHandoff;
 import br.com.urbana.connect.domain.reception.model.AgentNextAction;
 import br.com.urbana.connect.domain.reception.model.AgentOutput;
 import br.com.urbana.connect.domain.reception.model.AgentUsage;
@@ -85,6 +87,7 @@ public final class ReceptionOrchestrator {
             .configure(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY, true)
             .configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true);
     private static final String FAILED_RETRYABLE = "FAILED_RETRYABLE";
+    private static final String AI_FUNDS_RESUME_FAILURE = "AI_FUNDS_EXHAUSTED";
     private static final Duration DEFAULT_DELAY_THRESHOLD = Duration.ofSeconds(5);
     private final HermesSessionService hermes;
     private final ReceptionConversationGateway conversations;
@@ -103,6 +106,7 @@ public final class ReceptionOrchestrator {
     private final Duration delayThreshold;
     private TermsAcceptanceUseCase termsAcceptance;
     private HumanHandoffNotificationGateway handoffNotifications;
+    private AiFundsGate aiFunds;
     private final Map<String, NonProspectPolicy.State> nonProspectStates = new ConcurrentHashMap<>();
     private final Map<String, LongAdder> hermesChatCallsByContact = new ConcurrentHashMap<>();
 
@@ -212,6 +216,11 @@ public final class ReceptionOrchestrator {
     /** Optional additive wiring keeps handoff e-mail out of the domain policy. */
     public void setHumanHandoffNotificationGateway(HumanHandoffNotificationGateway handoffNotifications) {
         this.handoffNotifications = handoffNotifications;
+    }
+
+    /** Optional additive wiring keeps the default-off balance gate out of legacy constructors. */
+    public void setAiFundsGate(AiFundsGate aiFunds) {
+        this.aiFunds = aiFunds;
     }
 
     public ReceptionOrchestrator(HermesSessionService hermes,
@@ -419,6 +428,12 @@ public final class ReceptionOrchestrator {
         if (resumeGateway == null) {
             ReceptionConversation failed = conversations.saveExpected(
                     conversation.failResume(SAFE_RESUME_FAILURE, clock.instant()), conversation.version());
+            return new ResumeReceipt(failed.resumeId(), failed.resumeStatus(), "HUMAN", null,
+                    false, "A conversa permanece com a arquiteta.");
+        }
+        if (!paidInferenceAllowed()) {
+            ReceptionConversation failed = conversations.saveExpected(
+                    conversation.failResume(AI_FUNDS_RESUME_FAILURE, clock.instant()), conversation.version());
             return new ResumeReceipt(failed.resumeId(), failed.resumeStatus(), "HUMAN", null,
                     false, "A conversa permanece com a arquiteta.");
         }
@@ -738,7 +753,9 @@ public final class ReceptionOrchestrator {
         if (conversation.mode() == ReceptionMode.HUMAN) {
             String acknowledgement = events.stream().anyMatch(InboundConversationEvent::isPaymentProof)
                     ? SAFE_PAYMENT_PROOF_HANDOFF_MESSAGE : StatefulDomainToolService.HUMAN_HANDOFF_ACK;
-            ensureHandoffAck(conversation, correlationId, now, acknowledgement);
+            if (!AiFundsHandoff.isQueued(conversation)) {
+                ensureHandoffAck(conversation, correlationId, now, acknowledgement);
+            }
             ReceptionTurn blockedTurn = new ReceptionTurn(UUID.randomUUID().toString(), correlationId,
                     first.contactId(), "human:" + conversation.id(), inboundMessages.stream()
                             .map(ReceptionMessage::id).toList(),
@@ -749,7 +766,72 @@ public final class ReceptionOrchestrator {
             return new TurnReceipt(last.eventId(), correlationId, TurnStatus.BLOCKED_BY_HUMAN, null, null);
         }
 
+        if (!paidInferenceAllowed()) {
+            return blockForAiFunds(conversation, events, inboundMessages, correlationId, now);
+        }
+
         return startTurn(events, conversation, inboundMessages, correlationId, now);
+    }
+
+    private TurnReceipt blockForAiFunds(ReceptionConversation conversation,
+                                        List<InboundConversationEvent> events,
+                                        List<ReceptionMessage> inboundMessages,
+                                        String correlationId, Instant now) {
+        InboundConversationEvent first = events.getFirst();
+        InboundConversationEvent last = events.getLast();
+        boolean newlyQueued = conversation.mode() != ReceptionMode.HUMAN;
+        ReceptionConversation human = newlyQueued
+                ? conversations.save(conversation.requestHumanHandoff(AiFundsHandoff.REASON, now))
+                : conversation;
+        ReceptionTurn blocked = new ReceptionTurn(UUID.randomUUID().toString(), correlationId,
+                first.contactId(), "ai-funds:" + human.id(), inboundMessages.stream()
+                        .map(ReceptionMessage::id).toList(),
+                ReceptionTurnStatus.QUEUED, null, null, AgentUsage.empty(), null)
+                .blockByHuman(now);
+        turns.save(blocked);
+        if (newlyQueued) {
+            notifyHumanHandoff(human, blocked.id());
+        }
+        metrics.recordTurn(blocked);
+        return new TurnReceipt(last.eventId(), correlationId, TurnStatus.BLOCKED_BY_HUMAN, null, null);
+    }
+
+    private TurnReceipt blockRunningTurnForAiFunds(ReceptionTurn turn, String eventId) {
+        Instant now = clock.instant();
+        ReceptionConversation current = conversations.findByContactId(turn.contactId())
+                .orElseThrow(() -> new IllegalStateException("conversation does not exist"));
+        boolean newlyQueued = current.mode() != ReceptionMode.HUMAN;
+        ReceptionConversation human = newlyQueued
+                ? conversations.save(current.requestHumanHandoff(AiFundsHandoff.REASON, now))
+                : current;
+        ReceptionTurn blocked = turn.blockByHuman(now);
+        turns.save(blocked);
+        if (newlyQueued) {
+            notifyHumanHandoff(human, blocked.id());
+        }
+        metrics.recordTurn(blocked, toolLedger(turn));
+        return new TurnReceipt(eventId, turn.correlationId(), TurnStatus.BLOCKED_BY_HUMAN, null, null);
+    }
+
+    private TurnReceipt blockRetryForAiFunds(InboundConversationEvent event,
+                                             ReceptionConversation conversation,
+                                             ReceptionTurn failedTurn) {
+        Instant now = event.occurredAt();
+        boolean newlyQueued = conversation.mode() != ReceptionMode.HUMAN;
+        ReceptionConversation human = newlyQueued
+                ? conversations.save(conversation.requestHumanHandoff(AiFundsHandoff.REASON, now))
+                : conversation;
+        ReceptionTurn blocked = ReceptionTurn.queued(UUID.randomUUID().toString(),
+                        failedTurn.correlationId(), event.contactId(), failedTurn.hermesSessionId(),
+                        failedTurn.inboundMessageIds(), now, failedTurn.historyCheckpoint())
+                .blockByHuman(now);
+        turns.save(blocked);
+        if (newlyQueued) {
+            notifyHumanHandoff(human, blocked.id());
+        }
+        metrics.recordTurn(blocked);
+        return new TurnReceipt(event.eventId(), blocked.correlationId(), TurnStatus.BLOCKED_BY_HUMAN,
+                null, null);
     }
 
     private static List<InboundConversationEvent> deduplicateEvents(List<InboundConversationEvent> events) {
@@ -762,6 +844,9 @@ public final class ReceptionOrchestrator {
                               ReceptionTurn failedTurn) {
         ReceptionConversation conversation = conversations.findByContactId(event.contactId())
                 .orElseThrow(() -> new IllegalStateException("conversation does not exist for retry"));
+        if (!paidInferenceAllowed()) {
+            return blockRetryForAiFunds(event, conversation, failedTurn);
+        }
         ReceptionTurn retryTurn;
         String sessionId = failedTurn.hermesSessionId();
         try {
@@ -859,6 +944,9 @@ public final class ReceptionOrchestrator {
                                 ReceptionTurn turn) {
         InboundConversationEvent first = events.getFirst();
         InboundConversationEvent last = events.getLast();
+        if (!paidInferenceAllowed()) {
+            return blockRunningTurnForAiFunds(turn, last.eventId());
+        }
         ReceptionConversation beforeChat = initial;
         Optional<InboundConversationEvent> interactiveSelection = events.stream()
                 .filter(event -> event.type() == ReceptionMessageType.INTERACTIVE
@@ -925,7 +1013,9 @@ public final class ReceptionOrchestrator {
         // automated publication, so do not pass the agent output through the
         // commercial policy, which intentionally rejects human-mode checks.
         if (canonical.mode() == ReceptionMode.HUMAN) {
-            ensureHandoffAck(canonical, turn.correlationId(), clock.instant());
+            if (!AiFundsHandoff.isQueued(canonical)) {
+                ensureHandoffAck(canonical, turn.correlationId(), clock.instant());
+            }
             ReceptionTurn blocked = turn.blockByHuman(clock.instant());
             turns.save(blocked);
             metrics.recordTurn(blocked, ledger);
@@ -1263,6 +1353,10 @@ public final class ReceptionOrchestrator {
                 .replaceAll("\\p{M}", "").toLowerCase(java.util.Locale.ROOT);
         return normalized.matches("(?s).*\\burba\\b.*")
                 && normalized.contains("urbana do brasil");
+    }
+
+    private boolean paidInferenceAllowed() {
+        return aiFunds == null || aiFunds.paidInferenceAllowed();
     }
 
     private void ensureHandoffAck(ReceptionConversation conversation, String correlationId, Instant now) {

@@ -76,6 +76,22 @@ urbana:
     poc-api:
       enabled: ${PAYMENTS_POC_API_ENABLED:false}
       token: ${PAYMENTS_POC_API_TOKEN:}
+  # OpenRouter account-balance monitoring is default-off. When enabled, use a
+  # dedicated management key only for the read-only GET /credits query. This
+  # integration never purchases or recharges credits. Alert recipients are the
+  # responsible operator and the CEO, comma-separated; the alert e-mail carries
+  # balances only, never customer data or credentials.
+  ai-funds:
+    enabled: ${AI_FUNDS_MONITOR_ENABLED:false}
+    transport: ${AI_FUNDS_TRANSPORT:http}
+    base-url: ${OPENROUTER_API_BASE_URL:https://openrouter.ai/api/v1}
+    management-api-key: ${OPENROUTER_MANAGEMENT_API_KEY:}
+    low-balance-usd: ${AI_FUNDS_LOW_BALANCE_USD:1.00}
+    poll-interval-ms: ${AI_FUNDS_POLL_INTERVAL_MS:300000}
+    initial-delay-ms: ${AI_FUNDS_INITIAL_DELAY_MS:30000}
+    scheduler-enabled: ${AI_FUNDS_SCHEDULER_ENABLED:true}
+    timeout: ${AI_FUNDS_TIMEOUT:10s}
+    alert-recipients: ${AI_FUNDS_ALERT_RECIPIENTS:}
 
 # Authorized architect panel. Disabled by default; enabling it also requires
 # hermes.poc.enabled=true and a non-blank bearer token supplied by the runtime.

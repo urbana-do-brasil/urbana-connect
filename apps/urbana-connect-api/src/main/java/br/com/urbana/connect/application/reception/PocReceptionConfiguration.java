@@ -2,6 +2,7 @@ package br.com.urbana.connect.application.reception;
 
 import br.com.urbana.connect.application.operator.NotifyingHumanHandoffGateway;
 import br.com.urbana.connect.application.operator.OperatorEmailGateway;
+import br.com.urbana.connect.application.funds.AiFundsGate;
 import br.com.urbana.connect.application.payment.PixCheckoutService;
 import br.com.urbana.connect.application.reception.tools.DomainToolInvocationUseCase;
 import br.com.urbana.connect.application.reception.tools.DomainToolService;
@@ -214,12 +215,14 @@ public class PocReceptionConfiguration {
             TermsAcceptanceUseCase termsAcceptance,
             @Qualifier("notifyingHandoffGateway")
             HumanHandoffNotificationGateway handoffNotifications,
+            ObjectProvider<AiFundsGate> aiFundsGate,
             @Value("${hermes.poc.delay-threshold:5s}") String delayThreshold) {
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(hermes, conversations, facts, transcript, turns,
                 policy, coordinator, leases, invocations, Clock.systemUTC(), metrics, returningCustomers,
                 nonProspectPolicy, DurationStyle.detectAndParse(delayThreshold));
         orchestrator.setTermsAcceptanceUseCase(termsAcceptance);
         orchestrator.setHumanHandoffNotificationGateway(handoffNotifications);
+        aiFundsGate.ifAvailable(orchestrator::setAiFundsGate);
         return orchestrator;
     }
 

@@ -122,6 +122,16 @@ MongoDB nem a Sessions API do Hermes diretamente.
 Este roteiro valida somente o contrato legado do webhook. Para testar a Urba
 com Hermes, use o `poc-chat` ou o quickstart da spec 006.
 
+## Monitoramento de saldo OpenRouter
+
+O monitor de saldo da conta OpenRouter é desativado por padrão e não executa
+compra ou recarga. Quando habilitado, usa apenas a consulta read-only oficial
+`GET /credits` com uma management key dedicada, alerta o responsável e a CEO
+uma vez por ciclo de recarga e encaminha conversas afetadas para atendimento
+humano sem resposta automática ao cliente. Consulte
+[`docs/ai-funds-monitoring.md`](docs/ai-funds-monitoring.md) para configuração,
+limites e o procedimento de retomada.
+
 ```bash
 # Verificação de challenge (simulando Meta)
 curl "http://localhost:8081/api/webhook?hub.mode=subscribe&hub.verify_token=SEU_TOKEN&hub.challenge=12345"
