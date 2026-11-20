@@ -17,8 +17,12 @@ class DisabledAsaasPaymentGatewayTest {
         DisabledAsaasPaymentGateway gateway = new DisabledAsaasPaymentGateway();
 
         assertThat(gateway.available()).isFalse();
+        assertThat(gateway.supportsCancellation()).isFalse();
         assertThatThrownBy(() -> gateway.createPixCharge(new PixChargeRequest("cus_test",
                 new BigDecimal("400.00"), LocalDate.of(2026, 11, 20), "test", "charge-1")))
+                .isInstanceOf(PaymentProviderUnavailableException.class)
+                .hasMessageContaining("disabled");
+        assertThatThrownBy(() -> gateway.cancelCharge("pay_1"))
                 .isInstanceOf(PaymentProviderUnavailableException.class)
                 .hasMessageContaining("disabled");
     }

@@ -8,6 +8,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import org.springframework.http.MediaType;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
 
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -51,6 +52,46 @@ public final class HttpAsaasPaymentGateway implements AsaasPaymentGateway {
     @Override
     public boolean available() {
         return true;
+    }
+
+    @Override
+    public boolean supportsCancellation() {
+        return true;
+    }
+
+    /**
+     * Official Asaas removal of a still-payable charge. The endpoint returns
+     * {@code {deleted, id}} and never refunds paid amounts; an amount already
+     * received must follow the refund/regularization flow instead.
+     */
+    @Override
+    public void cancelCharge(String providerChargeId) {
+        if (providerChargeId == null || providerChargeId.isBlank()) {
+            throw new IllegalArgumentException("providerChargeId must not be blank");
+        }
+        try {
+            PaymentDeleteResponse response = client.delete()
+                    .uri("/v3/payments/{id}", providerChargeId)
+                    .retrieve()
+                    .body(PaymentDeleteResponse.class);
+            if (response != null && Boolean.TRUE.equals(response.deleted())
+                    && providerChargeId.equals(response.id())) {
+                return;
+            }
+            throw new PaymentProviderUnavailableException(
+                    "Asaas did not confirm removal of the superseded Pix charge");
+        } catch (RestClientResponseException failure) {
+            if (failure.getStatusCode().value() == 404) {
+                // A previous removal is idempotent for our purpose: the charge
+                // is no longer payable.
+                return;
+            }
+            throw new PaymentProviderUnavailableException(
+                    "Asaas rejected removal of the superseded Pix charge", failure);
+        } catch (RestClientException failure) {
+            throw new PaymentProviderUnavailableException(
+                    "Asaas did not answer the superseded Pix charge removal", failure);
+        }
     }
 
     @Override
@@ -120,6 +161,10 @@ public final class HttpAsaasPaymentGateway implements AsaasPaymentGateway {
     @JsonIgnoreProperties(ignoreUnknown = true)
     record AsaasPaymentResponse(String id, String status, BigDecimal value, String invoiceUrl,
                                 String externalReference) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record PaymentDeleteResponse(String id, Boolean deleted) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)

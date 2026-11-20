@@ -16,4 +16,9 @@ public final class DisabledAsaasPaymentGateway implements AsaasPaymentGateway {
     public AsaasPixCharge createPixCharge(PixChargeRequest request) {
         throw new PaymentProviderUnavailableException("Asaas Pix integration is disabled");
     }
+
+    @Override
+    public void cancelCharge(String providerChargeId) {
+        throw new PaymentProviderUnavailableException("Asaas Pix integration is disabled");
+    }
 }

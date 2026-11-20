@@ -2,10 +2,14 @@ package br.com.urbana.connect.application.payment;
 
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
 import br.com.urbana.connect.domain.payment.model.BriefingReleaseNotice;
+import br.com.urbana.connect.domain.payment.model.JointCharge;
+import br.com.urbana.connect.domain.payment.model.JointChargeItem;
+import br.com.urbana.connect.domain.payment.model.JointChargeStatus;
 import br.com.urbana.connect.domain.payment.model.PaymentCharge;
 import br.com.urbana.connect.domain.payment.model.PaymentChargeStatus;
 import br.com.urbana.connect.domain.payment.model.PaymentEventRecord;
 import br.com.urbana.connect.domain.payment.port.out.BriefingReleaseNoticeGateway;
+import br.com.urbana.connect.domain.payment.port.out.JointChargeGateway;
 import br.com.urbana.connect.domain.payment.port.out.PaymentChargeGateway;
 import br.com.urbana.connect.domain.payment.port.out.PaymentEventGateway;
 import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
@@ -34,16 +38,25 @@ public class AsaasWebhookService {
     private final ReceptionConversationGateway conversations;
     private final CommercialPolicyService policy;
     private final BriefingReleaseNoticeGateway notices;
+    private final JointChargeGateway jointCharges;
     private final Clock clock;
 
     public AsaasWebhookService(PaymentEventGateway events, PaymentChargeGateway charges,
                                ReceptionConversationGateway conversations, CommercialPolicyService policy,
                                BriefingReleaseNoticeGateway notices, Clock clock) {
+        this(events, charges, conversations, policy, notices, clock, null);
+    }
+
+    public AsaasWebhookService(PaymentEventGateway events, PaymentChargeGateway charges,
+                               ReceptionConversationGateway conversations, CommercialPolicyService policy,
+                               BriefingReleaseNoticeGateway notices, Clock clock,
+                               JointChargeGateway jointCharges) {
         this.events = Objects.requireNonNull(events, "events");
         this.charges = Objects.requireNonNull(charges, "charges");
         this.conversations = Objects.requireNonNull(conversations, "conversations");
         this.policy = Objects.requireNonNull(policy, "policy");
         this.notices = Objects.requireNonNull(notices, "notices");
+        this.jointCharges = jointCharges;
         this.clock = Objects.requireNonNull(clock, "clock");
     }
 
@@ -65,10 +78,20 @@ public class AsaasWebhookService {
         }
 
         Optional<PaymentCharge> found = charges.findByProviderChargeId(payment.id());
-        if (found.isEmpty()) {
-            return Result.UNKNOWN_CHARGE;
+        if (found.isPresent()) {
+            return processSingle(event, payment, found.orElseThrow(), now);
         }
-        PaymentCharge charge = found.orElseThrow();
+        if (jointCharges != null) {
+            Optional<JointCharge> joint = jointCharges.findByProviderChargeId(payment.id());
+            if (joint.isPresent()) {
+                return processJoint(event, payment, joint.orElseThrow(), now);
+            }
+        }
+        return Result.UNKNOWN_CHARGE;
+    }
+
+    private Result processSingle(AsaasWebhookEvent event, AsaasWebhookEvent.Payment payment,
+                                 PaymentCharge charge, Instant now) {
         if (charge.status() == PaymentChargeStatus.RELEASED) {
             return Result.ALREADY_RELEASED;
         }
@@ -123,6 +146,70 @@ public class AsaasWebhookService {
         return Result.RELEASED;
     }
 
+    private Result processJoint(AsaasWebhookEvent event, AsaasWebhookEvent.Payment payment,
+                                JointCharge charge, Instant now) {
+        if (charge.status() == JointChargeStatus.RELEASED) {
+            return Result.ALREADY_RELEASED;
+        }
+        if (charge.status() == JointChargeStatus.PAID_ON_SUPERSEDED) {
+            return Result.SUPERSEDED_REVIEW;
+        }
+        if (charge.status() == JointChargeStatus.REVIEW_REQUIRED) {
+            if (isPaidPix(event, payment)) {
+                return recordLateJointPayment(charge, payment, now);
+            }
+            return Result.REVIEW_REQUIRED;
+        }
+        if (charge.status() == JointChargeStatus.SUPERSEDED) {
+            if (isPaidPix(event, payment)) {
+                return recordLateJointPayment(charge, payment, now);
+            }
+            return Result.NOT_APPROVED;
+        }
+        if (charge.status() != JointChargeStatus.AWAITING_PAYMENT || !charge.current()) {
+            jointCharges.save(charge.markReview("CHARGE_NOT_AWAITING_PAYMENT", payment.status(), now));
+            return Result.REVIEW_REQUIRED;
+        }
+        if (!isPaidPix(event, payment)) {
+            if (PIX.equals(payment.billingType()) && "CONFIRMED".equals(payment.status())) {
+                jointCharges.save(charge.recordProviderStatus(payment.status(), now));
+                return Result.NOT_APPROVED;
+            }
+            if (isPaidLike(payment)) {
+                jointCharges.save(charge.markReview("PAYMENT_NOT_APPROVED_PIX", payment.status(), now));
+                return Result.REVIEW_REQUIRED;
+            }
+            jointCharges.save(charge.recordProviderStatus(payment.status(), now));
+            return Result.NOT_APPROVED;
+        }
+
+        boolean sameReference = charge.externalReference().equals(payment.externalReference());
+        boolean sameAmount = charge.matchesAcceptedAmount(payment.value());
+        if (!sameReference || !sameAmount) {
+            jointCharges.save(charge.markReview(!sameReference
+                    ? "EXTERNAL_REFERENCE_MISMATCH" : "AMOUNT_MISMATCH", payment.status(), now));
+            return Result.REVIEW_REQUIRED;
+        }
+
+        if (!jointCharges.markReleased(charge.id(), payment.status(), now)) {
+            JointCharge latest = jointCharges.findById(charge.id()).orElse(charge);
+            return latest.released() ? Result.ALREADY_RELEASED : Result.REVIEW_REQUIRED;
+        }
+
+        confirmJointConversation(charge, now);
+        return Result.RELEASED;
+    }
+
+    private Result recordLateJointPayment(JointCharge charge, AsaasWebhookEvent.Payment payment,
+                                          Instant now) {
+        if (payment.value() == null) {
+            jointCharges.save(charge.markReview("PAYMENT_VALUE_MISSING", payment.status(), now));
+            return Result.REVIEW_REQUIRED;
+        }
+        jointCharges.save(charge.markPaidOnSuperseded(payment.value(), payment.status(), now));
+        return Result.SUPERSEDED_REVIEW;
+    }
+
     private Result reconcileDuplicate(AsaasWebhookEvent.Payment payment, Instant now) {
         Optional<PaymentCharge> found = charges.findByProviderChargeId(payment.id());
         if (found.isPresent()) {
@@ -131,6 +218,23 @@ public class AsaasWebhookService {
                 confirmConversation(released, now);
                 notices.recordIfAbsent(BriefingReleaseNotice.queued(released, now));
                 return Result.ALREADY_RELEASED;
+            }
+            return Result.DUPLICATE;
+        }
+        if (jointCharges != null) {
+            Optional<JointCharge> joint = jointCharges.findByProviderChargeId(payment.id());
+            if (joint.isPresent()) {
+                JointCharge charge = joint.orElseThrow();
+                if (charge.released()) {
+                    confirmJointConversation(charge, now);
+                    return Result.ALREADY_RELEASED;
+                }
+                if (charge.status() == JointChargeStatus.PAID_ON_SUPERSEDED) {
+                    return Result.SUPERSEDED_REVIEW;
+                }
+                if (charge.status() == JointChargeStatus.REVIEW_REQUIRED) {
+                    return Result.REVIEW_REQUIRED;
+                }
             }
         }
         return Result.DUPLICATE;
@@ -166,6 +270,39 @@ public class AsaasWebhookService {
         // could not be refreshed after repeated ownership races.
         LOGGER.warn("payment released for charge {} but conversation projection did not update",
                 charge.id());
+    }
+
+    private void confirmJointConversation(JointCharge charge, Instant now) {
+        for (int attempt = 0; attempt < 3; attempt++) {
+            Optional<ReceptionConversation> found = conversations.findByContactId(charge.contactId());
+            if (found.isEmpty()) {
+                return;
+            }
+            ReceptionConversation current = found.orElseThrow();
+            boolean matchesOneUnit = charge.items().stream().anyMatch(item -> matches(current, item));
+            if (!matchesOneUnit) {
+                return;
+            }
+            try {
+                ReceptionConversation confirmed = policy.confirmProviderPayment(current, now);
+                if (confirmed != current) {
+                    conversations.saveExpected(confirmed, current.version());
+                }
+                return;
+            } catch (IllegalStateException staleOrRacing) {
+                // Reload and re-apply the financial projection. The payment
+                // release itself is already durable and provider-authoritative.
+            }
+        }
+        LOGGER.warn("joint payment released for charge {} but conversation projection did not update",
+                charge.id());
+    }
+
+    private static boolean matches(ReceptionConversation conversation, JointChargeItem item) {
+        return conversation.id().equals(item.conversationId())
+                && Objects.equals(conversation.contractingUnitId(), item.contractingUnitId())
+                && Objects.equals(conversation.selectedService(), item.serviceType())
+                && Objects.equals(conversation.activeTermsConsentId(), item.termsPresentationId());
     }
 
     private static boolean isPaidPix(AsaasWebhookEvent event, AsaasWebhookEvent.Payment payment) {
