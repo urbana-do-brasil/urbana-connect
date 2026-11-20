@@ -1,6 +1,7 @@
 package br.com.urbana.connect.application.reception;
 
 import br.com.urbana.connect.application.reception.tools.StatefulDomainToolService;
+import br.com.urbana.connect.application.funds.AiFundsHandoff;
 import br.com.urbana.connect.domain.reception.model.AgentNextAction;
 import br.com.urbana.connect.domain.reception.model.AgentOutput;
 import br.com.urbana.connect.domain.reception.model.DomainToolInvocation;
@@ -96,18 +97,21 @@ public final class ReceptionTurnReconciliationService {
 
         ReceptionConversation current = conversations.findByContactId(turn.contactId()).orElse(null);
         if (current != null && current.mode() == ReceptionMode.HUMAN) {
-            String ackEventId = StatefulDomainToolService.handoffAckEventId(current);
-            if (transcript.findByEventId(ackEventId).isEmpty()) {
-                transcript.appendIfAbsent(new ReceptionMessage(UUID.randomUUID().toString(), ackEventId,
-                        turn.correlationId(), current.id(), turn.contactId(), ReceptionMessageDirection.OUTBOUND,
-                        ReceptionMessageSender.URBA, ReceptionMessageType.TEXT,
-                        StatefulDomainToolService.HUMAN_HANDOFF_ACK, null, null, clock.instant()));
+            if (!AiFundsHandoff.isQueued(current)) {
+                String ackEventId = StatefulDomainToolService.handoffAckEventId(current);
+                if (transcript.findByEventId(ackEventId).isEmpty()) {
+                    transcript.appendIfAbsent(new ReceptionMessage(UUID.randomUUID().toString(), ackEventId,
+                            turn.correlationId(), current.id(), turn.contactId(), ReceptionMessageDirection.OUTBOUND,
+                            ReceptionMessageSender.URBA, ReceptionMessageType.TEXT,
+                            StatefulDomainToolService.HUMAN_HANDOFF_ACK, null, null, clock.instant()));
+                }
             }
             turns.save(turn.blockByHuman(clock.instant()));
             if (leases != null) {
                 leases.releaseForReconciliation(turn.hermesSessionId(), turn.id());
             }
-            return Optional.of(StatefulDomainToolService.HUMAN_HANDOFF_ACK);
+            return Optional.of(AiFundsHandoff.isQueued(current)
+                    ? AiFundsHandoff.REASON : StatefulDomainToolService.HUMAN_HANDOFF_ACK);
         }
 
         Checkpoint checkpoint = Checkpoint.parse(turn.historyCheckpoint()).orElse(null);
@@ -131,18 +135,21 @@ public final class ReceptionTurnReconciliationService {
         ReceptionConversation conversation = conversations.findByContactId(turn.contactId()).orElse(null);
         if (conversation == null) return Optional.empty();
         if (conversation.mode() == ReceptionMode.HUMAN) {
-            String ackEventId = StatefulDomainToolService.handoffAckEventId(conversation);
-            if (transcript.findByEventId(ackEventId).isEmpty()) {
-                transcript.appendIfAbsent(new ReceptionMessage(UUID.randomUUID().toString(), ackEventId,
-                        turn.correlationId(), conversation.id(), turn.contactId(), ReceptionMessageDirection.OUTBOUND,
-                        ReceptionMessageSender.URBA, ReceptionMessageType.TEXT,
-                        StatefulDomainToolService.HUMAN_HANDOFF_ACK, null, null, clock.instant()));
+            if (!AiFundsHandoff.isQueued(conversation)) {
+                String ackEventId = StatefulDomainToolService.handoffAckEventId(conversation);
+                if (transcript.findByEventId(ackEventId).isEmpty()) {
+                    transcript.appendIfAbsent(new ReceptionMessage(UUID.randomUUID().toString(), ackEventId,
+                            turn.correlationId(), conversation.id(), turn.contactId(), ReceptionMessageDirection.OUTBOUND,
+                            ReceptionMessageSender.URBA, ReceptionMessageType.TEXT,
+                            StatefulDomainToolService.HUMAN_HANDOFF_ACK, null, null, clock.instant()));
+                }
             }
             turns.save(turn.blockByHuman(clock.instant()));
             if (leases != null) {
                 leases.releaseForReconciliation(turn.hermesSessionId(), turn.id());
             }
-            return Optional.of(StatefulDomainToolService.HUMAN_HANDOFF_ACK);
+            return Optional.of(AiFundsHandoff.isQueued(conversation)
+                    ? AiFundsHandoff.REASON : StatefulDomainToolService.HUMAN_HANDOFF_ACK);
         }
         boolean newerInbound = transcript.findByConversationId(conversation.id()).stream()
                 .filter(message -> message.direction() == ReceptionMessageDirection.INBOUND)
