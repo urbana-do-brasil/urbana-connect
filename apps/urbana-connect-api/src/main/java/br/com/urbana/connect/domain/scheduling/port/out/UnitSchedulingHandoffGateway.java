@@ -22,6 +22,21 @@ public interface UnitSchedulingHandoffGateway {
 
     List<UnitSchedulingHandoff> findQueued();
 
+    default List<UnitSchedulingHandoff> findSent() {
+        return List.of();
+    }
+
+    /**
+     * One atomic transition after the provider accepted the message. It records
+     * the accepted time and the ready time together, so a crash cannot leave a
+     * queued handoff with a sent notice and no recovery path.
+     */
+    default Optional<UnitSchedulingHandoff> markHandoffAccepted(String id, long expectedVersion,
+                                                                Instant now) {
+        return markSent(id, expectedVersion, now)
+                .flatMap(sent -> markHandoffReady(sent.id(), sent.version(), now));
+    }
+
     Optional<UnitSchedulingHandoff> markSent(String id, long expectedVersion, Instant now);
 
     Optional<UnitSchedulingHandoff> markHandoffReady(String id, long expectedVersion, Instant now);

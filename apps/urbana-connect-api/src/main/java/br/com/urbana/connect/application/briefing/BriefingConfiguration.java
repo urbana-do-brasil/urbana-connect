@@ -1,5 +1,6 @@
 package br.com.urbana.connect.application.briefing;
 
+import br.com.urbana.connect.application.notice.OperationalNoticeService;
 import br.com.urbana.connect.application.payment.BriefingPageService;
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
 import br.com.urbana.connect.domain.briefing.model.BriefingArchitectPrincipal;
@@ -102,10 +103,13 @@ public class BriefingConfiguration {
                                                      BriefingProperties properties,
                                                      ObjectProvider<BriefingReviewNotifier> notifier,
                                                      ObjectProvider<BriefingCorrectionNotifier> correctionNotifier,
+                                                     ObjectProvider<OperationalNoticeService> operationalNotices,
                                                      Clock clock) {
-        return new BriefingDraftService(drafts, attachments, storage, catalog, properties,
-                Optional.ofNullable(notifier.getIfAvailable()),
+        BriefingDraftService service = new BriefingDraftService(drafts, attachments, storage, catalog,
+                properties, Optional.ofNullable(notifier.getIfAvailable()),
                 Optional.ofNullable(correctionNotifier.getIfAvailable()), clock);
+        operationalNotices.ifAvailable(service::setOperationalNotices);
+        return service;
     }
 
     /**

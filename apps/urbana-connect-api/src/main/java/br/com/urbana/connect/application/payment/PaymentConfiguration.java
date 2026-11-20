@@ -1,7 +1,9 @@
 package br.com.urbana.connect.application.payment;
 
+import br.com.urbana.connect.application.notice.OperationalNoticeService;
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
 import br.com.urbana.connect.application.reception.TermsAcceptanceUseCase;
+import br.com.urbana.connect.domain.notice.port.out.BriefingLocatorVault;
 import br.com.urbana.connect.domain.payment.port.out.AsaasPaymentGateway;
 import br.com.urbana.connect.domain.payment.port.out.BriefingReleaseNoticeGateway;
 import br.com.urbana.connect.domain.payment.port.out.JointChargeGateway;
@@ -19,6 +21,7 @@ import br.com.urbana.connect.infrastructure.persistence.mongodb.payment.SpringDa
 import br.com.urbana.connect.infrastructure.persistence.mongodb.payment.SpringDataJointChargeRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.payment.SpringDataPaymentChargeRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.payment.SpringDataPaymentEventRepository;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -85,9 +88,12 @@ public class PaymentConfiguration {
                                                  PaymentChargeGateway charges,
                                                  BriefingReleaseNoticeGateway notices,
                                                  AsaasPaymentGateway gateway,
+                                                 ObjectProvider<BriefingLocatorVault> locatorVault,
                                                  Clock paymentClock) {
-        return new PixCheckoutService(properties, conversations, termsAcceptance, policy, charges,
-                notices, gateway, paymentClock);
+        PixCheckoutService service = new PixCheckoutService(properties, conversations, termsAcceptance,
+                policy, charges, notices, gateway, paymentClock);
+        locatorVault.ifAvailable(service::setBriefingLocatorVault);
+        return service;
     }
 
     @Bean
@@ -97,9 +103,12 @@ public class PaymentConfiguration {
                                                  CommercialPolicyService policy,
                                                  JointChargeGateway jointCharges,
                                                  AsaasPaymentGateway gateway,
+                                                 ObjectProvider<BriefingLocatorVault> locatorVault,
                                                  Clock paymentClock) {
-        return new JointChargeService(properties, conversations, audits, policy, jointCharges,
-                gateway, paymentClock);
+        JointChargeService service = new JointChargeService(properties, conversations, audits, policy,
+                jointCharges, gateway, paymentClock);
+        locatorVault.ifAvailable(service::setBriefingLocatorVault);
+        return service;
     }
 
     @Bean
@@ -110,9 +119,12 @@ public class PaymentConfiguration {
                                                    BriefingReleaseNoticeGateway notices,
                                                    JointChargeGateway jointCharges,
                                                    AsaasPaymentGateway asaas,
+                                                   ObjectProvider<OperationalNoticeService> operationalNotices,
                                                    Clock paymentClock) {
-        return new AsaasWebhookService(events, charges, conversations, policy, notices, paymentClock,
-                jointCharges, asaas);
+        AsaasWebhookService service = new AsaasWebhookService(events, charges, conversations, policy,
+                notices, paymentClock, jointCharges, asaas);
+        operationalNotices.ifAvailable(service::setOperationalNotices);
+        return service;
     }
 
     @Bean

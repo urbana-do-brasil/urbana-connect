@@ -1,19 +1,12 @@
 package br.com.urbana.connect.application.scheduling;
 
-import br.com.urbana.connect.application.funds.AiFundsGate;
+import br.com.urbana.connect.application.notice.OperationalNoticeService;
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
-import br.com.urbana.connect.domain.reception.port.out.ChannelAddressGateway;
-import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
-import br.com.urbana.connect.domain.reception.port.out.ReceptionTranscriptGateway;
 import br.com.urbana.connect.domain.scheduling.port.out.ApprovedBriefingReader;
-import br.com.urbana.connect.domain.scheduling.port.out.SchedulingLinkSender;
 import br.com.urbana.connect.domain.scheduling.port.out.UnitSchedulingHandoffGateway;
-import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.MongoReceptionTranscriptGateway;
-import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataReceptionMessageRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.scheduling.MongoApprovedBriefingReader;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.scheduling.MongoUnitSchedulingHandoffGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.scheduling.SpringDataUnitSchedulingHandoffRepository;
-import br.com.urbana.connect.infrastructure.scheduling.DisabledSchedulingLinkSender;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -24,13 +17,11 @@ import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
 import java.time.Clock;
-import java.util.function.BooleanSupplier;
 
 /**
  * T08 wiring is default-off. Enabling it validates the authoritative booking
- * link at startup. No outbound provider is instantiated: the default transport
- * rejects with {@code DELIVERY_NOT_CONFIGURED}, and #78 replaces the port when
- * authorized WhatsApp notices are enabled.
+ * link at startup. All outbound delivery is claimed by the T09 notice outbox;
+ * without it the handoff stays queued with an explicit reason.
  */
 @Configuration(proxyBeanMethods = false)
 @Profile("!test")
@@ -51,39 +42,17 @@ public class SchedulingConfiguration {
     }
 
     @Bean
-    public SchedulingMessageRenderer schedulingMessageRenderer() {
-        return new DefaultSchedulingMessageRenderer();
-    }
-
-    @Bean
     public SchedulingHandoffService schedulingHandoffService(
             UnitSchedulingHandoffGateway handoffs,
             ApprovedBriefingReader approvedBriefings,
-            ReceptionConversationGateway conversations,
-            ObjectProvider<ReceptionTranscriptGateway> transcript,
-            ObjectProvider<SpringDataReceptionMessageRepository> receptionMessages,
-            ChannelAddressGateway addresses,
             CommercialPolicyService catalog,
-            ObjectProvider<SchedulingLinkSender> sender,
-            SchedulingMessageRenderer renderer,
             SchedulingProperties properties,
-            ObjectProvider<AiFundsGate> fundsGate,
+            ObjectProvider<OperationalNoticeService> operationalNotices,
             Clock clock) {
-        SchedulingLinkSender resolvedSender = sender.getIfAvailable(DisabledSchedulingLinkSender::new);
-        ReceptionTranscriptGateway resolvedTranscript = transcript.getIfAvailable();
-        if (resolvedTranscript == null) {
-            SpringDataReceptionMessageRepository repository = receptionMessages.getIfAvailable();
-            if (repository != null) {
-                resolvedTranscript = new MongoReceptionTranscriptGateway(repository);
-            }
-        }
-        BooleanSupplier fundsAllowed = () -> {
-            AiFundsGate gate = fundsGate.getIfAvailable();
-            return gate == null || gate.paidInferenceAllowed();
-        };
-        return new SchedulingHandoffService(handoffs, approvedBriefings, conversations,
-                resolvedTranscript, addresses, catalog, resolvedSender, renderer, properties,
-                fundsAllowed, clock);
+        SchedulingHandoffService service = new SchedulingHandoffService(handoffs,
+                approvedBriefings, catalog, properties, clock);
+        operationalNotices.ifAvailable(service::setOperationalNotices);
+        return service;
     }
 
     @Bean

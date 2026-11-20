@@ -1,34 +1,24 @@
 package br.com.urbana.connect.application.scheduling;
 
 import br.com.urbana.connect.application.briefing.BriefingException;
+import br.com.urbana.connect.application.notice.NoticeDispatchResult;
+import br.com.urbana.connect.application.notice.OperationalNoticeService;
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
 import br.com.urbana.connect.domain.briefing.model.BriefingArchitectPrincipal;
-import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
-import br.com.urbana.connect.domain.reception.model.ReceptionMessage;
-import br.com.urbana.connect.domain.reception.model.ReceptionMessageDirection;
-import br.com.urbana.connect.domain.reception.model.ReceptionMessageSender;
-import br.com.urbana.connect.domain.reception.port.out.ChannelAddressGateway;
-import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
-import br.com.urbana.connect.domain.reception.port.out.ReceptionTranscriptGateway;
 import br.com.urbana.connect.domain.scheduling.model.ApprovedBriefingCandidate;
-import br.com.urbana.connect.domain.scheduling.model.SchedulingDeliveryReceipt;
-import br.com.urbana.connect.domain.scheduling.model.SchedulingLinkMessage;
 import br.com.urbana.connect.domain.scheduling.model.UnitSchedulingHandoff;
 import br.com.urbana.connect.domain.scheduling.port.out.ApprovedBriefingReader;
-import br.com.urbana.connect.domain.scheduling.port.out.SchedulingLinkSender;
 import br.com.urbana.connect.domain.scheduling.port.out.UnitSchedulingHandoffGateway;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
-import java.util.function.BooleanSupplier;
 
 /**
  * T08 application boundary. Approved briefing revisions are reconciled into
@@ -51,43 +41,36 @@ public final class SchedulingHandoffService {
     public static final String WINDOW_CLOSED = "WINDOW_CLOSED";
     public static final String RECIPIENT_UNAVAILABLE = "RECIPIENT_UNAVAILABLE";
     public static final String DELIVERY_REJECTED = "DELIVERY_REJECTED";
+    public static final String NOTICE_OUTBOX_DISABLED = "NOTICE_OUTBOX_DISABLED";
 
     private final UnitSchedulingHandoffGateway handoffs;
     private final ApprovedBriefingReader approvedBriefings;
-    private final ReceptionConversationGateway conversations;
-    private final ReceptionTranscriptGateway transcript;
-    private final ChannelAddressGateway addresses;
     private final CommercialPolicyService catalog;
-    private final SchedulingLinkSender sender;
-    private final SchedulingMessageRenderer renderer;
     private final SchedulingProperties properties;
-    private final BooleanSupplier fundsAllowed;
     private final Clock clock;
     private final String bookingUrl;
+    private OperationalNoticeService operationalNotices;
 
     public SchedulingHandoffService(UnitSchedulingHandoffGateway handoffs,
                                     ApprovedBriefingReader approvedBriefings,
-                                    ReceptionConversationGateway conversations,
-                                    ReceptionTranscriptGateway transcript,
-                                    ChannelAddressGateway addresses,
                                     CommercialPolicyService catalog,
-                                    SchedulingLinkSender sender,
-                                    SchedulingMessageRenderer renderer,
                                     SchedulingProperties properties,
-                                    BooleanSupplier fundsAllowed,
                                     Clock clock) {
         this.handoffs = Objects.requireNonNull(handoffs, "handoffs");
         this.approvedBriefings = Objects.requireNonNull(approvedBriefings, "approvedBriefings");
-        this.conversations = Objects.requireNonNull(conversations, "conversations");
-        this.transcript = transcript;
-        this.addresses = Objects.requireNonNull(addresses, "addresses");
         this.catalog = Objects.requireNonNull(catalog, "catalog");
-        this.sender = Objects.requireNonNull(sender, "sender");
-        this.renderer = Objects.requireNonNull(renderer, "renderer");
         this.properties = Objects.requireNonNull(properties, "properties");
-        this.fundsAllowed = fundsAllowed == null ? () -> true : fundsAllowed;
         this.clock = clock == null ? Clock.systemUTC() : clock;
         this.bookingUrl = properties.isEnabled() ? properties.validatedBookingUri().toString() : null;
+    }
+
+    /**
+     * T09 transport boundary. Every send is claimed in the durable notice
+     * outbox before the provider call. Without it, the handoff stays queued
+     * instead of falling back to an unclaimed direct send.
+     */
+    public void setOperationalNotices(OperationalNoticeService operationalNotices) {
+        this.operationalNotices = operationalNotices;
     }
 
     /**
@@ -147,6 +130,16 @@ public final class SchedulingHandoffService {
             return 0;
         }
         int ready = 0;
+        if (operationalNotices != null) {
+            // A notice already accepted by the provider may have crashed before
+            // the handoff CAS. Promote it without calling the provider again.
+            operationalNotices.recover();
+            for (UnitSchedulingHandoff sent : handoffs.findSent()) {
+                if (promoteSentHandoff(sent.id())) {
+                    ready++;
+                }
+            }
+        }
         for (UnitSchedulingHandoff handoff : handoffs.findQueued()) {
             SchedulingHandoffView dispatched = deliver(handoff.id());
             if (dispatched.handoffReady()) {
@@ -167,49 +160,92 @@ public final class SchedulingHandoffService {
             return view(handoff);
         }
         Instant now = clock.instant();
-        String blocked = blockReason(handoff, now);
-        if (blocked != null) {
-            UnitSchedulingHandoff current = handoffs.recordBlocked(handoff.id(), handoff.version(), blocked, now)
-                    .orElseGet(() -> reload(handoff.id()));
-            return view(current);
-        }
-        String address = addresses.findAddress(handoff.contactId())
-                .filter(value -> !value.isBlank())
-                .orElseThrow(() -> new IllegalStateException("validated recipient disappeared"));
-        SchedulingLinkMessage message = new SchedulingLinkMessage(address, handoff.bookingUrl(),
-                handoff.briefingId(), handoff.briefingRevision(), handoff.contractingUnitId(),
-                handoff.serviceName(), handoff.environmentName());
-        SchedulingDeliveryReceipt receipt;
-        try {
-            receipt = sender.send(message, renderer.render(message));
-        } catch (RuntimeException failure) {
-            LOGGER.warn("scheduling_handoff_transport_failed handoff={} unit={}", handoff.id(),
-                    handoff.contractingUnitId(), failure);
-            receipt = SchedulingDeliveryReceipt.rejected(DELIVERY_REJECTED);
-        }
-        if (receipt == null || !receipt.accepted()) {
-            Instant failedAt = clock.instant();
+        if (operationalNotices == null) {
             UnitSchedulingHandoff current = handoffs.recordBlocked(handoff.id(), handoff.version(),
-                            DELIVERY_REJECTED, failedAt)
+                            NOTICE_OUTBOX_DISABLED, now)
                     .orElseGet(() -> reload(handoff.id()));
             return view(current);
         }
-        Instant sentAt = clock.instant();
-        UnitSchedulingHandoff sent = handoffs.markSent(handoff.id(), handoff.version(), sentAt)
-                .orElseGet(() -> reload(handoff.id()));
-        if (sent.isSent()) {
-            String sentId = sent.id();
-            sent = handoffs.markHandoffReady(sent.id(), sent.version(), clock.instant())
-                    .orElseGet(() -> reload(sentId));
+        return deliverThroughNotices(handoff, now);
+    }
+
+    private SchedulingHandoffView deliverThroughNotices(UnitSchedulingHandoff handoff, Instant now) {
+        if (!approvedBriefings.isApprovedAtRevision(handoff.briefingId(), handoff.briefingRevision())) {
+            UnitSchedulingHandoff blocked = handoffs.recordBlocked(handoff.id(), handoff.version(),
+                            BRIEFING_NOT_READY, now)
+                    .orElseGet(() -> reload(handoff.id()));
+            return view(blocked);
         }
-        if (sent.isHandoffReady()) {
-            LOGGER.info("scheduling_handoff_ready handoff={} unit={}", sent.id(),
-                    sent.contractingUnitId());
-        } else {
-            LOGGER.warn("scheduling_handoff_sent_without_context handoff={} unit={}", sent.id(),
-                    sent.contractingUnitId());
+        var notice = operationalNotices.briefingApproved(handoff).orElse(null);
+        if (notice == null) {
+            return view(reload(handoff.id()));
         }
-        return view(sent);
+        NoticeDispatchResult result = operationalNotices.dispatch(notice.id());
+        if (result.sent()) {
+            return view(promoteAcceptedHandoff(handoff.id(), clock.instant()));
+        }
+        String reason = transportReason(result.reason());
+        if (reason != null) {
+            UnitSchedulingHandoff current = reload(handoff.id());
+            if (current.isQueued()) {
+                String currentId = current.id();
+                current = handoffs.recordBlocked(currentId, current.version(), reason,
+                                clock.instant())
+                        .orElseGet(() -> reload(currentId));
+            }
+            return view(current);
+        }
+        return view(reload(handoff.id()));
+    }
+
+    private String transportReason(String reason) {
+        if (reason == null) {
+            return null;
+        }
+        return switch (reason) {
+            case "WAITING_HUMAN" -> HUMAN_PAUSE;
+            case "WAITING_FUNDS" -> FUNDS_PAUSE;
+            case "WAITING_WINDOW" -> WINDOW_CLOSED;
+            case "WAITING_RECIPIENT" -> RECIPIENT_UNAVAILABLE;
+            case "WAITING_CONSENT" -> "WAITING_CONSENT";
+            case "CONSENT_WITHDRAWN" -> "CONSENT_WITHDRAWN";
+            case "LOCATOR_UNAVAILABLE" -> "LOCATOR_UNAVAILABLE";
+            case "CONVERSATION_UNAVAILABLE" -> CONVERSATION_UNAVAILABLE;
+            case "DELIVERY_REJECTED" -> DELIVERY_REJECTED;
+            case "DELIVERY_UNKNOWN" -> "DELIVERY_UNKNOWN";
+            case "DISPATCH_DISABLED" -> "AUTOMATIC_DELIVERY_DISABLED";
+            case "BUSY", "IN_FLIGHT" -> null;
+            default -> reason;
+        };
+    }
+
+    private UnitSchedulingHandoff promoteAcceptedHandoff(String handoffId, Instant now) {
+        UnitSchedulingHandoff current = reload(handoffId);
+        if (current.isHandoffReady()) {
+            return current;
+        }
+        if (current.isQueued()) {
+            return handoffs.markHandoffAccepted(current.id(), current.version(), now)
+                    .orElseGet(() -> reload(current.id()));
+        }
+        if (current.isSent()) {
+            return handoffs.markHandoffReady(current.id(), current.version(), now)
+                    .orElseGet(() -> reload(current.id()));
+        }
+        return current;
+    }
+
+    private boolean promoteSentHandoff(String handoffId) {
+        UnitSchedulingHandoff current = reload(handoffId);
+        if (current.isHandoffReady()) {
+            return true;
+        }
+        if (current.isSent()) {
+            return handoffs.markHandoffReady(current.id(), current.version(), clock.instant())
+                    .map(UnitSchedulingHandoff::isHandoffReady)
+                    .orElseGet(() -> reload(current.id()).isHandoffReady());
+        }
+        return false;
     }
 
     private UnitSchedulingHandoffGateway.InsertResult materialize(ApprovedBriefingCandidate candidate) {
@@ -220,44 +256,16 @@ public final class SchedulingHandoffService {
                 candidate.conversationId(), candidate.contactId(), candidate.architectId(),
                 candidate.serviceType(), serviceName(candidate.serviceType()),
                 candidate.environmentName(), bookingUrl, clock.instant());
-        return handoffs.insertIfAbsent(handoff);
-    }
-
-    private String blockReason(UnitSchedulingHandoff handoff, Instant now) {
-        if (!approvedBriefings.isApprovedAtRevision(handoff.briefingId(), handoff.briefingRevision())) {
-            return BRIEFING_NOT_READY;
+        UnitSchedulingHandoffGateway.InsertResult inserted = handoffs.insertIfAbsent(handoff);
+        if (operationalNotices != null) {
+            try {
+                operationalNotices.briefingApproved(inserted.handoff());
+            } catch (RuntimeException failure) {
+                LOGGER.warn("scheduling_handoff_notice_not_queued handoff={} unit={}",
+                        inserted.handoff().id(), inserted.handoff().contractingUnitId());
+            }
         }
-        var conversation = conversations.findByContactId(handoff.contactId());
-        if (conversation.isEmpty()) {
-            return CONVERSATION_UNAVAILABLE;
-        }
-        if (conversation.orElseThrow().isHuman()) {
-            return HUMAN_PAUSE;
-        }
-        if (!fundsAllowed.getAsBoolean()) {
-            return FUNDS_PAUSE;
-        }
-        if (!customerWindowOpen(conversation.orElseThrow().id(), now)) {
-            return WINDOW_CLOSED;
-        }
-        if (addresses.findAddress(handoff.contactId()).filter(value -> !value.isBlank()).isEmpty()) {
-            return RECIPIENT_UNAVAILABLE;
-        }
-        return null;
-    }
-
-    private boolean customerWindowOpen(String conversationId, Instant now) {
-        if (transcript == null) {
-            return false;
-        }
-        Duration window = properties.effectiveCustomerServiceWindow();
-        return transcript.findByConversationId(conversationId).stream()
-                .filter(message -> message.direction() == ReceptionMessageDirection.INBOUND
-                        && message.senderType() == ReceptionMessageSender.CONTACT)
-                .map(ReceptionMessage::createdAt)
-                .max(Comparator.naturalOrder())
-                .map(lastInbound -> now.isBefore(lastInbound.plus(window)))
-                .orElse(false);
+        return inserted;
     }
 
     private UnitSchedulingHandoff reload(String handoffId) {

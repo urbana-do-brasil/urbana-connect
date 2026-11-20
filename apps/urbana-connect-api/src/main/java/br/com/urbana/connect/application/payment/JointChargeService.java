@@ -9,6 +9,7 @@ import br.com.urbana.connect.domain.payment.model.JointChargeItem;
 import br.com.urbana.connect.domain.payment.model.JointChargeItemDraft;
 import br.com.urbana.connect.domain.payment.model.JointChargeStatus;
 import br.com.urbana.connect.domain.payment.model.PaymentProviderUnavailableException;
+import br.com.urbana.connect.domain.notice.port.out.BriefingLocatorVault;
 import br.com.urbana.connect.domain.payment.model.PixChargeRequest;
 import br.com.urbana.connect.domain.payment.model.TermsNotAcceptedException;
 import br.com.urbana.connect.domain.payment.port.out.AsaasPaymentGateway;
@@ -19,6 +20,8 @@ import br.com.urbana.connect.domain.reception.model.TermsConsentStatus;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 import br.com.urbana.connect.domain.reception.port.out.TermsConsentAuditGateway;
 import org.springframework.dao.DuplicateKeyException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -48,9 +51,11 @@ import java.util.UUID;
  * previous charge at the provider before it becomes current.
  */
 public class JointChargeService {
+    private static final Logger LOGGER = LoggerFactory.getLogger(JointChargeService.class);
     private static final String PIX = "PIX";
     private static final SecureRandom RANDOM = new SecureRandom();
 
+    private BriefingLocatorVault locatorVault;
     private final PaymentProperties properties;
     private final ReceptionConversationGateway conversations;
     private final TermsConsentAuditGateway audits;
@@ -69,6 +74,11 @@ public class JointChargeService {
         this.charges = Objects.requireNonNull(charges, "charges");
         this.asaas = Objects.requireNonNull(asaas, "asaas");
         this.clock = Objects.requireNonNull(clock, "clock");
+    }
+
+    /** Additive T09 wiring; without a vault the charge flow is unchanged. */
+    public void setBriefingLocatorVault(BriefingLocatorVault locatorVault) {
+        this.locatorVault = locatorVault;
     }
 
     public boolean enabled() {
@@ -184,8 +194,33 @@ public class JointChargeService {
             active = charges.save(active.makeCurrent(now));
         }
 
+        recordDurableLocators(active, rawTokens, now);
         prepareConversationProjection(active, now);
         return result(active, rawTokens, false);
+    }
+
+    private void recordDurableLocators(JointCharge charge, Map<String, String> rawTokens, Instant now) {
+        if (locatorVault == null || rawTokens == null || rawTokens.isEmpty()) {
+            return;
+        }
+        String base = briefingBaseUrl();
+        if (base.isBlank() || (!base.startsWith("https://") && !base.startsWith("http://"))) {
+            LOGGER.warn("briefing_locator_not_recorded_invalid_base charge={}", charge.id());
+            return;
+        }
+        for (JointChargeItem item : charge.items()) {
+            String rawToken = rawTokens.get(item.contractingUnitId());
+            if (rawToken == null || rawToken.isBlank()) {
+                continue;
+            }
+            try {
+                locatorVault.record(charge.id(), item.contractingUnitId(),
+                        base + "/briefing/" + rawToken, now);
+            } catch (RuntimeException failure) {
+                LOGGER.warn("briefing_locator_not_recorded charge={} unit={}", charge.id(),
+                        item.contractingUnitId());
+            }
+        }
     }
 
     private void compensateFailedReplacement(JointCharge replacement, Instant now, RuntimeException cause) {

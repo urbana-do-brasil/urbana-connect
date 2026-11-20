@@ -1,0 +1,174 @@
+# Avisos transacionais do WhatsApp — T09
+
+Implementação do ticket [#78](https://github.com/urbana-do-brasil/urbana-connect/issues/78)
+sob a especificação [#69](https://github.com/urbana-do-brasil/urbana-connect/issues/69).
+O recorte entrega **somente** os três avisos transacionais do MVP:
+
+| Caminho | Gatilho durável | Conteúdo permitido |
+| --- | --- | --- |
+| `PAYMENT_APPROVED` | liberação integral da cobrança (#70/#71) | link do briefing da unidade correta |
+| `CORRECTION_REQUESTED` | decisão humana `CHANGES_REQUESTED` (#75) | link do briefing da mesma unidade para corrigir |
+| `BRIEFING_APPROVED` | handoff durável de unidade aprovada (#77) | link da agenda da unidade aprovada |
+
+Nenhum aviso de campanha, lembrete, promoção, saldo ou falha operacional é
+criado por este recorte. O enum `NoticeKind` contém exatamente esses três
+valores.
+
+## Consentimento separado dos termos
+
+- `NoticePreferenceService.offer` registra que a escolha foi apresentada junto
+  aos termos, mas **não** é chamado pelo aceite. Aceitar termos nunca cria
+  permissão.
+- A escolha é por unidade de contratação e exige evidência explícita:
+  `NOTICE_OPT_IN`/`NOTICE_OPT_OUT` (botões dedicados) ou as frases
+  `AVISOS SIM` / `AVISOS NÃO`. Um “sim” isolado, silêncio, reação ou aceite dos
+  termos não altera a decisão.
+- A retirada (`WITHDRAWN`) é durável e verificada novamente imediatamente antes
+  do envio. Uma retirada cancela o aviso pendente; não pausa a compra, o
+  pagamento, o briefing ou o agendamento.
+- Oferta repetida não sobrescreve uma decisão já registrada. Uma nova unidade
+  exige nova oferta e nova escolha.
+
+O resultado de `prepare_terms` expõe `noticePreference` com o texto e os ids dos
+botões. Quando o serviço está ligado, o orquestrador acrescenta a oferta à
+mensagem em que os termos são apresentados e consome a resposta dedicada sem
+chamar o modelo. A oferta não depende de IA para ser registrada.
+
+## Janela, modelo e custo
+
+Dentro da janela de atendimento (24 h desde o último inbound), o aviso usa texto
+livre. Fora dela, o envio só ocorre quando **todas** as condições locais estão
+explícitas:
+
+1. `urbana.notices.billed-template-send-enabled=true`;
+2. nome, idioma e categoria do modelo preenchidos;
+3. `approved=true` (aprovação já validada pela operação junto à Meta);
+4. `cost-verified=true`, custo positivo e moeda preenchidos;
+5. autorização registrada pelo cliente (`GRANTED`) para a unidade.
+
+Sem qualquer uma delas, o aviso permanece pendente com `WAITING_WINDOW` e é
+reenviado como texto livre quando um novo inbound reabrir a janela. Nenhum nome
+real de modelo, custo ou categoria é inventado neste repositório: os valores são
+vazios e `false` por padrão. Este ticket não cria, submete ou aprova modelos e
+não ativa envio cobrado.
+
+## Silêncio e privacidade
+
+- Atendimento humano (`ReceptionMode.HUMAN`) suprime qualquer aviso. A posse é
+  verificada antes da claim e novamente depois dela, imediatamente antes do
+  transporte. Uma corrida residual entre essa última checagem e a chamada do
+  provedor não pode ser eliminada sem um coordenador transacional com o painel;
+  está declarada como gate residual.
+- Saldo de inferência esgotado (`AiFundsGate.paidInferenceAllowed=false`)
+  suprime o aviso. Não existe aviso de saldo para o cliente; o alerta continua
+  sendo interno e por e-mail.
+- O corpo do aviso contém apenas nome do serviço, ambiente e o link exigido.
+  Respostas, medidas, observações, nomes de arquivo, bytes de mídia, telefone e
+  identificadores internos não entram no canal, no prompt de IA nem em logs.
+- O link do briefing é um **localizador**, nunca autorização. A sessão do
+  briefing continua exigindo o desafio pelo WhatsApp da contratação; uma cópia
+  do link não abre respostas nem anexos.
+- O link é guardado cifrado (AES-256-GCM) em `briefing_locators` e só é
+  decifrado no momento do envio. O token bruto não é gravado no outbox, no
+  log nem no documento do aviso. Sem chave configurada, a feature não inicia.
+
+## Outbox e recuperação
+
+`operational_notices` é o outbox durável. O ciclo é:
+
+```
+PENDING -> CLAIMED -> SENDING -> SENT
+                    \-> PENDING (rejeição conhecida)
+                    \-> UNKNOWN (aceitação incerta)
+```
+
+- A claim é um compare-and-set com `claimId`, `version` e lease. O transporte só
+  é chamado depois de `SENDING`; duas execuções concorrentes não duplicam o
+  envio.
+- Claim expirada antes de `SENDING` volta para `PENDING` com segurança, pois o
+  provedor ainda não foi chamado. `SENDING` expirado vira `UNKNOWN`; nunca há
+  reenvio cego.
+- Rejeição conhecida volta para `PENDING` e o reconciliador aplica o intervalo
+  de `send-timeout` antes de tentar novamente.
+- `resolveUnknown` é o seam do operador: registra `SENT` somente depois de
+  confirmação externa, ou cancela com referência. Não envia nada.
+- O aviso aprovado atualiza o handoff com **uma** transição atômica
+  (`QUEUED -> HANDOFF_READY`, com `sentAt` e `handoffReadyAt`). Se o processo
+  cair entre o aceite do provedor e essa transição, o próximo ciclo encontra o
+  aviso `SENT` e promove o handoff sem chamar o provedor de novo.
+- O caminho antigo de `SchedulingLinkSender` não é mais usado para envio. Sem o
+  outbox, o handoff fica `QUEUED` com `NOTICE_OUTBOX_DISABLED`; não existe envio
+  direto sem claim.
+
+## Configuração (default-off)
+
+| Variável | Padrão | Uso |
+| --- | --- | --- |
+| `NOTICES_ENABLED` | `false` | Liga o outbox e o consentimento |
+| `NOTICES_DISPATCH_ENABLED` | `false` | Liga a tentativa automática |
+| `NOTICES_BILLED_TEMPLATE_SEND_ENABLED` | `false` | Único interruptor global de modelo cobrado |
+| `NOTICES_LOCATOR_KEY` | vazio | Chave AES-256 em base64; obrigatória quando ligado |
+| `NOTICES_CUSTOMER_SERVICE_WINDOW` | `24h` | Janela usada no gate |
+| `NOTICES_CLAIM_LEASE` | `30s` | Lease da claim antes do provedor |
+| `NOTICES_SEND_TIMEOUT` | `2m` | Recuperação de `SENDING` e espera após rejeição |
+| `NOTICES_TEMPLATE_*_NAME` | vazio | Nome aprovado, fornecido localmente |
+| `NOTICES_TEMPLATE_*_APPROVED` | `false` | Aprovação validada pela operação |
+| `NOTICES_TEMPLATE_*_COST_VERIFIED` | `false` | Custo conferido pela operação |
+| `NOTICES_TEMPLATE_*_VERIFIED_COST` | `0` | Custo positivo conferido |
+| `NOTICES_TEMPLATE_*_COST_CURRENCY` | `USD` | Moeda do custo conferido |
+
+O transporte de produção deste recorte é `DisabledNoticeTransport`, que rejeita
+com `DELIVERY_NOT_CONFIGURED` e nunca chama a Meta. Testes usam um transporte
+gravador. Nenhuma credencial real, chamada à Meta/Google, criação de modelo,
+cobrança ou mensagem externa é exercitada.
+
+## Evidências automatizadas
+
+```bash
+cd apps/urbana-connect-api
+JAVA_HOME=/tmp/opencode/urba-mvp69/toolchain/jdk21 ./gradlew test \
+  --tests 'br.com.urbana.connect.application.notice.*' \
+  --tests 'br.com.urbana.connect.infrastructure.notice.*' \
+  --tests 'br.com.urbana.connect.application.scheduling.SchedulingHandoffIntegrationTest'
+```
+
+- `NoticePreferenceServiceTest`: aceite de termos não concede; oferta não
+  sobrescreve decisão; retirada exige evidência; vocabulário dedicado; escopo
+  por unidade; escolha antes da oferta falha.
+- `OperationalNoticeServiceTest`: texto livre na janela; silêncio não envia;
+  retirada cancela; janela fecha/abre; modelo incompleto não envia; modelo
+  aprovado e custo verificado envia só modelo; humano e saldo suprimem; claim
+  concorrente chama o provedor uma vez; `UNKNOWN` não reenvia; rejeição
+  conhecida pode ser retentada; aprovado usa o link da agenda.
+- `LocatorCipherTest`: ida e volta AES-GCM, ciphertext sem URL e rejeição de
+  adulteração/chave inválida.
+- `OperationalNoticeIntegrationTest` (API, MongoDB isolado, Asaas fake,
+  transporte fake): Pix pago envia o localizador da unidade correta e o banco
+  não contém a URL em claro; correção reutiliza o link da mesma unidade sem
+  vazar conteúdo; aprovação usa o link da agenda e recupera um handoff
+  `QUEUED` já com aviso `SENT` sem novo envio; takeover humano antes do envio
+  mantém `QUEUED`/`HUMAN_PAUSE`; duas unidades não trocam links; retirada não
+  bloqueia compra nem liberação.
+- `SchedulingHandoffIntegrationTest`: o fluxo T08 foi adaptado ao outbox e
+  continua cobrindo unidade pendente, pausa humana, saldo, janela, dedupe,
+  recuperação e autorização da arquiteta.
+
+## Gates de lançamento ainda abertos
+
+- Aprovação, categoria, custo real e retirada de autorização dos três modelos
+  precisam ser validados com a Meta; nenhum valor real está configurado.
+- Provisionar a chave `NOTICES_LOCATOR_KEY` em homologação e proteger o segredo
+  no cofre do ambiente.
+- Implementar o adaptador real de transporte (texto e modelo) e exercitar o
+  envio em homologação com números autorizados; o adaptador deste recorte é
+  deliberadamente desabilitado.
+- Definir a identidade/rota do operador para consultar e resolver `UNKNOWN` no
+  painel. O seam de aplicação existe, mas não há endpoint HTTP novo neste
+  ticket.
+- Validar a corrida residual entre a última checagem de posse humana e a
+  chamada do provedor; a claim e a rechecagem reduzem a janela, mas não criam
+  um lock distribuído com o painel.
+- Confirmar em homologação que o link do briefing continua exigindo o desafio
+  do WhatsApp e que uma cópia do link não autoriza conteúdo.
+- A autenticação do briefing permanece fora deste ticket; nenhuma regra de
+  acesso foi alterada.

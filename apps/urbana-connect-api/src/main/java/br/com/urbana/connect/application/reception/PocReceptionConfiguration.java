@@ -5,6 +5,7 @@ import br.com.urbana.connect.application.operator.OperatorEmailGateway;
 import br.com.urbana.connect.application.funds.AiFundsGate;
 import br.com.urbana.connect.application.payment.PixCheckoutService;
 import br.com.urbana.connect.application.reception.tools.DomainToolInvocationUseCase;
+import br.com.urbana.connect.application.notice.NoticePreferenceService;
 import br.com.urbana.connect.application.reception.tools.DomainToolService;
 import br.com.urbana.connect.application.reception.tools.StatefulDomainToolService;
 import br.com.urbana.connect.domain.conversation.port.out.WhatsAppMessageGateway;
@@ -84,11 +85,13 @@ public class PocReceptionConfiguration {
                                                        ReceptionTranscriptGateway transcript,
                                                        TermsAcceptanceUseCase termsAcceptance,
                                                        ObjectProvider<PixCheckoutService> pixCheckout,
+                                                       ObjectProvider<NoticePreferenceService> noticePreferences,
                                                        @Qualifier("notifyingHandoffGateway")
                                                        HumanHandoffNotificationGateway handoffNotifications) {
         StatefulDomainToolService tools = new StatefulDomainToolService(policy, conversations, facts, transcript);
         tools.setTermsAcceptanceUseCase(termsAcceptance);
         tools.setPixCheckoutService(pixCheckout.getIfAvailable());
+        noticePreferences.ifAvailable(tools::setNoticePreferenceService);
         tools.setHumanHandoffNotificationGateway(handoffNotifications);
         return tools;
     }
@@ -216,6 +219,7 @@ public class PocReceptionConfiguration {
             @Qualifier("notifyingHandoffGateway")
             HumanHandoffNotificationGateway handoffNotifications,
             ObjectProvider<AiFundsGate> aiFundsGate,
+            ObjectProvider<NoticePreferenceService> noticePreferences,
             @Value("${hermes.poc.delay-threshold:5s}") String delayThreshold) {
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(hermes, conversations, facts, transcript, turns,
                 policy, coordinator, leases, invocations, Clock.systemUTC(), metrics, returningCustomers,
@@ -223,6 +227,7 @@ public class PocReceptionConfiguration {
         orchestrator.setTermsAcceptanceUseCase(termsAcceptance);
         orchestrator.setHumanHandoffNotificationGateway(handoffNotifications);
         aiFundsGate.ifAvailable(orchestrator::setAiFundsGate);
+        noticePreferences.ifAvailable(orchestrator::setNoticePreferenceService);
         return orchestrator;
     }
 

@@ -1,5 +1,6 @@
 package br.com.urbana.connect.application.reception.tools;
 
+import br.com.urbana.connect.application.notice.NoticePreferenceService;
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
 import br.com.urbana.connect.application.reception.TermsAcceptanceUseCase;
 import br.com.urbana.connect.application.payment.PixCheckoutResult;
@@ -59,6 +60,7 @@ public final class StatefulDomainToolService implements DomainToolService {
     private HumanHandoffNotificationGateway handoffNotifications;
     private TermsAcceptanceUseCase termsAcceptance;
     private PixCheckoutService pixCheckout;
+    private NoticePreferenceService noticePreferences;
 
     public StatefulDomainToolService(CommercialPolicyService policy,
                                      ReceptionConversationGateway conversations,
@@ -113,6 +115,11 @@ public final class StatefulDomainToolService implements DomainToolService {
     @Autowired(required = false)
     public void setPixCheckoutService(PixCheckoutService pixCheckout) {
         this.pixCheckout = pixCheckout;
+    }
+
+    @Autowired(required = false)
+    public void setNoticePreferenceService(NoticePreferenceService noticePreferences) {
+        this.noticePreferences = noticePreferences;
     }
 
     @Override
@@ -350,8 +357,20 @@ public final class StatefulDomainToolService implements DomainToolService {
         }
         ReceptionConversation presented = policy.presentTerms(conversation, facts.findByContactId(contactId), now);
         conversations.save(presented);
-        return Map.of("status", "PRESENTED", "serviceType", presented.selectedService(),
-                "url", policy.termsUrl(presented.selectedService()));
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("status", "PRESENTED");
+        result.put("serviceType", presented.selectedService());
+        result.put("url", policy.termsUrl(presented.selectedService()));
+        if (noticePreferences != null) {
+            // The choice is offered next to the terms but is never part of the
+            // terms acceptance. The caller must present this as its own choice.
+            result.put("noticePreference", Map.of(
+                    "status", "OFFERED",
+                    "prompt", NoticePreferenceService.OFFER_TEXT,
+                    "optInReplyId", NoticePreferenceService.OPT_IN_REPLY_ID,
+                    "optOutReplyId", NoticePreferenceService.OPT_OUT_REPLY_ID));
+        }
+        return result;
     }
 
     private Map<String, Object> preparePayment(String contactId, Map<String, Object> args,
