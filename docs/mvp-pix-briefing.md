@@ -32,7 +32,7 @@ explicitamente; sem isso o fluxo legado de comprovante permanece disponível.
 | `ASAAS_API_KEY` | vazio | Chave do sandbox, fornecida pelo ambiente |
 | `ASAAS_CUSTOMER_ID` | vazio | Cliente Asaas de teste associado à cobrança |
 | `ASAAS_WEBHOOK_TOKEN` | vazio | Token do webhook; enviado em `asaas-access-token` |
-| `BRIEFING_BASE_URL` | `http://localhost:8080` | Base do link opaco da página |
+| `BRIEFING_BASE_URL` | `http://localhost:3000` | Ingress público local do link opaco; use HTTPS público no sandbox |
 | `PAYMENTS_POC_API_ENABLED` | `false` | Habilita o endpoint de demonstração |
 | `PAYMENTS_POC_API_TOKEN` | vazio | Bearer do endpoint de demonstração |
 
@@ -71,6 +71,31 @@ O endpoint de demonstração não é uma porta de produção: a conversa usa o m
    atualiza o status de pagamento da unidade atual no painel, mas preserva
    `HUMAN`, o motivo do encaminhamento e o estado de retomada. O webhook não
    envia WhatsApp nem mensagem ao cliente.
+
+## Recuperação reativa do localizador
+
+Depois da liberação, o cliente pode pedir o link novamente pelo WhatsApp. O
+backend reconhece apenas pedidos explícitos (`link do briefing`, `reenviar
+link`, `perdi o link`, `como acesso o briefing`) e resolve a unidade da conversa.
+Ele envia o localizador por texto livre como resposta ao inbound, sem modelo
+pago e sem chamar a IA.
+
+- O link bruto não entra no histórico enviado ao Hermes, no ledger de
+  ferramentas nem em logs. O turno e o transcript guardam apenas o registro
+  redigido de que o link foi reenviado.
+- Se o localizador cifrado do T09 existir, ele é reutilizado e a cópia durável
+  continua consistente. Sem essa cópia, um novo token é gerado, gravado apenas
+  como hash na cobrança e o token anterior deixa de resolver. O acesso continua
+  exigindo o desafio pelo WhatsApp da contratação.
+- Unidade não liberada, conversa sob atendimento humano ou saldo de inferência
+  esgotado não geram link nem resposta automática; o fluxo normal de bloqueio
+  continua valendo.
+- No canal WhatsApp real, o link é enviado na resposta ao inbound. No ingresso
+  sintético da POC, a projeção mostra apenas o registro redigido; o link bruto
+  não é persistido no transcript para não entrar no contexto do modelo. O
+  caminho de produção é coberto com gateway de WhatsApp falso nos testes.
+- O T02 usa o mesmo caminho por unidade: um item liberado pode ser reenviado
+  sem alterar o hash nem o estado dos demais itens.
 
 ## Demonstração local da página
 

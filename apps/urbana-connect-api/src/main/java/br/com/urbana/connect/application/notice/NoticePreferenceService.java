@@ -90,6 +90,20 @@ public final class NoticePreferenceService {
         return preferences.find(contactId, contractingUnitId);
     }
 
+    /**
+     * Safety boundary for a withdrawal that must be durable even when the
+     * conversation is paused or paid inference is unavailable. It records only
+     * an unambiguous withdrawal; an opt-in still follows the normal flow.
+     */
+    public boolean withdrawIfExplicit(String contactId, String replyId, String text,
+                                      String messageId, String eventId, Instant now) {
+        Optional<NoticePreferenceStatus> decision = decisionFor(replyId, text);
+        if (decision.isEmpty() || decision.orElseThrow() != NoticePreferenceStatus.WITHDRAWN) {
+            return false;
+        }
+        return handleReply(contactId, replyId, text, messageId, eventId, now);
+    }
+
     public boolean isGranted(String contactId, String contractingUnitId) {
         return preferences.find(contactId, contractingUnitId)
                 .filter(NoticePreference::isGranted)

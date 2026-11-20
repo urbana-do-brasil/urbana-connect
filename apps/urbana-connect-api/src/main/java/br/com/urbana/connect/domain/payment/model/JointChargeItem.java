@@ -110,6 +110,17 @@ public record JointChargeItem(
         return status == JointChargeItemStatus.RELEASED;
     }
 
+    JointChargeItem rotateBriefingToken(String nextBriefingTokenHash) {
+        if (!released()) {
+            throw new IllegalStateException("only a released unit can rotate its briefing locator");
+        }
+        return new JointChargeItem(itemId, contractingUnitId, conversationId, serviceType, serviceName,
+                environmentLabel, environmentSourceMessageId, termsPresentationId, termsResource,
+                termsVersion, acceptanceMessageId, acceptanceEventId, acceptanceTextExact,
+                acceptedAt, amount, require(nextBriefingTokenHash, "briefingTokenHash"), status,
+                requiresHumanReview, reviewReason, releasedAt);
+    }
+
     private JointChargeItem copy(JointChargeItemStatus nextStatus,
                                  boolean nextRequiresHumanReview,
                                  String nextReviewReason,

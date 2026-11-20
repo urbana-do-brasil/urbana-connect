@@ -38,6 +38,22 @@ public final class MongoBriefingLocatorVault implements BriefingLocatorVault {
     }
 
     @Override
+    public void replace(String chargeId, String contractingUnitId, String briefingUrl, Instant now) {
+        if (chargeId == null || chargeId.isBlank() || contractingUnitId == null
+                || contractingUnitId.isBlank() || briefingUrl == null || briefingUrl.isBlank()) {
+            throw new IllegalArgumentException("a locator requires charge, unit and URL");
+        }
+        BriefingLocatorDocument document = repository.findById(idFor(chargeId, contractingUnitId))
+                .orElseGet(BriefingLocatorDocument::new);
+        document.setId(idFor(chargeId, contractingUnitId));
+        document.setChargeId(chargeId);
+        document.setContractingUnitId(contractingUnitId);
+        document.setProtectedUrl(cipher.encrypt(briefingUrl));
+        document.setCreatedAt(now == null ? Instant.now() : now);
+        repository.save(document);
+    }
+
+    @Override
     public void erase(String chargeId, String contractingUnitId) {
         if (chargeId == null || chargeId.isBlank() || contractingUnitId == null
                 || contractingUnitId.isBlank()) {

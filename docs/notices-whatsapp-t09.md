@@ -26,6 +26,11 @@ valores.
 - A retirada (`WITHDRAWN`) é durável e verificada novamente imediatamente antes
   do envio. Uma retirada cancela o aviso pendente; não pausa a compra, o
   pagamento, o briefing ou o agendamento.
+- Uma retirada explícita é registrada antes dos gates de atendimento humano e de
+  saldo de inferência. Assim, uma conversa pausada ou um saldo esgotado não
+  preserva uma autorização antiga. Esse registro não gera resposta automática,
+  não muda a posse da conversa e não alcança outra unidade; o opt-in continua
+  seguindo o fluxo conversacional normal.
 - Oferta repetida não sobrescreve uma decisão já registrada. Uma nova unidade
   exige nova oferta e nova escolha.
 
@@ -36,9 +41,13 @@ chamar o modelo. A oferta não depende de IA para ser registrada.
 
 ## Janela, modelo e custo
 
-Dentro da janela de atendimento (24 h desde o último inbound), o aviso usa texto
-livre. Fora dela, o envio só ocorre quando **todas** as condições locais estão
-explícitas:
+A janela de atendimento é uma única política do outbox
+(`NOTICES_CUSTOMER_SERVICE_WINDOW`, 24 h desde o último inbound). O T08 não
+mantém uma segunda configuração: ele delega os gates de humano, saldo, janela e
+destinatário a este mesmo outbox.
+
+Dentro da janela, o aviso usa texto livre. Fora dela, o envio só ocorre quando
+**todas** as condições locais estão explícitas:
 
 1. `urbana.notices.billed-template-send-enabled=true`;
 2. nome, idioma e categoria do modelo preenchidos;

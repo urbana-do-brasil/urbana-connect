@@ -1,6 +1,8 @@
 package br.com.urbana.connect.application.reception;
 
 import br.com.urbana.connect.application.notice.NoticePreferenceService;
+import br.com.urbana.connect.application.payment.BriefingLinkDeliveryService;
+import br.com.urbana.connect.application.payment.BriefingLinkRequestDetector;
 import br.com.urbana.connect.application.reception.tools.StatefulDomainToolService;
 import br.com.urbana.connect.application.funds.AiFundsGate;
 import br.com.urbana.connect.application.funds.AiFundsHandoff;
@@ -78,6 +80,8 @@ public final class ReceptionOrchestrator {
             "Para continuar, escolha uma forma de pagamento: PIX ou cartão de crédito.";
     private static final String SAFE_PAYMENT_PROOF_MESSAGE =
             "O pagamento está preparado. No link da POC, que é uma simulação, considere 1 serviço para cada ambiente contratado. Depois do pagamento, envie o comprovante por aqui.";
+    private static final String BRIEFING_LINK_REISSUED_REDACTED =
+            "Reenviei o link do briefing nesta conversa. O acesso continua exigindo a confirmação pelo WhatsApp desta contratação.";
     private static final String SAFE_PAYMENT_PROOF_HANDOFF_MESSAGE =
             "Recebi o comprovante. Vou encaminhar sua conversa para a arquiteta, que fará a validação do pagamento por aqui.";
     private static final String SAFE_PAYMENT_PROVIDER_MESSAGE =
@@ -109,6 +113,7 @@ public final class ReceptionOrchestrator {
     private HumanHandoffNotificationGateway handoffNotifications;
     private AiFundsGate aiFunds;
     private NoticePreferenceService noticePreferences;
+    private BriefingLinkDeliveryService briefingLinks;
     private final Map<String, NonProspectPolicy.State> nonProspectStates = new ConcurrentHashMap<>();
     private final Map<String, LongAdder> hermesChatCallsByContact = new ConcurrentHashMap<>();
 
@@ -218,6 +223,11 @@ public final class ReceptionOrchestrator {
     /** Optional additive wiring keeps notice consent outside the commercial policy. */
     public void setNoticePreferenceService(NoticePreferenceService noticePreferences) {
         this.noticePreferences = noticePreferences;
+    }
+
+    /** Optional additive wiring for a reactive, non-billed briefing locator reissue. */
+    public void setBriefingLinkDeliveryService(BriefingLinkDeliveryService briefingLinks) {
+        this.briefingLinks = briefingLinks;
     }
 
     /** Optional additive wiring keeps handoff e-mail out of the domain policy. */
@@ -753,6 +763,10 @@ public final class ReceptionOrchestrator {
         if (activePrior.isPresent()) {
             return inProgressReceipt(last, activePrior.orElseThrow());
         }
+        // A withdrawal is a safety action, not a conversational answer. Record
+        // it before the human and paid-inference gates so a paused conversation
+        // or exhausted balance can never preserve stale notice permission.
+        boolean withdrawalRecorded = recordNoticeWithdrawalBeforeGates(events, now);
         // Human handoff is an exclusive mode. Persist this inbound message,
         // record a blocked turn for audit, and return without resolving a
         // Hermes session, acquiring a lease, invoking tools, or publishing an
@@ -760,7 +774,7 @@ public final class ReceptionOrchestrator {
         if (conversation.mode() == ReceptionMode.HUMAN) {
             String acknowledgement = events.stream().anyMatch(InboundConversationEvent::isPaymentProof)
                     ? SAFE_PAYMENT_PROOF_HANDOFF_MESSAGE : StatefulDomainToolService.HUMAN_HANDOFF_ACK;
-            if (!AiFundsHandoff.isQueued(conversation)) {
+            if (!withdrawalRecorded && !AiFundsHandoff.isQueued(conversation)) {
                 ensureHandoffAck(conversation, correlationId, now, acknowledgement);
             }
             ReceptionTurn blockedTurn = new ReceptionTurn(UUID.randomUUID().toString(), correlationId,
@@ -778,6 +792,39 @@ public final class ReceptionOrchestrator {
         }
 
         return startTurn(events, conversation, inboundMessages, correlationId, now);
+    }
+
+    /**
+     * Records only an unambiguous notice withdrawal before ownership or funds
+     * can suppress the normal turn. It never publishes a message, changes the
+     * conversation mode, or touches another contracting unit.
+     */
+    private boolean recordNoticeWithdrawalBeforeGates(List<InboundConversationEvent> events, Instant now) {
+        if (noticePreferences == null) {
+            return false;
+        }
+        Optional<InboundConversationEvent> withdrawal = events.stream()
+                .filter(event -> NoticePreferenceService.decisionFor(
+                                event.interactiveReplyId(), event.conversationalText())
+                        .filter(status -> status
+                                == br.com.urbana.connect.domain.notice.model.NoticePreferenceStatus.WITHDRAWN)
+                        .isPresent())
+                .findFirst();
+        if (withdrawal.isEmpty()) {
+            return false;
+        }
+        InboundConversationEvent choice = withdrawal.orElseThrow();
+        String messageId = transcript.findByEventId(choice.eventId())
+                .map(ReceptionMessage::id).orElse(choice.eventId());
+        try {
+            return noticePreferences.withdrawIfExplicit(choice.contactId(),
+                    choice.interactiveReplyId(), choice.conversationalText(), messageId,
+                    choice.eventId(), now);
+        } catch (RuntimeException ignored) {
+            // A malformed choice stays a normal inbound and never becomes an
+            // implicit permission or a customer-visible failure.
+            return false;
+        }
     }
 
     private TurnReceipt blockForAiFunds(ReceptionConversation conversation,
@@ -995,6 +1042,37 @@ public final class ReceptionOrchestrator {
         }
         if (!paidInferenceAllowed()) {
             return blockRunningTurnForAiFunds(turn, last.eventId());
+        }
+        String inboundText = events.stream()
+                .map(InboundConversationEvent::conversationalText)
+                .filter(text -> text != null && !text.isBlank())
+                .reduce((left, right) -> left + "\n" + right).orElse("");
+        if (briefingLinks != null && BriefingLinkRequestDetector.matches(inboundText)) {
+            Optional<String> reissued;
+            try {
+                reissued = briefingLinks.reissueCurrentLink(first.contactId(), last.occurredAt());
+            } catch (RuntimeException unavailable) {
+                LOGGER.warn("briefing_link_reissue_failed contact={} reason={}",
+                        first.contactId(), unavailable.getClass().getSimpleName());
+                reissued = Optional.empty();
+            }
+            if (reissued.isPresent()) {
+                // The durable transcript and turn keep only a redacted marker;
+                // the locator exists only in the channel-bound receipt.
+                appendOutbound(initial, last.eventId() + ":briefing-link",
+                        turn.correlationId(), BRIEFING_LINK_REISSUED_REDACTED);
+                AgentOutput stored = new AgentOutput(BRIEFING_LINK_REISSUED_REDACTED,
+                        AgentNextAction.AWAIT_CUSTOMER);
+                ReceptionTurn completed = turn.complete(AgentUsage.empty(), clock.instant(), stored);
+                turns.save(completed);
+                metrics.recordTurn(completed);
+                AgentOutput channel = new AgentOutput(
+                        "Aqui está o link do seu briefing: " + reissued.orElseThrow()
+                                + "\nO acesso continua exigindo a confirmação pelo WhatsApp desta contratação.",
+                        AgentNextAction.AWAIT_CUSTOMER);
+                return new TurnReceipt(last.eventId(), turn.correlationId(),
+                        TurnStatus.COMPLETED, channel, null);
+            }
         }
         ReceptionConversation beforeChat = initial;
         Optional<InboundConversationEvent> interactiveSelection = events.stream()

@@ -213,6 +213,31 @@ public record JointCharge(
                 items.stream().map(item -> item.release(now)).toList());
     }
 
+    public Optional<JointChargeItem> itemByContractingUnitId(String contractingUnitId) {
+        if (contractingUnitId == null || contractingUnitId.isBlank()) {
+            return Optional.empty();
+        }
+        return items.stream()
+                .filter(item -> contractingUnitId.equals(item.contractingUnitId()))
+                .findFirst();
+    }
+
+    /** Rotates only the requested unit's locator; every other item is preserved. */
+    public JointCharge rotateBriefingToken(String contractingUnitId, String nextBriefingTokenHash,
+                                           Instant now) {
+        JointChargeItem target = itemByContractingUnitId(contractingUnitId)
+                .orElseThrow(() -> new IllegalArgumentException("contracting unit is not part of the charge"));
+        if (!target.released()) {
+            throw new IllegalStateException("only a released unit can rotate its briefing locator");
+        }
+        List<JointChargeItem> rotated = items.stream()
+                .map(item -> item.contractingUnitId().equals(contractingUnitId)
+                        ? item.rotateBriefingToken(nextBriefingTokenHash) : item)
+                .toList();
+        return copy(status, current, providerStatus, paidAmount, paidAt, requiresHumanReview,
+                reviewReason, supersededByChargeId, now, releasedAt, rotated);
+    }
+
     public Optional<JointChargeItem> itemByBriefingTokenHash(String briefingTokenHash) {
         if (briefingTokenHash == null || briefingTokenHash.isBlank()) {
             return Optional.empty();

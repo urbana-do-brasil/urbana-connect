@@ -106,6 +106,33 @@ class JointChargeTest {
     }
 
     @Test
+    void rotatingOneUnitLocatorLeavesTheOtherUnitEvidenceUntouched() {
+        JointCharge released = JointCharge.pendingCreation("charge-1", "contact-1", "conversation-1",
+                List.of(
+                        draft("unit-sala", "sala", "DECOR_INTERIORES", "Decor Interiores",
+                                "400.00", "terms-sala", NOW.minusSeconds(10)),
+                        draft("unit-quarto", "quarto", "DECOR_PINTURA", "Decor Pintura",
+                                "250.00", "terms-quarto", NOW.minusSeconds(9))),
+                Map.of("unit-sala", "hash-sala", "unit-quarto", "hash-quarto"), "idem-1", NOW)
+                .activate(new AsaasPixCharge("pay_1", "PENDING",
+                        "https://sandbox.asaas.com/i/pay_1", "PIX", null, null), NOW.plusSeconds(1))
+                .makeCurrent(NOW.plusSeconds(2))
+                .release(NOW.plusSeconds(3));
+
+        JointCharge rotated = released.rotateBriefingToken("unit-sala", "hash-sala-new",
+                NOW.plusSeconds(4));
+
+        assertThat(rotated.itemByContractingUnitId("unit-sala").orElseThrow().briefingTokenHash())
+                .isEqualTo("hash-sala-new");
+        assertThat(rotated.itemByContractingUnitId("unit-quarto").orElseThrow().briefingTokenHash())
+                .isEqualTo("hash-quarto");
+        assertThat(rotated.itemByContractingUnitId("unit-quarto").orElseThrow().acceptanceTextExact())
+                .isEqualTo("Aceito os termos");
+        assertThat(released.itemByContractingUnitId("unit-sala").orElseThrow().briefingTokenHash())
+                .isEqualTo("hash-sala");
+    }
+
+    @Test
     void aReleasedChargeCanNeverBeSuperseded() {
         JointCharge released = JointCharge.pendingCreation("charge-1", "contact-1", "conversation-1",
                 List.of(

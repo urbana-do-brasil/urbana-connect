@@ -14,6 +14,15 @@ public interface BriefingLocatorVault {
     Optional<String> resolve(String chargeId, String contractingUnitId);
 
     /**
+     * Replaces the locator after an explicit customer reissue rotated the
+     * charge hash. Unlike {@link #record}, this is allowed to overwrite the
+     * encrypted copy so a pending notice cannot keep an invalidated link.
+     */
+    default void replace(String chargeId, String contractingUnitId, String briefingUrl, Instant now) {
+        record(chargeId, contractingUnitId, briefingUrl, now);
+    }
+
+    /**
      * Exact, idempotent removal for one unit's encrypted locator. It is used
      * only after a matching retention tombstone wins; it never purges another
      * charge or unit.

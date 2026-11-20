@@ -132,4 +132,17 @@ public class PaymentConfiguration {
                                                    JointChargeGateway jointCharges) {
         return new BriefingPageService(charges, jointCharges);
     }
+
+    @Bean
+    public BriefingLinkDeliveryService briefingLinkDeliveryService(
+            ReceptionConversationGateway conversations,
+            PaymentChargeGateway charges,
+            JointChargeGateway jointCharges,
+            PaymentProperties properties,
+            ObjectProvider<BriefingLocatorVault> locatorVault) {
+        BriefingLinkDeliveryService service = new BriefingLinkDeliveryService(
+                conversations, charges, jointCharges, properties);
+        locatorVault.ifAvailable(service::setBriefingLocatorVault);
+        return service;
+    }
 }

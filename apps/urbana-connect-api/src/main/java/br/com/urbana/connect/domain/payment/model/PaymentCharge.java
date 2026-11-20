@@ -191,6 +191,22 @@ public record PaymentCharge(
                 supersededByChargeId, createdAt, now, now, version + 1);
     }
 
+    /**
+     * Replaces the locator hash after a verified customer asks for the link
+     * again. The locator remains a locator: the page still requires the
+     * WhatsApp challenge. The previous link stops resolving immediately.
+     */
+    public PaymentCharge rotateBriefingToken(String nextBriefingTokenHash, Instant now) {
+        if (!released()) {
+            throw new IllegalStateException("only a released charge can rotate its briefing locator");
+        }
+        return new PaymentCharge(id, provider, providerChargeId, conversationId, contactId, contractingUnitId,
+                serviceType, termsPresentationId, termsResource, expectedAmount, billingType, status, current,
+                externalReference, idempotencyKey, invoiceUrl, pixPayload, pixEncodedImage, pixExpiresAt,
+                providerStatus, require(nextBriefingTokenHash, "briefingTokenHash"), requiresHumanReview,
+                reviewReason, supersededByChargeId, createdAt, now, releasedAt, version + 1);
+    }
+
     public PaymentCharge makeCurrent(Instant now) {
         if (status != PaymentChargeStatus.AWAITING_PAYMENT || current) {
             throw new IllegalStateException("only an awaiting replacement charge can become current");
