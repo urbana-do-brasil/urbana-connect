@@ -24,7 +24,11 @@ public class SecurityConfig {
                 auth.requestMatchers("/api/v1/health", "/api/v1/readiness", "/api/webhook", "/actuator/**").permitAll();
                 // Provider and briefing endpoints perform their own token/gate
                 // checks; the controllers are only present when the feature is enabled.
-                auth.requestMatchers("/api/payments/asaas/webhook", "/briefing/**").permitAll();
+                auth.requestMatchers("/api/payments/asaas/webhook", "/briefing/**", "/briefing-assets/**")
+                        .permitAll();
+                // Architect identity is enforced by the briefing controller; the
+                // operator panel token is deliberately not reused.
+                auth.requestMatchers("/api/briefing/architect/**").permitAll();
                 // The controller performs the bearer-token check; only its
                 // intended HTTP method is reachable anonymously.
                 auth.requestMatchers(HttpMethod.POST, "/internal/poc/domain-tools/**").permitAll();

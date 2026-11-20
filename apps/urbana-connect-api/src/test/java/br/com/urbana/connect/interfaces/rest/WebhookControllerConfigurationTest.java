@@ -1,5 +1,6 @@
 package br.com.urbana.connect.interfaces.rest;
 
+import br.com.urbana.connect.application.briefing.BriefingInboundVerifier;
 import br.com.urbana.connect.application.reception.HermesWebhookMessageHandler;
 import br.com.urbana.connect.application.reception.WebhookInbox;
 import org.junit.jupiter.api.Test;
@@ -18,6 +19,7 @@ class WebhookControllerConfigurationTest {
                 null,
                 beanFactory.getBeanProvider(HermesWebhookMessageHandler.class),
                 beanFactory.getBeanProvider(WebhookInbox.class),
+                beanFactory.getBeanProvider(BriefingInboundVerifier.class),
                 true,
                 true))
                 .isInstanceOf(IllegalStateException.class)
@@ -33,6 +35,7 @@ class WebhookControllerConfigurationTest {
                 null,
                 beanFactory.getBeanProvider(HermesWebhookMessageHandler.class),
                 beanFactory.getBeanProvider(WebhookInbox.class),
+                beanFactory.getBeanProvider(BriefingInboundVerifier.class),
                 false,
                 true))
                 .isInstanceOf(IllegalStateException.class)

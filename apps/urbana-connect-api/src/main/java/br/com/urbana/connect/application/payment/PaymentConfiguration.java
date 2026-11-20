@@ -89,9 +89,4 @@ public class PaymentConfiguration {
                                                    Clock paymentClock) {
         return new AsaasWebhookService(events, charges, conversations, policy, notices, paymentClock);
     }
-
-    @Bean
-    public BriefingPageService briefingPageService(PaymentChargeGateway charges) {
-        return new BriefingPageService(charges);
-    }
 }

@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Briefing privado — Urbana</title>
+  <link rel="stylesheet" href="/briefing-assets/briefing.css">
+</head>
+<body>
+<main class="shell" id="briefing-app">
+  <header class="brand">
+    <span class="brand-mark" aria-hidden="true">U</span>
+    <span>Urbana do Brasil</span>
+  </header>
+
+  <section class="card" id="loading" aria-live="polite">
+    <p>Carregando seu briefing…</p>
+  </section>
+
+  <section class="card" id="verification" hidden>
+    <p class="eyebrow">Pagamento confirmado</p>
+    <h1>Confirme seu WhatsApp</h1>
+    <p class="lead">Para abrir este briefing em um navegador novo, confirme pelo WhatsApp
+      em que você falou com a Urba. O link sozinho não libera suas respostas.</p>
+    <div class="code-panel">
+      <span class="code-label">Envie esta mensagem pelo WhatsApp da contratação</span>
+      <strong class="code" id="verification-code" aria-live="polite">Gerando código…</strong>
+      <button type="button" class="button button-secondary" id="copy-code">Copiar código</button>
+    </div>
+    <p class="hint">O código vale por poucos minutos e só funciona para
+      <strong id="masked-phone">seu WhatsApp</strong>.</p>
+    <button type="button" class="button" id="check-verification">Já enviei o código</button>
+    <p class="status" id="verification-status" role="status"></p>
+  </section>
+
+  <section class="card" id="error" hidden>
+    <h1>Não foi possível abrir o briefing</h1>
+    <p id="error-message" role="status"></p>
+    <button type="button" class="button" id="retry">Tentar novamente</button>
+  </section>
+
+  <p class="footer-note">Conteúdo privado da sua contratação. Não encaminhe este link.</p>
+</main>
+<script type="module" src="/briefing-assets/verify.js"></script>
+</body>
+</html>

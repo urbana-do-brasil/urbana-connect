@@ -29,6 +29,12 @@ Os testes rápidos ficam em `src/` e os cenários Playwright em `e2e/`:
 npm run test:e2e
 ```
 
+O cenário `briefing.spec.ts` usa um servidor local de fixtures para servir o
+HTML/CSS/JS reais do briefing privado em `/briefing-assets` e simula as APIs.
+Ele valida o layout móvel, o rascunho retomado pelo mesmo link e o estado de
+link encaminhado sem formulário. A autorização real de pagamento, WhatsApp,
+sessão e arquivos é coberta pelos testes de integração da API.
+
 ## Painel da arquiteta
 
 O painel autorizado fica em `/painel`. Ele lista **Aguardando atendimento
