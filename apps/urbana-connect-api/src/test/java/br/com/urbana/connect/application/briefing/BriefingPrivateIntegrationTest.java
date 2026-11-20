@@ -3,7 +3,10 @@ package br.com.urbana.connect.application.briefing;
 import br.com.urbana.connect.application.conversation.ConversationFlowService;
 import br.com.urbana.connect.domain.conversation.port.out.WhatsAppMessageGateway;
 import br.com.urbana.connect.domain.payment.model.AsaasPixCharge;
+import br.com.urbana.connect.domain.payment.model.JointCharge;
+import br.com.urbana.connect.domain.payment.model.JointChargeItemDraft;
 import br.com.urbana.connect.domain.payment.model.PaymentCharge;
+import br.com.urbana.connect.domain.payment.port.out.JointChargeGateway;
 import br.com.urbana.connect.domain.payment.port.out.PaymentChargeGateway;
 import br.com.urbana.connect.domain.reception.port.out.ChannelAddressGateway;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -46,6 +49,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -140,6 +144,9 @@ class BriefingPrivateIntegrationTest {
 
     @Autowired
     private PaymentChargeGateway charges;
+
+    @Autowired
+    private JointChargeGateway jointCharges;
 
     @Autowired
     private ChannelAddressGateway addresses;
@@ -342,6 +349,30 @@ class BriefingPrivateIntegrationTest {
     }
 
     @Test
+    void jointChargeItemLinksUseTheSharedReleasedAccessAndKeepUnitsIsolated() throws Exception {
+        String salaToken = "joint-sala-token";
+        String quartoToken = "joint-quarto-token";
+        jointReleased("poc:ana", salaToken, quartoToken);
+
+        Cookie salaBrowser = verifiedBrowser(salaToken);
+        JsonNode salaState = saveMinimalDraft(salaToken, salaBrowser);
+        assertThat(salaState.get("draft").get("environmentName").asText()).isEqualTo("Sala");
+        String salaFile = upload(salaToken, salaBrowser, "PHOTO", "sala.jpg", "image/jpeg", jpeg())
+                .get("id").asText();
+
+        Cookie quartoBrowser = verifiedBrowser(quartoToken);
+        mvc.perform(get(briefingPath(quartoToken) + "/api/session").cookie(quartoBrowser))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.draft.environmentName").value("Quarto"))
+                .andExpect(jsonPath("$.attachments").isEmpty());
+
+        // The token and session belong to the same joint charge, but the
+        // attachment is only retrievable through the unit that owns it.
+        mvc.perform(get(briefingPath(quartoToken) + "/api/files/" + salaFile).cookie(quartoBrowser))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
     void anotherCustomersVerifiedBrowserCannotReadOrWriteThisBriefing() throws Exception {
         String firstToken = "customer-one";
         String secondToken = "customer-two";
@@ -536,6 +567,29 @@ class BriefingPrivateIntegrationTest {
                 .andExpect(status().isCreated())
                 .andReturn();
         return objectMapper.readTree(result.getResponse().getContentAsString());
+    }
+
+    private JointCharge jointReleased(String contactId, String firstToken, String secondToken) {
+        JointChargeItemDraft sala = jointItem("unit-joint-sala", "Sala");
+        JointChargeItemDraft quarto = jointItem("unit-joint-quarto", "Quarto");
+        JointCharge pending = JointCharge.pendingCreation("joint-charge-live", contactId, "conv-joint",
+                List.of(sala, quarto),
+                Map.of(sala.contractingUnitId(), sha256(firstToken),
+                        quarto.contractingUnitId(), sha256(secondToken)),
+                "idem-joint", START);
+        JointCharge active = jointCharges.create(pending.activate(new AsaasPixCharge("pay-joint", "PENDING",
+                "https://fixtures.urbana.local/invoice/joint", "pix-payload", "pix-image",
+                START.plus(Duration.ofDays(1))), START));
+        active = jointCharges.save(active.makeCurrent(START));
+        addresses.remember(contactId, CUSTOMER_PHONE);
+        return jointCharges.save(active.release(START));
+    }
+
+    private static JointChargeItemDraft jointItem(String unitId, String environment) {
+        return new JointChargeItemDraft(unitId, "conv-joint", "DECOR_INTERIORES", "Decor Interiores",
+                environment, "env-" + unitId, "terms-" + unitId, TERMS_URL, "v1",
+                "acc-msg-" + unitId, "acc-event-" + unitId, "Aceito os termos", START,
+                new BigDecimal("400.00"));
     }
 
     private PaymentCharge releasedCharge(String contactId, String unitId, String token, boolean released) {

@@ -5,7 +5,7 @@ sob a especificação [#69](https://github.com/urbana-do-brasil/urbana-connect/i
 
 ## Escopo entregue
 
-- Briefing web responsivo para uma Decor Interiores, sem conta de cliente.
+- Briefing web responsivo para uma Decor Interiores, sem conta de cliente, aceitando o link de uma cobrança de unidade única ou de um item de cobrança conjunta do #71.
 - Locator `/briefing/{token}` não autentica sozinho. Em navegador novo, o
   cliente confirma pelo WhatsApp da contratação e recebe uma sessão vinculada
   ao navegador.
@@ -15,6 +15,8 @@ sob a especificação [#69](https://github.com/urbana-do-brasil/urbana-connect/i
   `default-deny`.
 - Nenhum envio para revisão, aprovação ou notificação: isso pertence ao T05.
 - Nenhuma chamada a Asaas, Meta/WhatsApp, SMTP, OpenRouter ou qualquer LLM.
+- O link de item conjunto do #71 usa a mesma projeção de acesso pago, sem uma
+  segunda consulta de cobrança no T04.
 
 ## Fluxo de acesso
 
@@ -109,10 +111,13 @@ briefing.
 
 ## Fronteiras futuras
 
-- **#71 — cobrança/unidade:** `BriefingChargeGateway` e `BriefingCharge` são a
-  interface estreita. O adaptador atual projeta a cobrança única existente; a
-  generalização para várias unidades deve fornecer o mesmo `contractingUnitId`
-  estável sem alterar a regra de liberação do Asaas.
+- **#71 — cobrança/unidade:** a resolução do link usa
+  `BriefingPageService.access(String)` do #71, com `scope=SINGLE_UNIT` ou
+  `scope=JOINT_ITEM`, `itemId` e `contractingUnitId`. O rascunho e os anexos são
+  chaveados pelo `contractingUnitId`, então dois itens da mesma cobrança
+  conjunta não compartilham respostas ou arquivos. O `environmentLabel` do item
+  é usado apenas como valor inicial do formulário; a sessão de navegador
+  continua vinculada à cobrança e ao contato.
 - **#80 — gates de financiamento no chat:** o único ponto compartilhado é
   `BriefingInboundVerifier` no `WebhookController`. Ele consome somente
   mensagens com prefixo `BRF-`; qualquer outra mensagem segue o fluxo atual. O
@@ -126,6 +131,8 @@ briefing.
   continua necessária para provar a origem do payload em produção.
 - O telefone do contato precisa existir em `reception_channel_addresses`. Se
   não existir, a confirmação falha fechada com `VERIFICATION_UNAVAILABLE`.
+  O gateway de endereço é registrado mesmo sem o switch do POC Hermes; quando
+  o Hermes está ativo, o bean existente é reutilizado.
 - Não há antivírus/inspeção profunda de imagem ou vídeo; há limite de tamanho,
   allowlist de tipo por magic bytes e armazenamento privado.
 - Limites de quantidade são verificados na aplicação; uploads simultâneos

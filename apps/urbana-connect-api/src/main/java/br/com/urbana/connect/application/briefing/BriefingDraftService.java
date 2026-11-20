@@ -1,10 +1,10 @@
 package br.com.urbana.connect.application.briefing;
 
+import br.com.urbana.connect.application.payment.BriefingPageService;
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
 import br.com.urbana.connect.domain.briefing.model.BriefingAttachment;
 import br.com.urbana.connect.domain.briefing.model.BriefingAttachmentKind;
 import br.com.urbana.connect.domain.briefing.model.BriefingArchitectPrincipal;
-import br.com.urbana.connect.domain.briefing.model.BriefingCharge;
 import br.com.urbana.connect.domain.briefing.model.BriefingDraft;
 import br.com.urbana.connect.domain.briefing.model.BriefingFormRequirements;
 import br.com.urbana.connect.domain.briefing.port.out.BriefingAttachmentGateway;
@@ -48,13 +48,13 @@ public final class BriefingDraftService {
         this.clock = Objects.requireNonNull(clock, "clock");
     }
 
-    public StateView state(BriefingCharge charge) {
-        return viewFor(ensureDraft(charge));
+    public StateView state(BriefingPageService.BriefingAccess access) {
+        return viewFor(ensureDraft(access));
     }
 
-    public StateView save(BriefingCharge charge, DraftContent content) {
+    public StateView save(BriefingPageService.BriefingAccess access, DraftContent content) {
         Objects.requireNonNull(content, "content");
-        BriefingDraft draft = ensureDraft(charge);
+        BriefingDraft draft = ensureDraft(access);
         Instant now = clock.instant();
         BriefingDraft updated = draft.withContent(cleanText(content.environmentName(),
                         MAX_ENVIRONMENT_LENGTH, "environmentName"),
@@ -65,12 +65,12 @@ public final class BriefingDraftService {
         return viewFor(drafts.save(updated));
     }
 
-    public BriefingAttachment upload(BriefingCharge charge, BriefingAttachmentKind kind, byte[] bytes) {
+    public BriefingAttachment upload(BriefingPageService.BriefingAccess access, BriefingAttachmentKind kind, byte[] bytes) {
         Objects.requireNonNull(kind, "kind");
         if (!storage.enabled()) {
             throw BriefingException.storageUnavailable();
         }
-        BriefingFormRequirements requirements = requirements(charge.serviceType());
+        BriefingFormRequirements requirements = requirements(access.serviceType());
         long limit = kind == BriefingAttachmentKind.PHOTO
                 ? properties.getMaxPhotoBytes() : properties.getMaxVideoBytes();
         if (bytes == null || bytes.length == 0) {
@@ -83,7 +83,7 @@ public final class BriefingDraftService {
         if (contentType == null || !matchesKind(kind, contentType)) {
             throw BriefingException.unsupportedFileType();
         }
-        BriefingDraft draft = ensureDraft(charge);
+        BriefingDraft draft = ensureDraft(access);
         long current = attachments.countByBriefingIdAndKind(draft.id(), kind.name());
         int maximum = kind == BriefingAttachmentKind.PHOTO
                 ? requirements.maxPhotos() : requirements.maxVideos();
@@ -107,8 +107,8 @@ public final class BriefingDraftService {
         }
     }
 
-    public StoredFile customerFile(BriefingCharge charge, String fileId) {
-        BriefingDraft draft = drafts.findByContractingUnitId(charge.contractingUnitId())
+    public StoredFile customerFile(BriefingPageService.BriefingAccess access, String fileId) {
+        BriefingDraft draft = drafts.findByContractingUnitId(access.contractingUnitId())
                 .orElseThrow(BriefingException::notFound);
         BriefingAttachment attachment = attachments.findByIdAndBriefingId(fileId, draft.id())
                 .orElseThrow(BriefingException::notFound);
@@ -151,23 +151,24 @@ public final class BriefingDraftService {
                 attachments.findByBriefingId(draft.id()));
     }
 
-    private BriefingDraft ensureDraft(BriefingCharge charge) {
-        Optional<BriefingDraft> existing = drafts.findByContractingUnitId(charge.contractingUnitId());
+    private BriefingDraft ensureDraft(BriefingPageService.BriefingAccess access) {
+        Optional<BriefingDraft> existing = drafts.findByContractingUnitId(access.contractingUnitId());
         if (existing.isPresent()) {
             BriefingDraft draft = existing.orElseThrow();
-            if (!draft.contactId().equals(charge.contactId())) {
+            if (!draft.contactId().equals(access.contactId())) {
                 throw BriefingException.notFound();
             }
             return draft;
         }
-        BriefingDraft draft = BriefingDraft.empty(UUID.randomUUID().toString(), charge.chargeId(),
-                charge.contractingUnitId(), charge.conversationId(), charge.contactId(),
-                charge.serviceType(), blankToNull(properties.getDefaultArchitectId()), clock.instant());
+        BriefingDraft draft = BriefingDraft.empty(UUID.randomUUID().toString(), access.chargeId(),
+                access.contractingUnitId(), access.conversationId(), access.contactId(),
+                access.serviceType(), blankToNull(properties.getDefaultArchitectId()),
+                access.environmentLabel(), clock.instant());
         try {
             return drafts.save(draft);
         } catch (DuplicateKeyException race) {
-            return drafts.findByContractingUnitId(charge.contractingUnitId())
-                    .filter(found -> found.contactId().equals(charge.contactId()))
+            return drafts.findByContractingUnitId(access.contractingUnitId())
+                    .filter(found -> found.contactId().equals(access.contactId()))
                     .orElseThrow(BriefingException::notFound);
         }
     }

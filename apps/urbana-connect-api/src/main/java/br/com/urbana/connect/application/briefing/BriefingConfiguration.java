@@ -1,19 +1,17 @@
 package br.com.urbana.connect.application.briefing;
 
+import br.com.urbana.connect.application.payment.BriefingPageService;
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
 import br.com.urbana.connect.domain.briefing.model.BriefingArchitectPrincipal;
 import br.com.urbana.connect.domain.briefing.port.out.BriefingAccessGateway;
 import br.com.urbana.connect.domain.briefing.port.out.BriefingAttachmentGateway;
-import br.com.urbana.connect.domain.briefing.port.out.BriefingChargeGateway;
 import br.com.urbana.connect.domain.briefing.port.out.BriefingDraftGateway;
 import br.com.urbana.connect.domain.briefing.port.out.BriefingFileStorage;
-import br.com.urbana.connect.domain.payment.port.out.PaymentChargeGateway;
 import br.com.urbana.connect.domain.reception.port.out.ChannelAddressGateway;
 import br.com.urbana.connect.infrastructure.briefing.LocalBriefingFileStorage;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.briefing.MongoBriefingAccessGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.briefing.MongoBriefingAttachmentGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.briefing.MongoBriefingDraftGateway;
-import br.com.urbana.connect.infrastructure.persistence.mongodb.briefing.PaymentBriefingChargeGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.briefing.SpringDataBriefingAccessChallengeRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.briefing.SpringDataBriefingAccessSessionRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.briefing.SpringDataBriefingAttachmentRepository;
@@ -44,11 +42,6 @@ import java.util.Optional;
 @Profile("!test")
 @EnableConfigurationProperties(BriefingProperties.class)
 public class BriefingConfiguration {
-
-    @Bean
-    public BriefingChargeGateway briefingChargeGateway(PaymentChargeGateway charges) {
-        return new PaymentBriefingChargeGateway(charges);
-    }
 
     @Bean
     public BriefingDraftGateway briefingDraftGateway(SpringDataBriefingDraftRepository repository) {
@@ -87,11 +80,11 @@ public class BriefingConfiguration {
     }
 
     @Bean
-    public BriefingAccessService briefingAccessService(BriefingChargeGateway charges,
+    public BriefingAccessService briefingAccessService(BriefingPageService locator,
                                                        BriefingAccessGateway access,
                                                        ObjectProvider<ChannelAddressGateway> addresses,
                                                        BriefingProperties properties, Clock clock) {
-        return new BriefingAccessService(charges, access, Optional.ofNullable(addresses.getIfAvailable()),
+        return new BriefingAccessService(locator, access, Optional.ofNullable(addresses.getIfAvailable()),
                 properties, clock);
     }
 

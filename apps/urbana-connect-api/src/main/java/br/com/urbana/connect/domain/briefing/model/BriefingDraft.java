@@ -47,9 +47,10 @@ public record BriefingDraft(
 
     public static BriefingDraft empty(String id, String chargeId, String contractingUnitId,
                                       String conversationId, String contactId, String serviceType,
-                                      String architectId, Instant now) {
+                                      String architectId, String environmentName, Instant now) {
         return new BriefingDraft(id, chargeId, contractingUnitId, conversationId, contactId, serviceType,
-                blankToNull(architectId), null, null, null, null, null, DRAFT, now, now, 0);
+                blankToNull(architectId), blankToNull(environmentName), null, null, null, null,
+                DRAFT, now, now, 0);
     }
 
     public BriefingDraft withContent(String environmentName, java.math.BigDecimal widthMeters,

@@ -1,9 +1,11 @@
 package br.com.urbana.connect.infrastructure.payment.asaas;
 
 import br.com.urbana.connect.domain.payment.model.AsaasPixCharge;
+import br.com.urbana.connect.domain.payment.model.PaymentProviderUnavailableException;
 import br.com.urbana.connect.domain.payment.model.PixChargeRequest;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
@@ -13,10 +15,12 @@ import java.time.Duration;
 import java.time.LocalDate;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 class HttpAsaasPaymentGatewayTest {
@@ -59,6 +63,64 @@ class HttpAsaasPaymentGatewayTest {
         assertThat(charge.pixPayload()).isEqualTo("000201PIX");
         assertThat(charge.pixEncodedImage()).isEqualTo("aW1hZ2U=");
         assertThat(charge.pixExpiresAt()).isNotNull();
+        server.verify();
+    }
+
+    @Test
+    void removesAStillPayableChargeUsingTheOfficialDeleteContract() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        HttpAsaasPaymentGateway gateway = new HttpAsaasPaymentGateway(builder,
+                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test",
+                Duration.ofSeconds(2));
+
+        server.expect(requestTo("https://api-sandbox.asaas.com/v3/payments/pay_1"))
+                .andExpect(method(HttpMethod.DELETE))
+                .andExpect(header("access_token", "sandbox-key"))
+                .andRespond(withSuccess("""
+                        {"deleted":true,"id":"pay_1"}
+                        """, MediaType.APPLICATION_JSON));
+
+        assertThat(gateway.supportsCancellation()).isTrue();
+        gateway.cancelCharge("pay_1");
+        server.verify();
+    }
+
+    @Test
+    void treatsAnAlreadyRemovedChargeAsAnIdempotentCancellation() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        HttpAsaasPaymentGateway gateway = new HttpAsaasPaymentGateway(builder,
+                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test",
+                Duration.ofSeconds(2));
+
+        server.expect(requestTo("https://api-sandbox.asaas.com/v3/payments/pay_1"))
+                .andExpect(method(HttpMethod.DELETE))
+                .andRespond(withStatus(HttpStatus.NOT_FOUND));
+
+        gateway.cancelCharge("pay_1");
+        server.verify();
+    }
+
+    @Test
+    void aRejectedRemovalIsNeverTreatedAsAnInactiveCharge() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        HttpAsaasPaymentGateway gateway = new HttpAsaasPaymentGateway(builder,
+                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test",
+                Duration.ofSeconds(2));
+
+        server.expect(requestTo("https://api-sandbox.asaas.com/v3/payments/pay_1"))
+                .andExpect(method(HttpMethod.DELETE))
+                .andRespond(withStatus(HttpStatus.BAD_REQUEST)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body("""
+                                {"errors":[{"code":"invalid_action","description":"payment cannot be deleted"}]}
+                                """));
+
+        assertThatThrownBy(() -> gateway.cancelCharge("pay_1"))
+                .isInstanceOf(PaymentProviderUnavailableException.class)
+                .hasMessageContaining("rejected removal");
         server.verify();
     }
 }

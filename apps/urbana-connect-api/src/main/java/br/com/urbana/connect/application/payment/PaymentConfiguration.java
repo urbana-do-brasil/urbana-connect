@@ -4,15 +4,19 @@ import br.com.urbana.connect.application.reception.CommercialPolicyService;
 import br.com.urbana.connect.application.reception.TermsAcceptanceUseCase;
 import br.com.urbana.connect.domain.payment.port.out.AsaasPaymentGateway;
 import br.com.urbana.connect.domain.payment.port.out.BriefingReleaseNoticeGateway;
+import br.com.urbana.connect.domain.payment.port.out.JointChargeGateway;
 import br.com.urbana.connect.domain.payment.port.out.PaymentChargeGateway;
 import br.com.urbana.connect.domain.payment.port.out.PaymentEventGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
+import br.com.urbana.connect.domain.reception.port.out.TermsConsentAuditGateway;
 import br.com.urbana.connect.infrastructure.payment.asaas.DisabledAsaasPaymentGateway;
 import br.com.urbana.connect.infrastructure.payment.asaas.HttpAsaasPaymentGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.payment.MongoBriefingReleaseNoticeGateway;
+import br.com.urbana.connect.infrastructure.persistence.mongodb.payment.MongoJointChargeGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.payment.MongoPaymentChargeGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.payment.MongoPaymentEventGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.payment.SpringDataBriefingReleaseNoticeRepository;
+import br.com.urbana.connect.infrastructure.persistence.mongodb.payment.SpringDataJointChargeRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.payment.SpringDataPaymentChargeRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.payment.SpringDataPaymentEventRepository;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -52,6 +56,12 @@ public class PaymentConfiguration {
     }
 
     @Bean
+    public JointChargeGateway jointChargeGateway(SpringDataJointChargeRepository repository,
+                                                 MongoTemplate template) {
+        return new MongoJointChargeGateway(repository, template);
+    }
+
+    @Bean
     public Clock paymentClock() {
         return Clock.systemUTC();
     }
@@ -81,12 +91,32 @@ public class PaymentConfiguration {
     }
 
     @Bean
+    public JointChargeService jointChargeService(PaymentProperties properties,
+                                                 ReceptionConversationGateway conversations,
+                                                 TermsConsentAuditGateway audits,
+                                                 CommercialPolicyService policy,
+                                                 JointChargeGateway jointCharges,
+                                                 AsaasPaymentGateway gateway,
+                                                 Clock paymentClock) {
+        return new JointChargeService(properties, conversations, audits, policy, jointCharges,
+                gateway, paymentClock);
+    }
+
+    @Bean
     public AsaasWebhookService asaasWebhookService(PaymentEventGateway events,
                                                    PaymentChargeGateway charges,
                                                    ReceptionConversationGateway conversations,
                                                    CommercialPolicyService policy,
                                                    BriefingReleaseNoticeGateway notices,
+                                                   JointChargeGateway jointCharges,
                                                    Clock paymentClock) {
-        return new AsaasWebhookService(events, charges, conversations, policy, notices, paymentClock);
+        return new AsaasWebhookService(events, charges, conversations, policy, notices, paymentClock,
+                jointCharges);
+    }
+
+    @Bean
+    public BriefingPageService briefingPageService(PaymentChargeGateway charges,
+                                                   JointChargeGateway jointCharges) {
+        return new BriefingPageService(charges, jointCharges);
     }
 }

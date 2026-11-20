@@ -3,9 +3,9 @@ package br.com.urbana.connect.interfaces.rest.briefing;
 import br.com.urbana.connect.application.briefing.BriefingAccessService;
 import br.com.urbana.connect.application.briefing.BriefingDraftService;
 import br.com.urbana.connect.application.briefing.BriefingProperties;
+import br.com.urbana.connect.application.payment.BriefingPageService;
 import br.com.urbana.connect.domain.briefing.model.BriefingAttachment;
 import br.com.urbana.connect.domain.briefing.model.BriefingAttachmentKind;
-import br.com.urbana.connect.domain.briefing.model.BriefingCharge;
 import br.com.urbana.connect.domain.briefing.model.BriefingDraft;
 import br.com.urbana.connect.domain.briefing.model.BriefingFormRequirements;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -68,8 +68,8 @@ public class BriefingCustomerController {
     public ResponseEntity<StateResponse> session(
             @PathVariable String token,
             @CookieValue(value = BriefingCookies.NAME, required = false) String browser) {
-        BriefingCharge charge = access.requireSession(token, browser);
-        return ok(StateResponse.from(token, service.state(charge)));
+        BriefingPageService.BriefingAccess subject = access.requireSession(token, browser);
+        return ok(StateResponse.from(token, service.state(subject)));
     }
 
     @PutMapping("/briefing/{token}/api/draft")
@@ -77,11 +77,11 @@ public class BriefingCustomerController {
             @PathVariable String token,
             @CookieValue(value = BriefingCookies.NAME, required = false) String browser,
             @RequestBody(required = false) DraftRequest request) {
-        BriefingCharge charge = access.requireSession(token, browser);
+        BriefingPageService.BriefingAccess subject = access.requireSession(token, browser);
         if (request == null) {
             throw br.com.urbana.connect.application.briefing.BriefingException.invalid("draft body is required");
         }
-        BriefingDraftService.StateView state = service.save(charge, new BriefingDraftService.DraftContent(
+        BriefingDraftService.StateView state = service.save(subject, new BriefingDraftService.DraftContent(
                 request.environmentName(), request.widthMeters(), request.lengthMeters(),
                 request.ceilingMeters(), request.notes()));
         return ok(StateResponse.from(token, state));
@@ -93,7 +93,7 @@ public class BriefingCustomerController {
             @CookieValue(value = BriefingCookies.NAME, required = false) String browser,
             @RequestParam("kind") BriefingAttachmentKind kind,
             @RequestParam("file") MultipartFile file) throws IOException {
-        BriefingCharge charge = access.requireSession(token, browser);
+        BriefingPageService.BriefingAccess subject = access.requireSession(token, browser);
         if (file == null) {
             throw br.com.urbana.connect.application.briefing.BriefingException.unsupportedFileType();
         }
@@ -102,7 +102,7 @@ public class BriefingCustomerController {
         if (file.getSize() > limit) {
             throw br.com.urbana.connect.application.briefing.BriefingException.fileTooLarge();
         }
-        BriefingAttachment attachment = service.upload(charge, kind, file.getBytes());
+        BriefingAttachment attachment = service.upload(subject, kind, file.getBytes());
         return ResponseEntity.status(HttpStatus.CREATED)
                 .cacheControl(CacheControl.noStore())
                 .body(AttachmentResponse.from(token, attachment));
@@ -113,8 +113,8 @@ public class BriefingCustomerController {
             @PathVariable String token,
             @CookieValue(value = BriefingCookies.NAME, required = false) String browser,
             @PathVariable String fileId) {
-        BriefingCharge charge = access.requireSession(token, browser);
-        BriefingDraftService.StoredFile file = service.customerFile(charge, fileId);
+        BriefingPageService.BriefingAccess subject = access.requireSession(token, browser);
+        BriefingDraftService.StoredFile file = service.customerFile(subject, fileId);
         return BriefingFileResponses.privateFile(file);
     }
 
