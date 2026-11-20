@@ -70,6 +70,17 @@ class MongoIndexProvisioningIntegrationTest {
         assertThat(tokenIndex.getBoolean("unique", false)).isTrue();
     }
 
+    @Test
+    void provisionsSchedulingHandoffRevisionIndexWhenAutoCreationIsDisabled() {
+        List<Document> indexes = mongoTemplate.getCollection("unit_scheduling_handoffs")
+                .listIndexes()
+                .into(new ArrayList<>());
+
+        Document revisionIndex = indexWithKey(indexes, "briefingRevisionKey");
+        assertThat(revisionIndex).isNotNull();
+        assertThat(revisionIndex.getBoolean("unique", false)).isTrue();
+    }
+
     private static Document indexWithKey(List<Document> indexes, String field) {
         return indexes.stream()
                 .filter(index -> new Document(field, 1).equals(index.get("key")))

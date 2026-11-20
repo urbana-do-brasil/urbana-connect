@@ -117,6 +117,18 @@ urbana:
       principals:
         - id: ${BRIEFING_ARCHITECT_ID:}
           token: ${BRIEFING_ARCHITECT_TOKEN:}
+  # T08 scheduling handoff is default-off. Enabling it requires an explicit
+  # authoritative https Google Agenda booking link; no agenda is inferred.
+  # dispatch-enabled exercises only the internal delivery seam. Real WhatsApp
+  # notices and paid templates belong to #78 and are not activated here.
+  scheduling:
+    enabled: ${SCHEDULING_ENABLED:false}
+    booking-url: ${SCHEDULING_BOOKING_URL:}
+    dispatch-enabled: ${SCHEDULING_DISPATCH_ENABLED:false}
+    scheduler-enabled: ${SCHEDULING_SCHEDULER_ENABLED:true}
+    reconcile-interval: ${SCHEDULING_RECONCILE_INTERVAL:15s}
+    initial-delay: ${SCHEDULING_INITIAL_DELAY:5s}
+    customer-service-window: ${SCHEDULING_CUSTOMER_SERVICE_WINDOW:24h}
   # OpenRouter account-balance monitoring is default-off. When enabled, use a
   # dedicated management key only for the read-only GET /credits query. This
   # integration never purchases or recharges credits. Alert recipients are the
