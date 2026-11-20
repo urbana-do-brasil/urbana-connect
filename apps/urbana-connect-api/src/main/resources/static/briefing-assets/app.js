@@ -14,7 +14,26 @@ const videoInput = document.getElementById('video-input');
 const uploadPhoto = document.getElementById('upload-photo');
 const uploadVideo = document.getElementById('upload-video');
 const saveButton = form.querySelector('button[type="submit"]');
+const submitSection = document.getElementById('submit-section');
+const submitButton = document.getElementById('submit-review');
+const submitStatus = document.getElementById('submit-status');
+const reviewBanner = document.getElementById('review-banner');
+const reviewState = document.getElementById('review-state');
+const reviewHint = document.getElementById('review-hint');
+const missingList = document.getElementById('missing-list');
 const retryButton = document.getElementById('retry');
+
+const MISSING_LABELS = {
+  MEASUREMENTS: 'Informe a largura e o comprimento do ambiente.',
+  PHOTOS: 'Envie pelo menos uma foto do ambiente.',
+  VIDEO: 'A arquiteta pediu um vídeo do ambiente.',
+};
+
+const STATUS_MESSAGES = {
+  AWAITING_REVIEW: 'Aguardando revisão da arquiteta.',
+  APPROVED: 'Materiais aprovados pela arquiteta.',
+  CHANGES_REQUESTED: 'A arquiteta indicou itens para corrigir.',
+};
 
 function showError(message) {
   loading.hidden = true;
@@ -52,6 +71,44 @@ function renderAttachments(attachments) {
   });
 }
 
+function setEditable(editable) {
+  for (const element of form.elements) {
+    element.disabled = !editable;
+  }
+  photoInput.disabled = !editable;
+  videoInput.disabled = !editable;
+  uploadPhoto.disabled = !editable;
+  uploadVideo.disabled = !editable;
+  saveButton.disabled = !editable;
+  submitButton.disabled = !editable || submitButton.dataset.busy === 'true';
+  submitSection.hidden = !editable;
+}
+
+function renderReview(state) {
+  const status = state.status ?? 'DRAFT';
+  const missingItems = Array.isArray(state.missingItems) ? state.missingItems : [];
+  document.body.dataset.briefingStatus = status;
+  reviewBanner.hidden = status === 'DRAFT';
+  missingList.hidden = missingItems.length === 0;
+  missingList.replaceChildren();
+  missingItems.forEach((code) => {
+    const item = document.createElement('li');
+    item.textContent = MISSING_LABELS[code] ?? code;
+    missingList.append(item);
+  });
+  if (status === 'DRAFT') {
+    reviewState.textContent = '';
+    reviewHint.textContent = '';
+    return;
+  }
+  reviewState.textContent = STATUS_MESSAGES[status] ?? status;
+  reviewHint.textContent = status === 'AWAITING_REVIEW'
+    ? 'Você não precisa fazer nada agora. A arquiteta verá suas respostas e arquivos.'
+    : status === 'APPROVED'
+      ? 'A Urba dará o próximo passo para o agendamento.'
+      : 'A correção dos itens será liberada em uma próxima etapa.';
+}
+
 function render(state) {
   const draft = state.draft ?? {};
   form.elements.environmentName.value = draft.environmentName ?? '';
@@ -60,6 +117,8 @@ function render(state) {
   form.elements.ceilingMeters.value = draft.ceilingMeters ?? '';
   form.elements.notes.value = draft.notes ?? '';
   renderAttachments(state.attachments ?? []);
+  renderReview(state);
+  setEditable((state.status ?? 'DRAFT') === 'DRAFT');
   loading.hidden = true;
   errorBox.hidden = true;
   content.hidden = false;
@@ -128,6 +187,13 @@ form.addEventListener('submit', async (event) => {
       window.location.reload();
       return;
     }
+    if (response.status === 409) {
+      const body = await response.json().catch(() => ({}));
+      if (body.error === 'BRIEFING_LOCKED') {
+        await refresh();
+        return;
+      }
+    }
     if (!response.ok) {
       setStatus(saveStatus, 'Não foi possível salvar. Confira as medidas e tente novamente.', true);
       return;
@@ -137,7 +203,7 @@ form.addEventListener('submit', async (event) => {
   } catch {
     setStatus(saveStatus, 'Não foi possível salvar agora. Tente novamente.', true);
   } finally {
-    saveButton.disabled = false;
+    saveButton.disabled = document.body.dataset.briefingStatus !== 'DRAFT';
   }
 });
 
@@ -165,6 +231,10 @@ async function upload(kind) {
         window.location.reload();
         return;
       }
+      if (response.status === 409) {
+        await refresh();
+        return;
+      }
       if (!response.ok) {
         setStatus(uploadStatus, 'Não foi possível enviar o arquivo. Confira o tipo e o tamanho.', true);
         return;
@@ -176,9 +246,43 @@ async function upload(kind) {
   } catch {
     setStatus(uploadStatus, 'Não foi possível enviar agora. Tente novamente.', true);
   } finally {
-    button.disabled = false;
+    button.disabled = document.body.dataset.briefingStatus !== 'DRAFT';
   }
 }
+
+submitButton.addEventListener('click', async () => {
+  submitButton.dataset.busy = 'true';
+  submitButton.disabled = true;
+  setStatus(submitStatus, 'Enviando para revisão…');
+  try {
+    const response = await fetch(`${apiBase}/submission`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
+    if (response.status === 401) {
+      window.location.reload();
+      return;
+    }
+    const body = await response.json().catch(() => ({}));
+    if (response.status === 409 && body.error === 'BRIEFING_INCOMPLETE') {
+      const missing = Array.isArray(body.missingItems) ? body.missingItems : [];
+      setStatus(submitStatus, missing.map((code) => MISSING_LABELS[code] ?? code).join(' '), true);
+      return;
+    }
+    if (!response.ok) {
+      setStatus(submitStatus, 'Não foi possível enviar para revisão agora. Tente novamente.', true);
+      return;
+    }
+    render(body);
+    setStatus(submitStatus, 'Briefing enviado para revisão.');
+  } catch {
+    setStatus(submitStatus, 'Não foi possível enviar agora. Tente novamente.', true);
+  } finally {
+    submitButton.dataset.busy = 'false';
+    submitButton.disabled = document.body.dataset.briefingStatus !== 'DRAFT';
+  }
+});
 
 uploadPhoto.addEventListener('click', () => void upload('PHOTO'));
 uploadVideo.addEventListener('click', () => void upload('VIDEO'));

@@ -32,6 +32,13 @@
         Você pode voltar por este mesmo link neste navegador.</p>
     </header>
 
+    <section class="card" id="review-banner" hidden>
+      <h2>Revisão da arquiteta</h2>
+      <p class="review-state" id="review-state" role="status"></p>
+      <ul class="missing-list" id="missing-list" aria-label="Itens pendentes" hidden></ul>
+      <p class="hint" id="review-hint"></p>
+    </section>
+
     <section class="card">
       <h2>Sobre o ambiente</h2>
       <form id="draft-form" novalidate>
@@ -94,8 +101,15 @@
       <ul class="attachments" id="attachment-list" aria-label="Arquivos enviados"></ul>
     </section>
 
-    <p class="footer-note">O envio para revisão da arquiteta será liberado em uma próxima etapa.
-      Suas respostas e arquivos não são enviados a nenhum modelo de IA.</p>
+    <section class="card" id="submit-section">
+      <h2>Enviar para revisão</h2>
+      <p class="hint">Confira as medidas e as fotos antes de enviar. Depois do envio,
+        o briefing fica bloqueado para edição enquanto a arquiteta revisa.</p>
+      <button type="button" class="button" id="submit-review">Enviar para revisão</button>
+      <p class="status" id="submit-status" role="status"></p>
+    </section>
+
+    <p class="footer-note">Suas respostas, medidas e arquivos não são enviados a nenhum modelo de IA.</p>
   </section>
 </main>
 <script type="module" src="/briefing-assets/app.js"></script>

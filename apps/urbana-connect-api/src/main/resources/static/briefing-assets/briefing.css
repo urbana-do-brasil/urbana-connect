@@ -234,6 +234,19 @@ h2 {
   color: var(--danger);
 }
 
+.review-state {
+  margin: 0 0 0.5rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.missing-list {
+  margin: 0.5rem 0;
+  padding-left: 1.15rem;
+  color: var(--danger);
+  line-height: 1.5;
+}
+
 .footer-note {
   margin: 1.25rem 0 0;
   color: var(--muted);

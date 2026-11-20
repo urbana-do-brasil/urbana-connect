@@ -8,6 +8,12 @@ function emptyState() {
     briefingId: 'briefing-1',
     serviceType: 'DECOR_INTERIORES',
     serviceName: 'Decor Interiores',
+    status: 'DRAFT',
+    submittedAt: null,
+    reviewedAt: null,
+    missingItems: [] as string[],
+    revision: 0,
+    readyForScheduling: false,
     draft: {
       environmentName: '',
       widthMeters: null,
@@ -74,7 +80,7 @@ test.describe('briefing privado no celular', () => {
     expect([401, 404]).toContain(directFile.status());
   });
 
-  test('salva respostas, medidas e foto no celular e retoma pelo mesmo link', async ({ page }) => {
+  test('salva respostas, medidas e foto, retoma e envia deliberadamente para revisão', async ({ page }) => {
     let state = emptyState();
 
     await page.setExtraHTTPHeaders({ 'x-briefing-fixture-verified': 'true' });
@@ -119,6 +125,16 @@ test.describe('briefing privado no celular', () => {
         await fulfilJson(route, 201, attachment);
         return;
       }
+      if (request.method() === 'POST' && path.endsWith('/submission')) {
+        state = {
+          ...state,
+          status: 'AWAITING_REVIEW',
+          submittedAt: '2026-11-19T12:04:00Z',
+          revision: 1,
+        };
+        await fulfilJson(route, 200, state);
+        return;
+      }
       await fulfilJson(route, 200, state);
     });
 
@@ -147,9 +163,41 @@ test.describe('briefing privado no celular', () => {
     await expect(page.getByLabel('Comprimento (m)')).toHaveValue('4.2');
     await expect(page.getByLabel('Observações')).toHaveValue('A porta fica à direita da janela.');
     await expect(page.getByText('Foto 1')).toBeVisible();
-    await expect(page.getByText('Enviar para revisão')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Enviar para revisão' })).toBeVisible();
+    await expect(page.getByText('Vídeo (opcional)')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Enviar para revisão' }).click();
+    await expect(page.getByText('Aguardando revisão da arquiteta.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Enviar para revisão' })).toHaveCount(0);
+    await expect(page.getByLabel('Ambiente', { exact: true })).toBeDisabled();
 
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(overflow).toBeLessThanOrEqual(1);
+  });
+
+  test('bloqueia o envio sem as medidas e fotos obrigatórias', async ({ page }) => {
+    const state = emptyState();
+
+    await page.setExtraHTTPHeaders({ 'x-briefing-fixture-verified': 'true' });
+    await mobilePage(page, async (route) => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (request.method() === 'POST' && path.endsWith('/submission')) {
+        await fulfilJson(route, 409, {
+          error: 'BRIEFING_INCOMPLETE',
+          missingItems: ['MEASUREMENTS', 'PHOTOS'],
+        });
+        return;
+      }
+      await fulfilJson(route, 200, state);
+    });
+
+    await page.goto(`${briefingBaseURL}/briefing/incomplete-token`);
+    await page.getByRole('button', { name: 'Enviar para revisão' }).click();
+
+    await expect(page.locator('#submit-status')).toContainText(/Informe a largura e o comprimento/);
+    await expect(page.locator('#submit-status')).toContainText(/Envie pelo menos uma foto/);
+    await expect(page.getByRole('button', { name: 'Enviar para revisão' })).toBeVisible();
+    expect(await page.locator('#draft-form input').first().isEnabled()).toBe(true);
   });
 });

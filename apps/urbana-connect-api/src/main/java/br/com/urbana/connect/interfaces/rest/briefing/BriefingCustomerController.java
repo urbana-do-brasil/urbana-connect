@@ -87,6 +87,14 @@ public class BriefingCustomerController {
         return ok(StateResponse.from(token, state));
     }
 
+    @PostMapping("/briefing/{token}/api/submission")
+    public ResponseEntity<StateResponse> submit(
+            @PathVariable String token,
+            @CookieValue(value = BriefingCookies.NAME, required = false) String browser) {
+        BriefingPageService.BriefingAccess subject = access.requireSession(token, browser);
+        return ok(StateResponse.from(token, service.submit(subject)));
+    }
+
     @PostMapping("/briefing/{token}/api/files")
     public ResponseEntity<AttachmentResponse> upload(
             @PathVariable String token,
@@ -133,11 +141,16 @@ public class BriefingCustomerController {
                                BigDecimal ceilingMeters, String notes) {
     }
 
-    public record StateResponse(String briefingId, String serviceType, String serviceName, DraftResponse draft,
-                                List<AttachmentResponse> attachments, RequirementsResponse requirements) {
+    public record StateResponse(String briefingId, String serviceType, String serviceName,
+                                String status, Instant submittedAt, Instant reviewedAt,
+                                List<String> missingItems, long revision, boolean readyForScheduling,
+                                DraftResponse draft, List<AttachmentResponse> attachments,
+                                RequirementsResponse requirements) {
         static StateResponse from(String token, BriefingDraftService.StateView view) {
             BriefingDraft draft = view.draft();
-            return new StateResponse(draft.id(), draft.serviceType(), view.serviceName(),
+            return new StateResponse(draft.id(), draft.serviceType(), view.serviceName(), draft.status(),
+                    draft.submittedAt(), draft.reviewedAt(), draft.missingItems(), draft.revision(),
+                    draft.isReadyForScheduling(),
                     new DraftResponse(draft.environmentName(), draft.widthMeters(), draft.lengthMeters(),
                             draft.ceilingMeters(), draft.notes(), draft.updatedAt()),
                     view.attachments().stream().map(attachment -> AttachmentResponse.from(token, attachment))

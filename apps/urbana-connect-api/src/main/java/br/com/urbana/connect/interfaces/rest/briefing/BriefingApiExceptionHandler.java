@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 /** Maps the small briefing error vocabulary without leaking internal detail. */
@@ -16,14 +17,15 @@ import java.util.Map;
 public class BriefingApiExceptionHandler {
 
     @ExceptionHandler(BriefingException.class)
-    public ResponseEntity<Map<String, String>> briefing(BriefingException failure) {
+    public ResponseEntity<Map<String, Object>> briefing(BriefingException failure) {
         HttpStatus status = switch (failure.code()) {
             case ACCESS_REQUIRED, PRINCIPAL_REQUIRED -> HttpStatus.UNAUTHORIZED;
             case NOT_FOUND -> HttpStatus.NOT_FOUND;
             case PAYMENT_NOT_RELEASED -> HttpStatus.LOCKED;
             case VERIFICATION_UNAVAILABLE, STORAGE_UNAVAILABLE -> HttpStatus.SERVICE_UNAVAILABLE;
-            case FORM_NOT_AVAILABLE, ATTACHMENT_LIMIT_REACHED -> HttpStatus.CONFLICT;
-            case INVALID -> HttpStatus.BAD_REQUEST;
+            case FORM_NOT_AVAILABLE, ATTACHMENT_LIMIT_REACHED, BRIEFING_INCOMPLETE, BRIEFING_LOCKED,
+                 REVIEW_NOT_PENDING, REVIEW_ALREADY_DECIDED -> HttpStatus.CONFLICT;
+            case INVALID, INVALID_REVIEW -> HttpStatus.BAD_REQUEST;
             case UNSUPPORTED_FILE_TYPE -> HttpStatus.UNSUPPORTED_MEDIA_TYPE;
             case FILE_TOO_LARGE -> HttpStatus.PAYLOAD_TOO_LARGE;
         };
@@ -33,13 +35,17 @@ public class BriefingApiExceptionHandler {
         if (status == HttpStatus.UNAUTHORIZED) {
             response.header(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
         }
-        String error = failure.code() == BriefingException.Code.ACCESS_REQUIRED
-                ? "WHATSAPP_VERIFICATION_REQUIRED" : failure.code().name();
-        return response.body(Map.of("error", error));
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("error", failure.code() == BriefingException.Code.ACCESS_REQUIRED
+                ? "WHATSAPP_VERIFICATION_REQUIRED" : failure.code().name());
+        if (!failure.details().isEmpty()) {
+            body.put("missingItems", failure.details());
+        }
+        return response.body(body);
     }
 
     @ExceptionHandler(MaxUploadSizeExceededException.class)
-    public ResponseEntity<Map<String, String>> tooLarge(MaxUploadSizeExceededException failure) {
+    public ResponseEntity<Map<String, Object>> tooLarge(MaxUploadSizeExceededException failure) {
         return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE)
                 .cacheControl(CacheControl.noStore())
                 .body(Map.of("error", BriefingException.Code.FILE_TOO_LARGE.name()));
@@ -47,7 +53,7 @@ public class BriefingApiExceptionHandler {
 
     @ExceptionHandler({IllegalArgumentException.class, org.springframework.web.method.annotation
             .MethodArgumentTypeMismatchException.class})
-    public ResponseEntity<Map<String, String>> invalid(RuntimeException failure) {
+    public ResponseEntity<Map<String, Object>> invalid(RuntimeException failure) {
         return ResponseEntity.badRequest()
                 .cacheControl(CacheControl.noStore())
                 .body(Map.of("error", BriefingException.Code.INVALID.name()));

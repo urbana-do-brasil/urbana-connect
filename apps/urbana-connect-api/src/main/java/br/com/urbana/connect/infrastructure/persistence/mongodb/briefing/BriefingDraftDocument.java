@@ -2,14 +2,17 @@ package br.com.urbana.connect.infrastructure.persistence.mongodb.briefing;
 
 import lombok.Data;
 import org.springframework.data.annotation.Id;
+import org.springframework.data.mongodb.core.index.CompoundIndex;
 import org.springframework.data.mongodb.core.index.Indexed;
 import org.springframework.data.mongodb.core.mapping.Document;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.List;
 
 @Data
 @Document(collection = "briefing_drafts")
+@CompoundIndex(name = "briefing_review_queue", def = "{'status': 1, 'architectId': 1, 'submittedAt': 1}")
 public class BriefingDraftDocument {
     @Id
     private String id;
@@ -26,6 +29,11 @@ public class BriefingDraftDocument {
     private BigDecimal ceilingMeters;
     private String notes;
     private String status;
+    private Instant submittedAt;
+    private Instant reviewedAt;
+    private String reviewedBy;
+    private List<String> missingItems;
+    private long revision;
     private Instant createdAt;
     private Instant updatedAt;
     private long version;

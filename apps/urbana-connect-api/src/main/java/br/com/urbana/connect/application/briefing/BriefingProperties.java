@@ -20,6 +20,8 @@ public class BriefingProperties {
     private String defaultArchitectId = "";
     private long maxPhotoBytes = 8L * 1024 * 1024;
     private long maxVideoBytes = 50L * 1024 * 1024;
+    private String reviewBaseUrl = "http://localhost:4173";
+    private ReviewNotifications reviewNotifications = new ReviewNotifications();
     private Architect architect = new Architect();
 
     public String getStorageDir() {
@@ -86,12 +88,51 @@ public class BriefingProperties {
         this.maxVideoBytes = maxVideoBytes;
     }
 
+    public String getReviewBaseUrl() {
+        return reviewBaseUrl;
+    }
+
+    public void setReviewBaseUrl(String reviewBaseUrl) {
+        this.reviewBaseUrl = reviewBaseUrl;
+    }
+
+    public ReviewNotifications getReviewNotifications() {
+        return reviewNotifications;
+    }
+
+    public void setReviewNotifications(ReviewNotifications reviewNotifications) {
+        this.reviewNotifications = reviewNotifications == null
+                ? new ReviewNotifications() : reviewNotifications;
+    }
+
     public Architect getArchitect() {
         return architect;
     }
 
     public void setArchitect(Architect architect) {
         this.architect = architect;
+    }
+
+    /** Internal e-mail notice for one explicit briefing submission. */
+    public static class ReviewNotifications {
+        private boolean enabled;
+        private String recipient = "";
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public String getRecipient() {
+            return recipient;
+        }
+
+        public void setRecipient(String recipient) {
+            this.recipient = recipient == null ? "" : recipient;
+        }
     }
 
     public static class Architect {

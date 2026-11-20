@@ -9,6 +9,7 @@ import br.com.urbana.connect.domain.briefing.port.out.BriefingDraftGateway;
 import br.com.urbana.connect.domain.briefing.port.out.BriefingFileStorage;
 import br.com.urbana.connect.domain.reception.port.out.ChannelAddressGateway;
 import br.com.urbana.connect.infrastructure.briefing.LocalBriefingFileStorage;
+import br.com.urbana.connect.infrastructure.mail.SmtpBriefingReviewNotifier;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.briefing.MongoBriefingAccessGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.briefing.MongoBriefingAttachmentGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.briefing.MongoBriefingDraftGateway;
@@ -27,6 +28,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.mail.javamail.JavaMailSender;
 
 import java.time.Clock;
 import java.util.LinkedHashMap;
@@ -35,9 +37,11 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * T04 wiring. Production architect identity is intentionally not guessed: the
- * default authenticator denies every request. Only an explicit local simulated
- * mode is accepted for demonstration, with a separate credential namespace.
+ * T04/T05 wiring. Production architect identity is intentionally not guessed:
+ * the default authenticator denies every request. Only an explicit local
+ * simulated mode is accepted for demonstration, with a separate credential
+ * namespace. Briefing review e-mail is off by default and never carries
+ * customer content.
  */
 @Configuration(proxyBeanMethods = false)
 @Profile("!test")
@@ -45,8 +49,9 @@ import java.util.Optional;
 public class BriefingConfiguration {
 
     @Bean
-    public BriefingDraftGateway briefingDraftGateway(SpringDataBriefingDraftRepository repository) {
-        return new MongoBriefingDraftGateway(repository);
+    public BriefingDraftGateway briefingDraftGateway(SpringDataBriefingDraftRepository repository,
+                                                     MongoTemplate template) {
+        return new MongoBriefingDraftGateway(repository, template);
     }
 
     @Bean
@@ -94,8 +99,26 @@ public class BriefingConfiguration {
                                                      BriefingAttachmentGateway attachments,
                                                      BriefingFileStorage storage,
                                                      CommercialPolicyService catalog,
-                                                     BriefingProperties properties, Clock clock) {
-        return new BriefingDraftService(drafts, attachments, storage, catalog, properties, clock);
+                                                     BriefingProperties properties,
+                                                     ObjectProvider<BriefingReviewNotifier> notifier,
+                                                     Clock clock) {
+        return new BriefingDraftService(drafts, attachments, storage, catalog, properties,
+                Optional.ofNullable(notifier.getIfAvailable()), clock);
+    }
+
+    /**
+     * Internal review notice. It is a separate switch from the operator panel
+     * and fails startup when enabled without a recipient, so a half-configured
+     * deployment cannot silently drop the architect's notice.
+     */
+    @Bean
+    @ConditionalOnProperty(name = "urbana.briefing.review-notifications.enabled", havingValue = "true")
+    public BriefingReviewNotifier briefingReviewNotifier(BriefingProperties properties,
+                                                         JavaMailSender mailSender,
+                                                         @Value("${spring.mail.username:}") String sender) {
+        BriefingProperties.ReviewNotifications notifications = properties.getReviewNotifications();
+        return new SmtpBriefingReviewNotifier(mailSender, notifications.getRecipient(), sender,
+                properties.getReviewBaseUrl());
     }
 
     @Bean

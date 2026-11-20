@@ -103,6 +103,13 @@ urbana:
     default-architect-id: ${BRIEFING_DEFAULT_ARCHITECT_ID:}
     max-photo-bytes: ${BRIEFING_MAX_PHOTO_BYTES:8388608}
     max-video-bytes: ${BRIEFING_MAX_VIDEO_BYTES:52428800}
+    # T05: private internal link used only in the architect review notice.
+    review-base-url: ${BRIEFING_REVIEW_BASE_URL:http://localhost:4173}
+    # Off by default. When enabled, the recipient is mandatory and the e-mail
+    # carries no customer data, answers, measures or attachments.
+    review-notifications:
+      enabled: ${BRIEFING_REVIEW_NOTIFICATIONS_ENABLED:false}
+      recipient: ${BRIEFING_REVIEW_RECIPIENT:}
     architect:
       # deny | local-simulated. Never use local-simulated in production; it is
       # only a demo identity until the production principal is approved.

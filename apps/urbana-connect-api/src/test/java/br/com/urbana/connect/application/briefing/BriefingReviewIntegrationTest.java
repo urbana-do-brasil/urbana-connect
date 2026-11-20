@@ -1,0 +1,741 @@
+package br.com.urbana.connect.application.briefing;
+
+import br.com.urbana.connect.application.conversation.ConversationFlowService;
+import br.com.urbana.connect.domain.conversation.port.out.WhatsAppMessageGateway;
+import br.com.urbana.connect.domain.payment.model.AsaasPixCharge;
+import br.com.urbana.connect.domain.payment.model.JointCharge;
+import br.com.urbana.connect.domain.payment.model.JointChargeItemDraft;
+import br.com.urbana.connect.domain.payment.model.PaymentCharge;
+import br.com.urbana.connect.domain.payment.port.out.JointChargeGateway;
+import br.com.urbana.connect.domain.payment.port.out.PaymentChargeGateway;
+import br.com.urbana.connect.domain.reception.port.out.ChannelAddressGateway;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.servlet.http.Cookie;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.http.MediaType;
+import org.springframework.mail.SimpleMailMessage;
+import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.ResultActions;
+import org.testcontainers.containers.MongoDBContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.not;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.atLeast;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * T05 public API seam. Submission, queue and review are exercised through the
+ * same HTTP boundaries used by the customer page and the architect panel.
+ * Mongo is isolated, identities are synthetic and SMTP is a Mockito fake.
+ */
+@SpringBootTest(properties = {
+        "management.health.mail.enabled=false",
+        "urbana.payments.asaas.enabled=true",
+        "urbana.payments.asaas.transport=fake",
+        "urbana.payments.asaas.customer-id=cus_test_sandbox",
+        "urbana.payments.asaas.api-key=test-api-key-not-used",
+        "urbana.payments.asaas.webhook-token=test-webhook-token-0123456789abcdef",
+        "whatsapp.webhook.verify-token=test-subscribe-verify-token",
+        "whatsapp.webhook.app-secret=test-meta-app-secret-0123456789abcdef",
+        "urbana.briefing.challenge-ttl=10m",
+        "urbana.briefing.session-ttl=7d",
+        "urbana.briefing.max-attempts=3",
+        "urbana.briefing.max-photo-bytes=4096",
+        "urbana.briefing.max-video-bytes=4096",
+        "urbana.briefing.default-architect-id=arch-demo",
+        "urbana.briefing.architect.mode=local-simulated",
+        "urbana.briefing.architect.principals[0].id=arch-demo",
+        "urbana.briefing.architect.principals[0].token=arch-demo-token",
+        "urbana.briefing.architect.principals[1].id=arch-other",
+        "urbana.briefing.architect.principals[1].token=arch-other-token",
+        "urbana.briefing.review-base-url=https://painel.urbana.test",
+        "urbana.briefing.review-notifications.enabled=true",
+        "urbana.briefing.review-notifications.recipient=arquiteta@example.test",
+        "operator.panel.api-token=operator-secret-not-for-briefing"
+})
+@AutoConfigureMockMvc
+@Testcontainers
+@ExtendWith(OutputCaptureExtension.class)
+class BriefingReviewIntegrationTest {
+    private static final Instant START = Instant.parse("2026-11-19T12:00:00Z");
+    private static final String TERMS_URL = "https://fixtures.urbana.local/terms/decor-interiores";
+    private static final String CUSTOMER_PHONE = "5511999999999";
+    private static final String OTHER_PHONE = "5511888888888";
+    private static final String ARCHITECT_TOKEN = "arch-demo-token";
+    private static final String OTHER_ARCHITECT_TOKEN = "arch-other-token";
+    private static final String OPERATOR_TOKEN = "operator-secret-not-for-briefing";
+    private static final String APP_SECRET = "test-meta-app-secret-0123456789abcdef";
+
+    private static final Path STORAGE;
+    static {
+        try {
+            STORAGE = Files.createTempDirectory("urbana-briefing-review-test-");
+        } catch (IOException failure) {
+            throw new IllegalStateException("unable to create briefing test storage", failure);
+        }
+    }
+
+    @Container
+    static MongoDBContainer mongoDBContainer = new MongoDBContainer("mongo:6.0.5");
+
+    @DynamicPropertySource
+    static void configureProperties(DynamicPropertyRegistry registry) {
+        registry.add("spring.data.mongodb.uri", () -> mongoDBContainer.getReplicaSetUrl("mvp74"));
+        registry.add("urbana.briefing.storage-dir", STORAGE::toString);
+    }
+
+    @AfterAll
+    static void removeStorage() throws IOException {
+        try (var paths = Files.walk(STORAGE)) {
+            paths.sorted(java.util.Comparator.reverseOrder()).forEach(path -> {
+                try {
+                    Files.deleteIfExists(path);
+                } catch (IOException ignored) {
+                    // best-effort cleanup of the isolated test directory
+                }
+            });
+        }
+    }
+
+    @Autowired
+    private MockMvc mvc;
+
+    @Autowired
+    private ObjectMapper objectMapper;
+
+    @Autowired
+    private MongoTemplate mongoTemplate;
+
+    @Autowired
+    private PaymentChargeGateway charges;
+
+    @Autowired
+    private JointChargeGateway jointCharges;
+
+    @Autowired
+    private ChannelAddressGateway addresses;
+
+    @Autowired
+    private MutableClock clock;
+
+    @MockitoBean
+    private JavaMailSender mailSender;
+
+    @MockitoBean
+    private WhatsAppMessageGateway whatsapp;
+
+    @MockitoBean
+    private ConversationFlowService conversationFlowService;
+
+    @BeforeEach
+    void resetState() {
+        for (String collection : new String[]{"payment_charges", "joint_charges", "briefing_drafts",
+                "briefing_attachments", "briefing_access_challenges", "briefing_access_sessions"}) {
+            mongoTemplate.remove(new Query(), collection);
+        }
+        clock.set(START);
+        ((MemoryAddresses) addresses).clear();
+        clearInvocations(mailSender);
+    }
+
+    @Test
+    void draftsNeverNotifyAndMissingMeasurementsOrPhotosBlockSubmission() throws Exception {
+        String token = "draft-token";
+        releasedCharge("poc:ana", "unit-draft", token);
+        Cookie browser = verifiedBrowser(token);
+
+        saveDraft(token, browser, "Sala", 3.5, 4.2, "A porta fica à direita da janela.");
+
+        // A draft, its answers and its files never generate an internal notice.
+        assertThat(internalEmails()).isEmpty();
+        submit(token, browser)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("BRIEFING_INCOMPLETE"))
+                .andExpect(jsonPath("$.missingItems", hasItem("PHOTOS")));
+        assertThat(internalEmails()).isEmpty();
+
+        // The draft remains editable while the customer fixes what is missing.
+        mvc.perform(get(briefingPath(token) + "/api/session").cookie(browser))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("DRAFT"));
+        saveDraft(token, browser, "Sala", 3.5, 4.2, "A porta fica à direita da janela.");
+
+        upload(token, browser, "PHOTO", "sala.jpg", "image/jpeg", jpeg());
+        assertThat(internalEmails()).isEmpty();
+
+        // Another unit with photos but no measurements is also blocked.
+        String measureToken = "measure-token";
+        releasedCharge("poc:ana", "unit-measure", measureToken);
+        Cookie measureBrowser = verifiedBrowser(measureToken);
+        upload(measureToken, measureBrowser, "PHOTO", "sala.jpg", "image/jpeg", jpeg());
+        submit(measureToken, measureBrowser)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("BRIEFING_INCOMPLETE"))
+                .andExpect(jsonPath("$.missingItems", hasItem("MEASUREMENTS")));
+        assertThat(internalEmails()).isEmpty();
+        verifyNoInteractions(conversationFlowService, whatsapp);
+    }
+
+    @Test
+    void explicitSubmissionWithoutVideoQueuesTheUnitAndSendsOnePrivateInternalNotice() throws Exception {
+        String token = "submit-token";
+        releasedCharge("poc:ana", "unit-submit", token);
+        Cookie browser = verifiedBrowser(token);
+        saveDraft(token, browser, "Sala", 3.5, 4.2, "segredo do cliente: porta azul");
+        String fileId = upload(token, browser, "PHOTO", "foto-sala.jpg", "image/jpeg", jpeg())
+                .get("id").asText();
+
+        MvcResult submitted = submit(token, browser)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("AWAITING_REVIEW"))
+                .andExpect(jsonPath("$.submittedAt").isNotEmpty())
+                .andExpect(jsonPath("$.revision").value(1))
+                .andExpect(jsonPath("$.missingItems").isEmpty())
+                .andReturn();
+        String briefingId = objectMapper.readTree(submitted.getResponse().getContentAsString())
+                .get("briefingId").asText();
+
+        List<SimpleMailMessage> emails = internalEmails();
+        assertThat(emails).singleElement().satisfies(message -> {
+            assertThat(message.getTo()).containsExactly("arquiteta@example.test");
+            assertThat(message.getSubject()).contains("briefing", "revisão");
+            assertThat(message.getText())
+                    .contains("https://painel.urbana.test/painel/revisao?briefingId=" + briefingId,
+                            "Decor Interiores")
+                    .doesNotContain(CUSTOMER_PHONE, "poc:ana", token, "Sala",
+                            "segredo do cliente", "3.5", "4.2", fileId, "foto-sala.jpg");
+        });
+
+        // Repeating the same deliberate action is idempotent: no second
+        // transition, notice or review entry.
+        submit(token, browser)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("AWAITING_REVIEW"))
+                .andExpect(jsonPath("$.revision").value(1));
+        assertThat(internalEmails()).hasSize(1);
+
+        // Draft and files are locked while the unit awaits human review.
+        mvc.perform(put(briefingPath(token) + "/api/draft")
+                        .cookie(browser)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"environmentName":"outro","widthMeters":1,"lengthMeters":1}
+                                """))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("BRIEFING_LOCKED"));
+        mvc.perform(multipart(briefingPath(token) + "/api/files")
+                        .file(new MockMultipartFile("file", "outra.jpg", "image/jpeg", jpeg()))
+                        .param("kind", "PHOTO")
+                        .cookie(browser))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("BRIEFING_LOCKED"));
+
+        // The content and private files remain readable to the customer and
+        // the queue is durable across a newly verified browser.
+        Cookie resumed = verifiedBrowser(token);
+        mvc.perform(get(briefingPath(token) + "/api/session").cookie(resumed))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("AWAITING_REVIEW"))
+                .andExpect(jsonPath("$.attachments[0].id").value(fileId));
+        mvc.perform(get(briefingPath(token) + "/api/files/" + fileId).cookie(resumed))
+                .andExpect(status().isOk());
+
+        mvc.perform(get("/api/briefing/architect/queue")
+                        .header("Authorization", "Bearer " + ARCHITECT_TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.waitingCount").value(1))
+                .andExpect(jsonPath("$.items[0].briefingId").value(briefingId))
+                .andExpect(jsonPath("$.items[0].status").value("AWAITING_REVIEW"))
+                .andExpect(content().string(not(containsString(CUSTOMER_PHONE))));
+        verifyNoInteractions(conversationFlowService, whatsapp);
+    }
+
+    @Test
+    void assignedArchitectApprovesOrRecordsMissingItemsPerUnitWithoutCrossingUnits() throws Exception {
+        String salaToken = "joint-sala-token";
+        String quartoToken = "joint-quarto-token";
+        jointReleased(salaToken, quartoToken);
+        Cookie salaBrowser = verifiedBrowser(salaToken);
+        Cookie quartoBrowser = verifiedBrowser(quartoToken);
+
+        saveDraft(salaToken, salaBrowser, "Sala", 3, 4, null);
+        upload(salaToken, salaBrowser, "PHOTO", "sala.jpg", "image/jpeg", jpeg());
+        String salaId = submit(salaToken, salaBrowser)
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString()
+                .transform(this::briefingId);
+
+        saveDraft(quartoToken, quartoBrowser, "Quarto", 2.5, 3.5, null);
+        upload(quartoToken, quartoBrowser, "PHOTO", "quarto.jpg", "image/jpeg", jpeg());
+        String quartoId = submit(quartoToken, quartoBrowser)
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString()
+                .transform(this::briefingId);
+
+        assertThat(internalEmails()).hasSize(2);
+
+        mvc.perform(get("/api/briefing/architect/queue")
+                        .header("Authorization", "Bearer " + ARCHITECT_TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.waitingCount").value(2));
+
+        review(salaId, "APPROVED", List.of())
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("APPROVED"))
+                .andExpect(jsonPath("$.reviewedBy").value("arch-demo"))
+                .andExpect(jsonPath("$.reviewedAt").isNotEmpty())
+                .andExpect(jsonPath("$.readyForScheduling").value(true));
+
+        review(quartoId, "CHANGES_REQUESTED", List.of("Falta uma foto da parede oposta."))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CHANGES_REQUESTED"))
+                .andExpect(jsonPath("$.reviewedBy").value("arch-demo"))
+                .andExpect(jsonPath("$.missingItems[0]").value("Falta uma foto da parede oposta."))
+                .andExpect(jsonPath("$.readyForScheduling").value(false));
+
+        // One pending unit does not clear or block the other unit's approval.
+        mvc.perform(get("/api/briefing/architect/queue")
+                        .header("Authorization", "Bearer " + ARCHITECT_TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.waitingCount").value(0))
+                .andExpect(jsonPath("$.items").isEmpty());
+        mvc.perform(get("/api/briefing/architect/" + salaId)
+                        .header("Authorization", "Bearer " + ARCHITECT_TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("APPROVED"))
+                .andExpect(jsonPath("$.missingItems").isEmpty());
+        mvc.perform(get("/api/briefing/architect/" + quartoId)
+                        .header("Authorization", "Bearer " + ARCHITECT_TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CHANGES_REQUESTED"))
+                .andExpect(jsonPath("$.missingItems[0]").value("Falta uma foto da parede oposta."));
+
+        // Customer-facing states preserve unit isolation.
+        mvc.perform(get(briefingPath(salaToken) + "/api/session").cookie(salaBrowser))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("APPROVED"))
+                .andExpect(jsonPath("$.readyForScheduling").value(true));
+        mvc.perform(get(briefingPath(quartoToken) + "/api/session").cookie(quartoBrowser))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CHANGES_REQUESTED"))
+                .andExpect(jsonPath("$.readyForScheduling").value(false))
+                .andExpect(jsonPath("$.missingItems[0]").value("Falta uma foto da parede oposta."));
+
+        // Repeating the same decision is idempotent; a different decision
+        // after the unit was decided fails closed.
+        review(salaId, "APPROVED", List.of())
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("APPROVED"))
+                .andExpect(jsonPath("$.duplicate").value(true));
+        review(salaId, "CHANGES_REQUESTED", List.of("Trocar foto"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("REVIEW_ALREADY_DECIDED"));
+        mvc.perform(put(briefingPath(salaToken) + "/api/draft")
+                        .cookie(salaBrowser)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"environmentName":"alterado","widthMeters":1,"lengthMeters":1}
+                                """))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("BRIEFING_LOCKED"));
+
+        assertThat(internalEmails()).hasSize(2);
+    }
+
+    @Test
+    void onlyTheAssignedArchitectCanListViewOrDecide() throws Exception {
+        String token = "assigned-token";
+        releasedCharge("poc:ana", "unit-assigned", token);
+        Cookie browser = verifiedBrowser(token);
+        saveDraft(token, browser, "Sala", 3, 4, null);
+        upload(token, browser, "PHOTO", "sala.jpg", "image/jpeg", jpeg());
+        String briefingId = submit(token, browser)
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString()
+                .transform(this::briefingId);
+
+        mvc.perform(get("/api/briefing/architect/queue"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/briefing/architect/queue")
+                        .header("Authorization", "Bearer " + OPERATOR_TOKEN))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/briefing/architect/queue")
+                        .header("Authorization", "Bearer " + OTHER_ARCHITECT_TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.waitingCount").value(0))
+                .andExpect(jsonPath("$.items").isEmpty());
+        mvc.perform(get("/api/briefing/architect/" + briefingId)
+                        .header("Authorization", "Bearer " + OTHER_ARCHITECT_TOKEN))
+                .andExpect(status().isNotFound());
+        reviewAs(OTHER_ARCHITECT_TOKEN, briefingId, "APPROVED", List.of())
+                .andExpect(status().isNotFound());
+
+        // The rejected attempts did not change the pending state.
+        mvc.perform(get("/api/briefing/architect/" + briefingId)
+                        .header("Authorization", "Bearer " + ARCHITECT_TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("AWAITING_REVIEW"));
+    }
+
+    @Test
+    void anonymousCustomerCannotSubmitForReview() throws Exception {
+        String token = "anonymous-token";
+        releasedCharge("poc:ana", "unit-anonymous", token);
+
+        mvc.perform(post(briefingPath(token) + "/api/submission"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error").value("WHATSAPP_VERIFICATION_REQUIRED"));
+        assertThat(internalEmails()).isEmpty();
+    }
+
+    @Test
+    void invalidReviewRequestsFailClosedWithoutChangingTheUnit() throws Exception {
+        String token = "validation-token";
+        releasedCharge("poc:ana", "unit-validation", token);
+        Cookie browser = verifiedBrowser(token);
+        saveDraft(token, browser, "Sala", 3, 4, null);
+        upload(token, browser, "PHOTO", "sala.jpg", "image/jpeg", jpeg());
+        String briefingId = submit(token, browser)
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString()
+                .transform(this::briefingId);
+
+        review(briefingId, "APPROVED", List.of("Foto ilegível"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("INVALID_REVIEW"));
+        review(briefingId, "CHANGES_REQUESTED", List.of())
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("INVALID_REVIEW"));
+        review(briefingId, "CHANGES_REQUESTED", List.of("   "))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("INVALID_REVIEW"));
+        review(briefingId, "UNKNOWN", List.of("Foto"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("INVALID_REVIEW"));
+
+        mvc.perform(get("/api/briefing/architect/" + briefingId)
+                        .header("Authorization", "Bearer " + ARCHITECT_TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("AWAITING_REVIEW"))
+                .andExpect(jsonPath("$.reviewedAt").isEmpty());
+        assertThat(internalEmails()).hasSize(1);
+    }
+
+    @Test
+    void concurrentSubmissionsTransitionAndNotifyExactlyOnce() throws Exception {
+        String token = "race-token";
+        releasedCharge("poc:ana", "unit-race", token);
+        Cookie browser = verifiedBrowser(token);
+        saveDraft(token, browser, "Sala", 3, 4, null);
+        upload(token, browser, "PHOTO", "sala.jpg", "image/jpeg", jpeg());
+
+        ExecutorService pool = Executors.newFixedThreadPool(6);
+        try {
+            List<Callable<Integer>> calls = new ArrayList<>();
+            for (int index = 0; index < 6; index++) {
+                calls.add(() -> submit(token, browser).andReturn().getResponse().getStatus());
+            }
+            List<Future<Integer>> results = pool.invokeAll(calls);
+            for (Future<Integer> result : results) {
+                assertThat(result.get()).isEqualTo(200);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+
+        assertThat(internalEmails()).hasSize(1);
+        mvc.perform(get(briefingPath(token) + "/api/session").cookie(browser))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("AWAITING_REVIEW"))
+                .andExpect(jsonPath("$.revision").value(1));
+        mvc.perform(get("/api/briefing/architect/queue")
+                        .header("Authorization", "Bearer " + ARCHITECT_TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.waitingCount").value(1))
+                .andExpect(jsonPath("$.items[0].revision").value(1));
+    }
+
+    private ResultActions submit(String token, Cookie browser) throws Exception {
+        return mvc.perform(post(briefingPath(token) + "/api/submission").cookie(browser));
+    }
+
+    private ResultActions review(String briefingId, String decision, List<String> missingItems)
+            throws Exception {
+        return reviewAs(ARCHITECT_TOKEN, briefingId, decision, missingItems);
+    }
+
+    private ResultActions reviewAs(String token, String briefingId, String decision,
+                                   List<String> missingItems) throws Exception {
+        String body = objectMapper.writeValueAsString(Map.of(
+                "decision", decision, "missingItems", missingItems));
+        return mvc.perform(post("/api/briefing/architect/" + briefingId + "/review")
+                .header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body));
+    }
+
+    private String briefingId(String json) {
+        try {
+            return objectMapper.readTree(json).get("briefingId").asText();
+        } catch (Exception failure) {
+            throw new IllegalStateException(failure);
+        }
+    }
+
+    private List<SimpleMailMessage> internalEmails() {
+        ArgumentCaptor<SimpleMailMessage> captured = ArgumentCaptor.forClass(SimpleMailMessage.class);
+        verify(mailSender, atLeast(0)).send(captured.capture());
+        return captured.getAllValues();
+    }
+
+    private void saveDraft(String token, Cookie browser, String environment, Number width,
+                           Number length, String notes) throws Exception {
+        StringBuilder body = new StringBuilder("{");
+        body.append("\"environmentName\":\"").append(environment).append("\",")
+                .append("\"widthMeters\":").append(width).append(",")
+                .append("\"lengthMeters\":").append(length);
+        if (notes != null) {
+            body.append(",\"notes\":\"").append(notes).append("\"");
+        }
+        body.append("}");
+        mvc.perform(put(briefingPath(token) + "/api/draft")
+                        .cookie(browser)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body.toString()))
+                .andExpect(status().isOk());
+    }
+
+    private Cookie verifiedBrowser(String token) throws Exception {
+        Cookie browser = browserCookie(token);
+        String code = verificationCode(token, browser);
+        sendSignedWhatsAppFrom(CUSTOMER_PHONE, code);
+        mvc.perform(get(briefingPath(token) + "/api/session").cookie(browser))
+                .andExpect(status().isOk());
+        return browser;
+    }
+
+    private Cookie browserCookie(String token) throws Exception {
+        MvcResult page = mvc.perform(get(briefingPath(token)))
+                .andExpect(status().isOk())
+                .andReturn();
+        Cookie cookie = page.getResponse().getCookie("BRIEFING_BROWSER");
+        assertThat(cookie).as("browser cookie").isNotNull();
+        return cookie;
+    }
+
+    private String verificationCode(String token, Cookie browser) throws Exception {
+        MvcResult result = mvc.perform(post(briefingPath(token) + "/api/verification").cookie(browser))
+                .andExpect(status().isOk())
+                .andReturn();
+        return objectMapper.readTree(result.getResponse().getContentAsString()).get("code").asText();
+    }
+
+    private void sendSignedWhatsAppFrom(String phone, String text) throws Exception {
+        byte[] body = whatsAppPayload(phone, text).getBytes(StandardCharsets.UTF_8);
+        mvc.perform(post("/api/webhook")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("X-Hub-Signature-256", signature(body))
+                        .content(body))
+                .andExpect(status().isOk());
+    }
+
+    private static String whatsAppPayload(String phone, String text) {
+        return """
+                {
+                  "object":"whatsapp_business_account",
+                  "entry":[{"changes":[{"value":{"messages":[{
+                    "id":"wamid-%s",
+                    "from":"%s",
+                    "type":"text",
+                    "text":{"body":"%s"}
+                  }]}}]}]
+                }
+                """.formatted(Instant.now().toEpochMilli(), phone, text);
+    }
+
+    private static String signature(byte[] body) throws Exception {
+        Mac mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(APP_SECRET.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+        return "sha256=" + HexFormat.of().formatHex(mac.doFinal(body));
+    }
+
+    private JsonNode upload(String token, Cookie browser, String kind, String filename,
+                            String contentType, byte[] bytes) throws Exception {
+        MvcResult result = mvc.perform(multipart(briefingPath(token) + "/api/files")
+                        .file(new MockMultipartFile("file", filename, contentType, bytes))
+                        .param("kind", kind)
+                        .cookie(browser))
+                .andExpect(status().isCreated())
+                .andReturn();
+        return objectMapper.readTree(result.getResponse().getContentAsString());
+    }
+
+    private JointCharge jointReleased(String firstToken, String secondToken) {
+        JointChargeItemDraft sala = jointItem("unit-joint-sala", "Sala");
+        JointChargeItemDraft quarto = jointItem("unit-joint-quarto", "Quarto");
+        JointCharge pending = JointCharge.pendingCreation("joint-charge-live", "poc:ana", "conv-joint",
+                List.of(sala, quarto),
+                Map.of(sala.contractingUnitId(), sha256(firstToken),
+                        quarto.contractingUnitId(), sha256(secondToken)),
+                "idem-joint", START);
+        JointCharge active = jointCharges.create(pending.activate(new AsaasPixCharge("pay-joint", "PENDING",
+                "https://fixtures.urbana.local/invoice/joint", "pix-payload", "pix-image",
+                START.plus(Duration.ofDays(1))), START));
+        active = jointCharges.save(active.makeCurrent(START));
+        addresses.remember("poc:ana", CUSTOMER_PHONE);
+        return jointCharges.save(active.release(START));
+    }
+
+    private static JointChargeItemDraft jointItem(String unitId, String environment) {
+        return new JointChargeItemDraft(unitId, "conv-joint", "DECOR_INTERIORES", "Decor Interiores",
+                environment, "env-" + unitId, "terms-" + unitId, TERMS_URL, "v1",
+                "acc-msg-" + unitId, "acc-event-" + unitId, "Aceito os termos", START,
+                new BigDecimal("400.00"));
+    }
+
+    private PaymentCharge releasedCharge(String contactId, String unitId, String token) {
+        PaymentCharge pending = PaymentCharge.pendingCreation("charge-" + unitId, "conversation-" + unitId,
+                contactId, unitId, "DECOR_INTERIORES", "terms-" + unitId, TERMS_URL,
+                new BigDecimal("400.00"), sha256(token), "idem-" + unitId, START);
+        PaymentCharge active = charges.save(pending.activate(new AsaasPixCharge("pay-" + unitId, "PENDING",
+                "https://fixtures.urbana.local/invoice/" + unitId, "pix-payload", "pix-image",
+                START.plus(Duration.ofDays(1))), START));
+        addresses.remember(contactId, CUSTOMER_PHONE);
+        return charges.save(active.release("RECEIVED", START));
+    }
+
+    private static String briefingPath(String token) {
+        return "/briefing/" + token;
+    }
+
+    private static byte[] jpeg() {
+        return new byte[]{(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0x00, 0x10, 'J', 'F', 'I',
+                'F', 0x00, 0x01};
+    }
+
+    private static String sha256(String value) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception failure) {
+            throw new IllegalStateException(failure);
+        }
+    }
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class TestClockAndAddressConfiguration {
+        @Bean
+        @Primary
+        MutableClock briefingReviewTestClock() {
+            return new MutableClock(START);
+        }
+
+        @Bean
+        @Primary
+        ChannelAddressGateway briefingReviewTestAddresses() {
+            return new MemoryAddresses();
+        }
+    }
+
+    static final class MutableClock extends Clock {
+        private Instant instant;
+
+        MutableClock(Instant instant) {
+            this.instant = instant;
+        }
+
+        void set(Instant value) {
+            this.instant = value;
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return instant;
+        }
+    }
+
+    static final class MemoryAddresses implements ChannelAddressGateway {
+        private final Map<String, String> byContact = new ConcurrentHashMap<>();
+
+        @Override
+        public void remember(String contactId, String normalizedAddress) {
+            byContact.put(contactId, normalizedAddress);
+        }
+
+        @Override
+        public java.util.Optional<String> findAddress(String contactId) {
+            return java.util.Optional.ofNullable(byContact.get(contactId));
+        }
+
+        void clear() {
+            byContact.clear();
+        }
+    }
+}

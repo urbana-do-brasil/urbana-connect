@@ -1,5 +1,7 @@
 package br.com.urbana.connect.application.briefing;
 
+import java.util.List;
+
 /** One small exception vocabulary shared by the customer and architect APIs. */
 public class BriefingException extends RuntimeException {
     public enum Code {
@@ -13,23 +15,37 @@ public class BriefingException extends RuntimeException {
         FILE_TOO_LARGE,
         ATTACHMENT_LIMIT_REACHED,
         STORAGE_UNAVAILABLE,
-        PRINCIPAL_REQUIRED
+        PRINCIPAL_REQUIRED,
+        BRIEFING_INCOMPLETE,
+        BRIEFING_LOCKED,
+        REVIEW_NOT_PENDING,
+        REVIEW_ALREADY_DECIDED,
+        INVALID_REVIEW
     }
 
     private final Code code;
+    private final List<String> details;
 
     public BriefingException(Code code, String message) {
-        super(message);
-        this.code = code;
+        this(code, message, List.of(), null);
     }
 
     public BriefingException(Code code, String message, Throwable cause) {
+        this(code, message, List.of(), cause);
+    }
+
+    public BriefingException(Code code, String message, List<String> details, Throwable cause) {
         super(message, cause);
         this.code = code;
+        this.details = details == null ? List.of() : List.copyOf(details);
     }
 
     public Code code() {
         return code;
+    }
+
+    public List<String> details() {
+        return details;
     }
 
     public static BriefingException accessRequired() {
@@ -78,5 +94,29 @@ public class BriefingException extends RuntimeException {
 
     public static BriefingException principalRequired() {
         return new BriefingException(Code.PRINCIPAL_REQUIRED, "A briefing architect principal is required");
+    }
+
+    public static BriefingException incomplete(List<String> missingItems) {
+        return new BriefingException(Code.BRIEFING_INCOMPLETE,
+                "Required briefing materials are missing", missingItems, null);
+    }
+
+    public static BriefingException locked() {
+        return new BriefingException(Code.BRIEFING_LOCKED,
+                "The briefing is locked while it is under review or already reviewed");
+    }
+
+    public static BriefingException reviewNotPending() {
+        return new BriefingException(Code.REVIEW_NOT_PENDING,
+                "The briefing is not waiting for review");
+    }
+
+    public static BriefingException reviewAlreadyDecided() {
+        return new BriefingException(Code.REVIEW_ALREADY_DECIDED,
+                "The briefing already has a human review decision");
+    }
+
+    public static BriefingException invalidReview(String message) {
+        return new BriefingException(Code.INVALID_REVIEW, message);
     }
 }
