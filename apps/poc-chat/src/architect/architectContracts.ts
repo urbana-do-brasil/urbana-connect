@@ -75,6 +75,34 @@ export interface ArchitectBriefing {
   };
 }
 
+export type SchedulingDeliveryStatus = 'QUEUED' | 'SENT' | 'HANDOFF_READY';
+
+export interface ArchitectSchedulingItem {
+  id: string;
+  briefingId: string;
+  briefingRevision: number;
+  chargeId: string;
+  contractingUnitId: string;
+  serviceType: string;
+  serviceName: string;
+  environmentName: string | null;
+  bookingUrl: string;
+  deliveryStatus: SchedulingDeliveryStatus;
+  queuedAt: string;
+  sentAt: string | null;
+  handoffReadyAt: string | null;
+  deliveryBlockedReason: string | null;
+  lastAttemptAt: string | null;
+  deliveryAttempts: number;
+  handoffReady: boolean;
+}
+
+export interface ArchitectSchedulingQueue {
+  items: ArchitectSchedulingItem[];
+  queuedCount: number;
+  handoffReadyCount: number;
+}
+
 export interface ArchitectDelivery {
   briefingId: string;
   deliveryDate: string;
@@ -87,6 +115,7 @@ export type ReviewDecision = 'APPROVED' | 'CHANGES_REQUESTED';
 
 export interface ArchitectApi {
   queue(): Promise<ArchitectQueue>;
+  schedulingQueue(): Promise<ArchitectSchedulingQueue>;
   view(briefingId: string): Promise<ArchitectBriefing>;
   review(briefingId: string, decision: ReviewDecision, missingItems?: string[],
          correctionFields?: CorrectionField[]): Promise<ArchitectBriefing>;

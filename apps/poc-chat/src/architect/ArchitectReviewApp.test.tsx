@@ -9,6 +9,7 @@ import type {
   ArchitectBriefing,
   ArchitectDelivery,
   ArchitectQueue,
+  ArchitectSchedulingQueue,
   CorrectionField,
 } from './architectContracts';
 
@@ -24,6 +25,30 @@ const queue = (): ArchitectQueue => ({
     photoCount: 1,
   }],
   waitingCount: 1,
+});
+
+const scheduling = (): ArchitectSchedulingQueue => ({
+  items: [{
+    id: 'handoff-1',
+    briefingId: 'briefing-1',
+    briefingRevision: 1,
+    chargeId: 'charge-1',
+    contractingUnitId: 'unit-1',
+    serviceType: 'DECOR_INTERIORES',
+    serviceName: 'Decor Interiores',
+    environmentName: 'Sala',
+    bookingUrl: 'https://calendar.app.google/fixture-booking',
+    deliveryStatus: 'HANDOFF_READY',
+    queuedAt: '2026-11-19T12:06:00Z',
+    sentAt: '2026-11-19T12:07:00Z',
+    handoffReadyAt: '2026-11-19T12:07:00Z',
+    deliveryBlockedReason: null,
+    lastAttemptAt: '2026-11-19T12:07:00Z',
+    deliveryAttempts: 1,
+    handoffReady: true,
+  }],
+  queuedCount: 0,
+  handoffReadyCount: 1,
 });
 
 const briefing = (): ArchitectBriefing => ({
@@ -65,6 +90,7 @@ const briefing = (): ArchitectBriefing => ({
 
 class FakeApi implements ArchitectApi {
   currentQueue: ArchitectQueue = queue();
+  currentScheduling: ArchitectSchedulingQueue = scheduling();
   currentBriefing: ArchitectBriefing = briefing();
   failQueue: Error | null = null;
   failView: Error | null = null;
@@ -82,6 +108,10 @@ class FakeApi implements ArchitectApi {
   async queue(): Promise<ArchitectQueue> {
     if (this.failQueue !== null) throw this.failQueue;
     return this.currentQueue;
+  }
+
+  async schedulingQueue(): Promise<ArchitectSchedulingQueue> {
+    return this.currentScheduling;
   }
 
   async view(briefingId: string): Promise<ArchitectBriefing> {
@@ -150,7 +180,21 @@ describe('painel de revisão de briefings', () => {
 
     await waitFor(() => expect(factory).toHaveBeenCalledWith('arch-token'));
     expect(await screen.findByRole('heading', { name: /aguardando revisão/i })).toBeVisible();
-    expect(screen.getByText(/Sala · Decor Interiores/i)).toBeVisible();
+    expect(screen.getAllByText(/Sala · Decor Interiores/i).length).toBeGreaterThan(0);
+  });
+
+  it('mostra o contexto de agendamento da unidade aprovada sem criar reserva', async () => {
+    const api = new FakeApi();
+    render(<ArchitectReviewApp createApi={() => api} initialToken="arch-token" />);
+
+    expect(await screen.findByRole('heading', { name: /agendamentos/i })).toBeVisible();
+    const schedulingRegion = screen.getByRole('region', { name: /agendamentos/i });
+    expect(await within(schedulingRegion).findByText(/1 com contexto disponível/i)).toBeVisible();
+    expect(within(schedulingRegion).getByText(/Sala · Decor Interiores/i)).toBeVisible();
+    const booking = within(schedulingRegion).getByRole('link', { name: /abrir agenda/i });
+    expect(booking).toHaveAttribute('href', 'https://calendar.app.google/fixture-booking');
+    expect(booking).toHaveAttribute('target', '_blank');
+    expect(screen.getByText(/a reserva é confirmada pelo google/i)).toBeVisible();
   });
 
   it('abre a unidade, confere materiais e arquivos privados e aprova', async () => {

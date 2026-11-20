@@ -129,6 +129,9 @@ h1, h2, p { margin-top: 0; }
 .operator-queue__context { color: #9d7564; font-size: 11px; }
 .operator-status { justify-self: start; border-radius: 999px; padding: 3px 8px; font-size: 10px; font-weight: 800; letter-spacing: .02em; text-transform: uppercase; }
 .operator-status--waiting { background: #ffe6d8; color: #a63b1e; }
+.operator-status--ready { background: #dff3e5; color: #1e6b3a; }
+.operator-queue__scheduling { display: grid; gap: 8px; margin-top: 18px; padding-top: 14px; border-top: 1px solid #eadfd9; }
+.operator-queue__scheduling .operator-queue__item a { color: #a63b1e; font-weight: 600; }
 .operator-status--assumed { background: #e5f0df; color: #3f6b32; }
 .operator-empty, .operator-hint { color: #9d8b81; font-size: 13px; line-height: 1.45; }
 .operator-secondary { border: 1px solid #d8c6b8 !important; background: white !important; color: #8c3d25 !important; }

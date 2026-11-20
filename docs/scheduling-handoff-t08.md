@@ -79,7 +79,11 @@ parte da resposta.
 | `SCHEDULING_SCHEDULER_ENABLED` | `true` | Liga a reconciliação periódica das aprovações |
 | `SCHEDULING_RECONCILE_INTERVAL` | `15s` | Intervalo entre reconciliações |
 | `SCHEDULING_INITIAL_DELAY` | `5s` | Atraso inicial da reconciliação |
-| `SCHEDULING_CUSTOMER_SERVICE_WINDOW` | `24h` | Janela de atendimento usada no gate |
+
+A janela de atendimento de 24h é uma única política do outbox de avisos
+(`urbana.notices.customer-service-window` / `NOTICES_CUSTOMER_SERVICE_WINDOW`).
+O T08 não mantém uma segunda definição: os gates de silêncio, saldo e janela são
+aplicados pelo T09 antes de qualquer envio.
 
 O `booking-url` aceita apenas hosts `calendar.google.com` e
 `calendar.app.google`, com caminho de página. O link é gravado no handoff
@@ -100,7 +104,7 @@ modelos pagos.
   - link e contexto específicos da unidade, sem vazamento de outra unidade;
   - `QUEUED` sem `sentAt` e sem chamada ao transporte em pausa humana;
   - supressão por saldo esgotado;
-  - supressão fora da janela de 24h e retomada após novo inbound;
+  - supressão fora da janela de 24h aplicada pelo outbox do T09 e retomada após novo inbound;
   - retomada após o fim da pausa, sem criar segundo handoff;
   - reconciliação repetida e reaprovação sem segundo handoff nem segundo envio;
   - fila e handoff inacessíveis para outra arquiteta e para requisição anônima.
@@ -109,6 +113,27 @@ modelos pagos.
   bloqueio sem envio.
 - `DefaultSchedulingMessageRendererTest`: a mensagem contém apenas unidade e
   link, sem telefone, identificadores internos ou outro ambiente.
+- `ArchitectReviewApp.test.tsx`: a seção somente leitura de Agendamentos lista a
+  unidade, o estado e o link autoritativo, sem criar ou confirmar reserva.
+
+## Interface da arquiteta e status do contexto
+
+O contexto da unidade aprovada está disponível na API autenticada da arquiteta:
+fila e handoff trazem serviço, ambiente, revisão, cobrança, unidade, link de
+agendamento, estado de entrega e motivo de bloqueio, sem telefone, respostas,
+medidas ou anexos. A autenticação usa a identidade da arquiteta, não o token do
+painel de atendimento humano.
+
+O `poc-chat` entrega o painel de revisão (`/painel/revisao`) e uma seção
+somente leitura de **Agendamentos** no mesmo painel. Ela lista a fila da
+arquiteta autenticada, mostra o estado da entrega, o motivo de bloqueio e o link
+autoritativo da agenda para a unidade correta. A tela **não** cria, altera ou
+confirma reserva; abrir o link apenas conduz à agenda, cuja confirmação continua
+sendo do Google.
+
+A usabilidade visual está coberta por teste de componente com API falsa. A
+evidência de aceite continua sendo a reserva efetiva na agenda de teste
+autorizada, não a renderização da fila.
 
 ## Gate manual de reserva
 

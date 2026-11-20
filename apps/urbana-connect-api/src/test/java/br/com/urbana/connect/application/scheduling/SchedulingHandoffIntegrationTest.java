@@ -98,7 +98,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "urbana.scheduling.booking-url=https://calendar.app.google/fixture-unit-booking",
         "urbana.scheduling.dispatch-enabled=true",
         "urbana.scheduling.scheduler-enabled=false",
-        "urbana.scheduling.customer-service-window=24h",
         "urbana.notices.enabled=true",
         "urbana.notices.dispatch-enabled=true",
         "urbana.notices.locator-key=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",

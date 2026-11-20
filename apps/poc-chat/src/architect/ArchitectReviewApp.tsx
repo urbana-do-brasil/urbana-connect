@@ -7,6 +7,8 @@ import {
   type ArchitectBriefing,
   type ArchitectQueue,
   type ArchitectQueueItem,
+  type ArchitectSchedulingItem,
+  type ArchitectSchedulingQueue,
   type CorrectionField,
   type ReviewDecision,
 } from './architectContracts';
@@ -29,6 +31,8 @@ export default function ArchitectReviewApp({
   const [token, setToken] = useState(() => initialToken ?? sessionStorage.getItem(TOKEN_KEY) ?? '');
   const [draftToken, setDraftToken] = useState('');
   const [queue, setQueue] = useState<ArchitectQueue | null>(null);
+  const [scheduling, setScheduling] = useState<ArchitectSchedulingQueue | null>(null);
+  const [schedulingUnavailable, setSchedulingUnavailable] = useState(false);
   const [briefing, setBriefing] = useState<ArchitectBriefing | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [missingText, setMissingText] = useState('');
@@ -66,6 +70,24 @@ export default function ArchitectReviewApp({
     }
   }, [api, handleFailure]);
 
+  const refreshScheduling = useCallback(async () => {
+    if (api === null) return;
+    setBusy('SCHEDULING');
+    try {
+      setScheduling(await api.schedulingQueue());
+      setSchedulingUnavailable(false);
+    } catch (failure) {
+      if (failure instanceof ArchitectApiError && failure.status === 404) {
+        setScheduling(null);
+        setSchedulingUnavailable(true);
+      } else {
+        handleFailure(failure);
+      }
+    } finally {
+      setBusy(null);
+    }
+  }, [api, handleFailure]);
+
   const open = useCallback(async (briefingId: string) => {
     if (api === null) return;
     setSelectedId(briefingId);
@@ -86,6 +108,10 @@ export default function ArchitectReviewApp({
   useEffect(() => {
     void refreshQueue();
   }, [refreshQueue]);
+
+  useEffect(() => {
+    void refreshScheduling();
+  }, [refreshScheduling]);
 
   useEffect(() => {
     if (api === null || initialOpened.current || !initialId.current) return;
@@ -111,6 +137,8 @@ export default function ArchitectReviewApp({
     setToken('');
     setDraftToken('');
     setQueue(null);
+    setScheduling(null);
+    setSchedulingUnavailable(false);
     setBriefing(null);
     setSelectedId(null);
     setNotice(null);
@@ -261,6 +289,53 @@ export default function ArchitectReviewApp({
               ))}
             </ul>
           )}
+
+          <section className="operator-queue__scheduling" aria-label="Agendamentos">
+            <div className="operator-queue__heading">
+              <h2>Agendamentos</h2>
+              <button type="button" className="operator-secondary"
+                onClick={() => void refreshScheduling()} disabled={busy !== null}>
+                Atualizar agendamentos
+              </button>
+            </div>
+            {schedulingUnavailable ? (
+              <p className="operator-empty">
+                A fila de agendamento não está habilitada neste ambiente.
+              </p>
+            ) : scheduling === null ? (
+              <p className="operator-empty">Carregando agendamentos…</p>
+            ) : scheduling.items.length === 0 ? (
+              <p className="operator-empty">Nenhuma unidade aprovada aguardando agendamento.</p>
+            ) : (
+              <>
+                <p className="operator-queue__count">
+                  {scheduling.handoffReadyCount} com contexto disponível · {scheduling.queuedCount} aguardando envio
+                </p>
+                <ul className="operator-queue__items">
+                  {scheduling.items.map((item) => (
+                    <li key={item.id}>
+                      <div className="operator-queue__item">
+                        <span className="operator-queue__contact">{queueLabel(item)}</span>
+                        <span className={`operator-status ${schedulingStatusClass(item)}`}>
+                          {schedulingStatusLabel(item)}
+                        </span>
+                        <span className="operator-queue__context">
+                          {item.deliveryBlockedReason ?? `Revisão ${item.briefingRevision}`}
+                        </span>
+                        <a href={item.bookingUrl} target="_blank" rel="noreferrer">
+                          Abrir agenda
+                        </a>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+                <p className="hint">
+                  O link abre a agenda da arquiteta. A reserva é confirmada pelo Google;
+                  o Urbana Connect não cria nem duplica o horário.
+                </p>
+              </>
+            )}
+          </section>
         </aside>
 
         <main className="operator-conversation">
@@ -414,10 +489,29 @@ export default function ArchitectReviewApp({
   );
 }
 
-function queueLabel(item: ArchitectQueueItem): string {
+function queueLabel(item: Pick<ArchitectQueueItem, 'serviceName' | 'environmentName'>): string {
   return item.environmentName === null
     ? item.serviceName
     : `${item.environmentName} · ${item.serviceName}`;
+}
+
+function schedulingStatusLabel(item: ArchitectSchedulingItem): string {
+  switch (item.deliveryStatus) {
+    case 'HANDOFF_READY':
+      return 'Contexto disponível';
+    case 'SENT':
+      return 'Link enviado';
+    case 'QUEUED':
+      return 'Aguardando envio';
+    default:
+      return item.deliveryStatus;
+  }
+}
+
+function schedulingStatusClass(item: ArchitectSchedulingItem): string {
+  return item.handoffReady
+    ? 'operator-status--ready'
+    : 'operator-status--waiting';
 }
 
 function statusLabel(briefing: ArchitectBriefing): string {

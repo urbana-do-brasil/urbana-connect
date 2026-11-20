@@ -4,7 +4,6 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.net.URI;
 import java.net.URISyntaxException;
-import java.time.Duration;
 import java.util.Locale;
 import java.util.Set;
 
@@ -17,13 +16,11 @@ import java.util.Set;
 public class SchedulingProperties {
     private static final Set<String> AUTHORITATIVE_HOSTS = Set.of(
             "calendar.google.com", "calendar.app.google");
-    private static final Duration DEFAULT_CUSTOMER_SERVICE_WINDOW = Duration.ofHours(24);
 
     private boolean enabled;
     private String bookingUrl = "";
     private boolean dispatchEnabled;
     private boolean schedulerEnabled = true;
-    private Duration customerServiceWindow = DEFAULT_CUSTOMER_SERVICE_WINDOW;
 
     public boolean isEnabled() {
         return enabled;
@@ -55,23 +52,6 @@ public class SchedulingProperties {
 
     public void setSchedulerEnabled(boolean schedulerEnabled) {
         this.schedulerEnabled = schedulerEnabled;
-    }
-
-    public Duration getCustomerServiceWindow() {
-        return customerServiceWindow;
-    }
-
-    public void setCustomerServiceWindow(Duration customerServiceWindow) {
-        this.customerServiceWindow = customerServiceWindow == null
-                ? DEFAULT_CUSTOMER_SERVICE_WINDOW : customerServiceWindow;
-    }
-
-    public Duration effectiveCustomerServiceWindow() {
-        if (customerServiceWindow == null || customerServiceWindow.isZero()
-                || customerServiceWindow.isNegative()) {
-            return DEFAULT_CUSTOMER_SERVICE_WINDOW;
-        }
-        return customerServiceWindow;
     }
 
     /**

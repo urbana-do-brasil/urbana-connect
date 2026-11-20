@@ -3,6 +3,7 @@ import type {
   ArchitectBriefing,
   ArchitectDelivery,
   ArchitectQueue,
+  ArchitectSchedulingQueue,
   CorrectionField,
   ReviewDecision,
 } from './architectContracts';
@@ -34,6 +35,14 @@ export class ArchitectClient implements ArchitectApi {
       throw new ArchitectApiError('A fila de revisão retornou um formato inválido.', 200);
     }
     return value as unknown as ArchitectQueue;
+  }
+
+  async schedulingQueue(): Promise<ArchitectSchedulingQueue> {
+    const value = await this.request('/api/briefing/architect/scheduling/queue');
+    if (!isRecord(value) || !Array.isArray(value.items)) {
+      throw new ArchitectApiError('A fila de agendamento retornou um formato inválido.', 200);
+    }
+    return value as unknown as ArchitectSchedulingQueue;
   }
 
   async view(briefingId: string): Promise<ArchitectBriefing> {

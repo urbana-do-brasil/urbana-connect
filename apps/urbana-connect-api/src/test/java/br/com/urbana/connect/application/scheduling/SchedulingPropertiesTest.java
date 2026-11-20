@@ -2,8 +2,6 @@ package br.com.urbana.connect.application.scheduling;
 
 import org.junit.jupiter.api.Test;
 
-import java.time.Duration;
-
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -31,7 +29,6 @@ class SchedulingPropertiesTest {
 
         assertThat(properties.isEnabled()).isFalse();
         assertThat(properties.isDispatchEnabled()).isFalse();
-        assertThat(properties.effectiveCustomerServiceWindow()).isEqualTo(Duration.ofHours(24));
     }
 
     @Test
