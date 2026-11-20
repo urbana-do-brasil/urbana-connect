@@ -46,9 +46,10 @@ reserva horário, não consulta o Google e não confirma presença.
 4. Se algum gate bloquear, o handoff permanece `QUEUED`, com
    `deliveryBlockedReason` e `sentAt` vazio. Nada é apresentado como enviado.
    O reconciliador reavalia a fila no próximo ciclo.
-5. Se todos os gates permitirem, o transporte falso/real recebe a mensagem
-   renderizada. O aceite grava `SENT`; em seguida o contexto vira
-   `HANDOFF_READY`.
+5. Se todos os gates permitirem, o outbox do T09 faz a claim durável e o
+   transporte falso/real recebe a mensagem. O aceite grava `SENT` no aviso e o
+   contexto vira `HANDOFF_READY` em uma única transição atômica
+   (`sentAt` + `handoffReadyAt`); um aviso já `SENT` é recuperado sem reenvio.
 6. A arquiteta consulta a fila e o handoff pela API. O horário e a confirmação
    continuam sendo do Google Agenda.
 
