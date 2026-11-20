@@ -27,9 +27,11 @@ import java.util.UUID;
  * funds are exhausted, the WhatsApp customer-service window is closed, or the
  * unit is no longer approved at the same revision.
  *
- * <p>The port records transport acceptance as {@code SENT}; only then the
- * context becomes {@code HANDOFF_READY}. Neither state means the customer
- * booked a slot. Google Agenda remains the booking source of truth.</p>
+ * <p>The durable notice outbox records transport acceptance. The handoff then
+ * moves atomically to {@code HANDOFF_READY} with both {@code sentAt} and
+ * {@code handoffReadyAt}; the legacy {@code SENT} state remains recoverable but
+ * is never treated as booking evidence. Google Agenda remains the booking
+ * source of truth.</p>
  */
 public final class SchedulingHandoffService {
     private static final Logger LOGGER = LoggerFactory.getLogger(SchedulingHandoffService.class);

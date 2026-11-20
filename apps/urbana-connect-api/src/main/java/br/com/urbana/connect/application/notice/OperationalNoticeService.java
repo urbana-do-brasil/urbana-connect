@@ -21,9 +21,11 @@ import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
 import br.com.urbana.connect.domain.reception.model.ReceptionMessage;
 import br.com.urbana.connect.domain.reception.model.ReceptionMessageDirection;
 import br.com.urbana.connect.domain.reception.model.ReceptionMessageSender;
+import br.com.urbana.connect.domain.reception.model.TermsConsentAudit;
 import br.com.urbana.connect.domain.reception.port.out.ChannelAddressGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionTranscriptGateway;
+import br.com.urbana.connect.domain.reception.port.out.TermsConsentAuditGateway;
 import br.com.urbana.connect.domain.scheduling.model.UnitSchedulingHandoff;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -74,6 +76,7 @@ public final class OperationalNoticeService {
     private final NoticeProperties properties;
     private final BooleanSupplier fundsAllowed;
     private final Clock clock;
+    private TermsConsentAuditGateway termsAudits;
 
     public OperationalNoticeService(OperationalNoticeGateway notices,
                                     NoticePreferenceGateway preferences,
@@ -101,14 +104,21 @@ public final class OperationalNoticeService {
         this.clock = clock == null ? Clock.systemUTC() : clock;
     }
 
+    /**
+     * Per-unit environment provenance. The charge does not duplicate the
+     * environment, so the durable terms snapshot is the authoritative source
+     * for the unit that was actually paid.
+     */
+    public void setTermsConsentAuditGateway(TermsConsentAuditGateway termsAudits) {
+        this.termsAudits = termsAudits;
+    }
+
     public Optional<OperationalNotice> paymentApproved(PaymentCharge charge) {
         Objects.requireNonNull(charge, "charge");
         if (!properties.isEnabled()) {
             return Optional.empty();
         }
-        String environment = conversations.findByContactId(charge.contactId())
-                .map(ReceptionConversation::environmentLabel)
-                .orElse(null);
+        String environment = environmentFor(charge);
         return Optional.of(enqueue(OperationalNotice.paymentApproved(charge.id(),
                 charge.contractingUnitId(), charge.conversationId(), charge.contactId(),
                 charge.serviceType(), serviceName(charge.serviceType()), environment,
@@ -456,6 +466,19 @@ public final class OperationalNoticeService {
                 .max(Comparator.naturalOrder())
                 .map(lastInbound -> now.isBefore(lastInbound.plus(window)))
                 .orElse(false);
+    }
+
+    private String environmentFor(PaymentCharge charge) {
+        if (termsAudits != null && charge.termsPresentationId() != null) {
+            Optional<TermsConsentAudit> audit = termsAudits.findByPresentationId(
+                    charge.termsPresentationId());
+            if (audit.isPresent()) {
+                return audit.orElseThrow().environmentLabelSnapshot();
+            }
+        }
+        return conversations.findByContactId(charge.contactId())
+                .map(ReceptionConversation::environmentLabel)
+                .orElse(null);
     }
 
     private OperationalNotice enqueue(OperationalNotice notice) {

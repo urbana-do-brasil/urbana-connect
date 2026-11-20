@@ -9,6 +9,7 @@ import br.com.urbana.connect.domain.notice.port.out.OperationalNoticeGateway;
 import br.com.urbana.connect.domain.reception.port.out.ChannelAddressGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionTranscriptGateway;
+import br.com.urbana.connect.domain.reception.port.out.TermsConsentAuditGateway;
 import br.com.urbana.connect.infrastructure.notice.DisabledNoticeTransport;
 import br.com.urbana.connect.infrastructure.notice.LocatorCipher;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.notice.MongoBriefingLocatorVault;
@@ -86,6 +87,7 @@ public class NoticeConfiguration {
             NoticePreferenceGateway preferences,
             ReceptionConversationGateway conversations,
             ReceptionTranscriptGateway transcript,
+            TermsConsentAuditGateway termsAudits,
             ChannelAddressGateway addresses,
             BriefingLocatorVault locators,
             NoticeTransport transport,
@@ -98,8 +100,11 @@ public class NoticeConfiguration {
             AiFundsGate gate = fundsGate.getIfAvailable();
             return gate == null || gate.paidInferenceAllowed();
         };
-        return new OperationalNoticeService(notices, preferences, conversations, transcript,
-                addresses, locators, transport, templates, catalog, properties, fundsAllowed, clock);
+        OperationalNoticeService service = new OperationalNoticeService(notices, preferences,
+                conversations, transcript, addresses, locators, transport, templates, catalog,
+                properties, fundsAllowed, clock);
+        service.setTermsConsentAuditGateway(termsAudits);
+        return service;
     }
 
     @Bean
