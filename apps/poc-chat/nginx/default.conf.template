@@ -166,6 +166,39 @@ server {
         proxy_hide_header Access-Control-Allow-Methods;
     }
 
+    # Protected briefing page and its customer API. The opaque token is only a
+    # locator: the backend still requires the browser-bound WhatsApp challenge
+    # before returning content or files. The application enforces 8 MiB photos
+    # and 50 MiB videos, so this boundary allows the matching 55 MiB multipart
+    # request without raising the global 64k limit used by the chat surface.
+    location /briefing/ {
+        if ($request_method !~ ^(GET|POST|PUT)$) { return 405; }
+
+        client_max_body_size 55m;
+
+        proxy_pass http://urbana_connect_poc;
+        proxy_http_version 1.1;
+        proxy_set_header Host urbana-connect;
+        proxy_set_header Authorization "";
+        proxy_set_header Proxy-Authorization "";
+        proxy_set_header Cookie $http_cookie;
+        proxy_set_header Origin "";
+        proxy_set_header Referer "";
+        proxy_set_header X-Forwarded-For "";
+        proxy_set_header X-Forwarded-Host "";
+        proxy_set_header X-Forwarded-Proto "";
+        proxy_set_header X-Real-IP "";
+        proxy_set_header Connection "";
+        proxy_buffering off;
+        proxy_connect_timeout 5s;
+        proxy_send_timeout 60s;
+        proxy_read_timeout 60s;
+        proxy_hide_header Access-Control-Allow-Origin;
+        proxy_hide_header Access-Control-Allow-Credentials;
+        proxy_hide_header Access-Control-Allow-Headers;
+        proxy_hide_header Access-Control-Allow-Methods;
+    }
+
     # No other API route is proxied by default. This blocks /flush, metrics,
     # tools and every internal or legacy endpoint exposed by the backend POC.
     location /api/ {

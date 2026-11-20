@@ -96,7 +96,7 @@ As mesmas variáveis do T01 permanecem; o padrão é sandbox e desligado.
 | `ASAAS_API_KEY` | vazio | Chave do sandbox, fornecida pelo ambiente |
 | `ASAAS_CUSTOMER_ID` | vazio | Cliente Asaas de teste |
 | `ASAAS_WEBHOOK_TOKEN` | vazio | Token `asaas-access-token` |
-| `BRIEFING_BASE_URL` | `http://localhost:8080` | Base dos links e callbacks |
+| `BRIEFING_BASE_URL` | `http://localhost:3000` | Ingress público local dos links e callbacks |
 | `PAYMENTS_POC_API_ENABLED` | `false` | Habilita os endpoints de demonstração |
 | `PAYMENTS_POC_API_TOKEN` | vazio | Bearer do endpoint de demonstração |
 

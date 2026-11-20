@@ -186,7 +186,7 @@ public class PixCheckoutService {
                                                    String internalChargeId) {
         String callbackUrl = briefingBaseUrl();
         if (callbackUrl.isBlank()) {
-            callbackUrl = "http://localhost:8080";
+            callbackUrl = "http://localhost:3000";
         }
         String description = service.name() + " - " + conversation.environmentLabel();
         if (description.length() > 150) {

@@ -88,6 +88,14 @@ Após a subida, valide a dependência obrigatória com
 `curl -fsS http://127.0.0.1:3000/health`. O chat depende de
 `urbana-connect: service_healthy` no Compose.
 
+O `poc-chat` também publica `/briefing/` para a página protegida do backend. O
+limite global do proxy continua em 64k; a rota do briefing aceita até 55 MiB de
+corpo multipart para acomodar o limite de 50 MiB de vídeo mais o overhead,
+enquanto fotos permanecem limitadas a 8 MiB pela aplicação. `BRIEFING_BASE_URL`
+aponta para o ingresso público local (`http://localhost:3000` por padrão). Para
+um checkout no sandbox Asaas, sobrescreva com uma URL pública autorizada; o
+default localhost é somente para teste e nunca deve ser usado como callback real.
+
 Para confirmar também o estado dos containers e o JAR que está sendo executado:
 
 ```bash

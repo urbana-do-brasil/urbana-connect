@@ -6,7 +6,7 @@ import java.time.Duration;
 
 @ConfigurationProperties(prefix = "urbana.payments")
 public class PaymentProperties {
-    private String briefingBaseUrl = "http://localhost:8080";
+    private String briefingBaseUrl = "http://localhost:3000";
     private Asaas asaas = new Asaas();
     private PocApi pocApi = new PocApi();
 

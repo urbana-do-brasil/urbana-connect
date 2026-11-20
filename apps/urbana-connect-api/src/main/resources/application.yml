@@ -78,7 +78,9 @@ handoff:
 # never commit real credentials. Card data is entered only on the Asaas page.
 urbana:
   payments:
-    briefing-base-url: ${BRIEFING_BASE_URL:http://localhost:8080}
+    # Browser-facing POC ingress; override with the public HTTPS URL for a
+    # sandbox provider callback. The backend port is not the public page.
+    briefing-base-url: ${BRIEFING_BASE_URL:http://localhost:3000}
     asaas:
       enabled: ${ASAAS_ENABLED:false}
       transport: ${ASAAS_TRANSPORT:http}
@@ -193,7 +195,8 @@ urbana:
     scheduler-enabled: ${SCHEDULING_SCHEDULER_ENABLED:true}
     reconcile-interval: ${SCHEDULING_RECONCILE_INTERVAL:15s}
     initial-delay: ${SCHEDULING_INITIAL_DELAY:5s}
-    customer-service-window: ${SCHEDULING_CUSTOMER_SERVICE_WINDOW:24h}
+    # The 24h customer-service window is owned by urbana.notices so the
+    # scheduling handoff and every notice share one policy.
   # OpenRouter account-balance monitoring is default-off. When enabled, use a
   # dedicated management key only for the read-only GET /credits query. This
   # integration never purchases or recharges credits. Alert recipients are the
