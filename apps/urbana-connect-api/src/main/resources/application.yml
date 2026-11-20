@@ -132,6 +132,43 @@ urbana:
       scheduler-enabled: ${BRIEFING_RETENTION_SCHEDULER_ENABLED:false}
       reconcile-interval: ${BRIEFING_RETENTION_RECONCILE_INTERVAL:1h}
       initial-delay: ${BRIEFING_RETENTION_INITIAL_DELAY:1m}
+  # T09 transactional WhatsApp notices are default-off. Enabling the outbox
+  # requires an explicit AES-256 locator key. A paid template is sent only when
+  # the global billed switch and every local template gate are also enabled;
+  # names, costs and approvals below are intentionally empty until operations
+  # have validated them with Meta.
+  notices:
+    enabled: ${NOTICES_ENABLED:false}
+    dispatch-enabled: ${NOTICES_DISPATCH_ENABLED:false}
+    billed-template-send-enabled: ${NOTICES_BILLED_TEMPLATE_SEND_ENABLED:false}
+    locator-key: ${NOTICES_LOCATOR_KEY:}
+    customer-service-window: ${NOTICES_CUSTOMER_SERVICE_WINDOW:24h}
+    claim-lease: ${NOTICES_CLAIM_LEASE:30s}
+    send-timeout: ${NOTICES_SEND_TIMEOUT:2m}
+    payment-approved:
+      name: ${NOTICES_TEMPLATE_PAYMENT_APPROVED_NAME:}
+      language: ${NOTICES_TEMPLATE_PAYMENT_APPROVED_LANGUAGE:pt_BR}
+      category: ${NOTICES_TEMPLATE_PAYMENT_APPROVED_CATEGORY:UTILITY}
+      approved: ${NOTICES_TEMPLATE_PAYMENT_APPROVED_APPROVED:false}
+      cost-verified: ${NOTICES_TEMPLATE_PAYMENT_APPROVED_COST_VERIFIED:false}
+      verified-cost: ${NOTICES_TEMPLATE_PAYMENT_APPROVED_VERIFIED_COST:0}
+      cost-currency: ${NOTICES_TEMPLATE_PAYMENT_APPROVED_COST_CURRENCY:USD}
+    correction-requested:
+      name: ${NOTICES_TEMPLATE_CORRECTION_REQUESTED_NAME:}
+      language: ${NOTICES_TEMPLATE_CORRECTION_REQUESTED_LANGUAGE:pt_BR}
+      category: ${NOTICES_TEMPLATE_CORRECTION_REQUESTED_CATEGORY:UTILITY}
+      approved: ${NOTICES_TEMPLATE_CORRECTION_REQUESTED_APPROVED:false}
+      cost-verified: ${NOTICES_TEMPLATE_CORRECTION_REQUESTED_COST_VERIFIED:false}
+      verified-cost: ${NOTICES_TEMPLATE_CORRECTION_REQUESTED_VERIFIED_COST:0}
+      cost-currency: ${NOTICES_TEMPLATE_CORRECTION_REQUESTED_COST_CURRENCY:USD}
+    briefing-approved:
+      name: ${NOTICES_TEMPLATE_BRIEFING_APPROVED_NAME:}
+      language: ${NOTICES_TEMPLATE_BRIEFING_APPROVED_LANGUAGE:pt_BR}
+      category: ${NOTICES_TEMPLATE_BRIEFING_APPROVED_CATEGORY:UTILITY}
+      approved: ${NOTICES_TEMPLATE_BRIEFING_APPROVED_APPROVED:false}
+      cost-verified: ${NOTICES_TEMPLATE_BRIEFING_APPROVED_COST_VERIFIED:false}
+      verified-cost: ${NOTICES_TEMPLATE_BRIEFING_APPROVED_VERIFIED_COST:0}
+      cost-currency: ${NOTICES_TEMPLATE_BRIEFING_APPROVED_COST_CURRENCY:USD}
   # T08 scheduling handoff is default-off. Enabling it requires an explicit
   # authoritative https Google Agenda booking link; no agenda is inferred.
   # dispatch-enabled exercises only the internal delivery seam. Real WhatsApp

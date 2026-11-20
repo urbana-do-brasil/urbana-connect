@@ -46,9 +46,10 @@ reserva horário, não consulta o Google e não confirma presença.
 4. Se algum gate bloquear, o handoff permanece `QUEUED`, com
    `deliveryBlockedReason` e `sentAt` vazio. Nada é apresentado como enviado.
    O reconciliador reavalia a fila no próximo ciclo.
-5. Se todos os gates permitirem, o transporte falso/real recebe a mensagem
-   renderizada. O aceite grava `SENT`; em seguida o contexto vira
-   `HANDOFF_READY`.
+5. Se todos os gates permitirem, o outbox do T09 faz a claim durável e o
+   transporte falso/real recebe a mensagem. O aceite grava `SENT` no aviso e o
+   contexto vira `HANDOFF_READY` em uma única transição atômica
+   (`sentAt` + `handoffReadyAt`); um aviso já `SENT` é recuperado sem reenvio.
 6. A arquiteta consulta a fila e o handoff pela API. O horário e a confirmação
    continuam sendo do Google Agenda.
 
@@ -138,8 +139,10 @@ falso demonstra somente o enfileiramento e as regras de supressão.
   scheduler (ou quando o operador chama a reconciliação). Handoffs antigos de
   revisões substituídas permanecem no histórico e não são enviados, pois o
   gate revalida a revisão aprovada.
-- Entrega concorrente do mesmo handoff pode chamar o transporte mais de uma
-  vez em uma corrida muito estreita; a transição de estado é condicional, mas o
-  T09 deve tratar idempotência do provedor ao ligar o envio real.
+- O envio real passou a ser responsabilidade do T09
+  ([`notices-whatsapp-t09.md`](notices-whatsapp-t09.md)). A claim durável do
+  outbox precede o transporte, a transição `QUEUED -> HANDOFF_READY` é atômica
+  e um aviso já aceito é recuperado sem reenvio. Sem o outbox, o handoff fica
+  `QUEUED` com `NOTICE_OUTBOX_DISABLED`; não existe envio direto sem claim.
 - Identidade de produção da arquiteta e agenda autorizada continuam pendentes
   de provisionamento operacional.

@@ -1,5 +1,6 @@
 package br.com.urbana.connect.application.briefing;
 
+import br.com.urbana.connect.application.notice.OperationalNoticeService;
 import br.com.urbana.connect.application.payment.BriefingPageService;
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
 import br.com.urbana.connect.domain.briefing.model.BriefingAttachment;
@@ -53,6 +54,7 @@ public final class BriefingDraftService {
     private final BriefingProperties properties;
     private final Optional<BriefingReviewNotifier> notifier;
     private final Optional<BriefingCorrectionNotifier> correctionNotifier;
+    private OperationalNoticeService operationalNotices;
     private final Clock clock;
 
     public BriefingDraftService(BriefingDraftGateway drafts, BriefingAttachmentGateway attachments,
@@ -69,6 +71,11 @@ public final class BriefingDraftService {
         this.notifier = notifier == null ? Optional.empty() : notifier;
         this.correctionNotifier = correctionNotifier == null ? Optional.empty() : correctionNotifier;
         this.clock = Objects.requireNonNull(clock, "clock");
+    }
+
+    /** Additive T09 wiring; the correction decision stays durable without it. */
+    public void setOperationalNotices(OperationalNoticeService operationalNotices) {
+        this.operationalNotices = operationalNotices;
     }
 
     public StateView state(BriefingPageService.BriefingAccess access) {
@@ -530,7 +537,20 @@ public final class BriefingDraftService {
     }
 
     private void notifyCorrection(BriefingDraft draft) {
-        if (correctionNotifier.isEmpty() || !draft.isCorrectionAvailable()) {
+        if (!draft.isCorrectionAvailable()) {
+            return;
+        }
+        if (operationalNotices != null) {
+            try {
+                operationalNotices.correctionRequested(draft);
+            } catch (RuntimeException failure) {
+                // The review decision is already durable. The notice intent can
+                // be rebuilt only from the same unit provenance, never from an
+                // inferred link.
+                LOGGER.warn("Correction notice not queued for briefing {}", draft.id());
+            }
+        }
+        if (correctionNotifier.isEmpty()) {
             return;
         }
         try {

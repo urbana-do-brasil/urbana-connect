@@ -1,5 +1,6 @@
 package br.com.urbana.connect.application.payment;
 
+import br.com.urbana.connect.application.notice.OperationalNoticeService;
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
 import br.com.urbana.connect.domain.payment.model.AsaasProviderPayment;
 import br.com.urbana.connect.domain.payment.model.BriefingReleaseNotice;
@@ -52,6 +53,7 @@ public class AsaasWebhookService {
     private final JointChargeGateway jointCharges;
     private final AsaasPaymentGateway asaas;
     private final Clock clock;
+    private OperationalNoticeService operationalNotices;
 
     public AsaasWebhookService(PaymentEventGateway events, PaymentChargeGateway charges,
                                ReceptionConversationGateway conversations, CommercialPolicyService policy,
@@ -78,6 +80,11 @@ public class AsaasWebhookService {
         this.jointCharges = jointCharges;
         this.asaas = asaas;
         this.clock = Objects.requireNonNull(clock, "clock");
+    }
+
+    /** Additive T09 wiring: a missing service preserves the previous release behavior. */
+    public void setOperationalNotices(OperationalNoticeService operationalNotices) {
+        this.operationalNotices = operationalNotices;
     }
 
     public Result process(AsaasWebhookEvent event, String payloadHash) {
@@ -319,6 +326,7 @@ public class AsaasWebhookService {
         }
         confirmConversation(charge, now);
         notices.recordIfAbsent(BriefingReleaseNotice.queued(charge, now));
+        enqueuePaymentNotice(charge);
         return Result.RELEASED;
     }
 
@@ -373,6 +381,7 @@ public class AsaasWebhookService {
         }
 
         confirmJointConversation(charge, now);
+        enqueueJointPaymentNotices(charge);
         return Result.RELEASED;
     }
 
@@ -406,6 +415,7 @@ public class AsaasWebhookService {
             if (released.released()) {
                 confirmConversation(released, now);
                 notices.recordIfAbsent(BriefingReleaseNotice.queued(released, now));
+                enqueuePaymentNotice(released);
                 return Result.ALREADY_RELEASED;
             }
             return Result.DUPLICATE;
@@ -416,6 +426,7 @@ public class AsaasWebhookService {
                 JointCharge charge = joint.orElseThrow();
                 if (charge.released()) {
                     confirmJointConversation(charge, now);
+                    enqueueJointPaymentNotices(charge);
                     return Result.ALREADY_RELEASED;
                 }
                 if (charge.status() == JointChargeStatus.PAID_ON_SUPERSEDED) {
@@ -442,6 +453,7 @@ public class AsaasWebhookService {
         }
         PaymentCharge charge = found.orElseThrow();
         if (charge.released()) {
+            enqueuePaymentNotice(charge);
             return Result.ALREADY_RELEASED;
         }
         if (CHECKOUT_PAID.equals(event.event())
@@ -488,6 +500,30 @@ public class AsaasWebhookService {
         // could not be refreshed after repeated ownership races.
         LOGGER.warn("payment released for charge {} but conversation projection did not update",
                 charge.id());
+    }
+
+    private void enqueuePaymentNotice(PaymentCharge charge) {
+        if (operationalNotices == null) {
+            return;
+        }
+        try {
+            operationalNotices.paymentApproved(charge);
+        } catch (RuntimeException failure) {
+            // The financial release is authoritative. A failed notice intent
+            // never rolls it back or fabricates a sent state.
+            LOGGER.warn("payment_release_notice_not_queued charge={}", charge.id());
+        }
+    }
+
+    private void enqueueJointPaymentNotices(JointCharge charge) {
+        if (operationalNotices == null) {
+            return;
+        }
+        try {
+            operationalNotices.paymentApproved(charge);
+        } catch (RuntimeException failure) {
+            LOGGER.warn("joint_payment_release_notices_not_queued charge={}", charge.id());
+        }
     }
 
     private void confirmJointConversation(JointCharge charge, Instant now) {

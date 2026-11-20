@@ -1,5 +1,6 @@
 package br.com.urbana.connect.application.reception;
 
+import br.com.urbana.connect.application.notice.NoticePreferenceService;
 import br.com.urbana.connect.application.reception.tools.StatefulDomainToolService;
 import br.com.urbana.connect.application.funds.AiFundsGate;
 import br.com.urbana.connect.application.funds.AiFundsHandoff;
@@ -107,6 +108,7 @@ public final class ReceptionOrchestrator {
     private TermsAcceptanceUseCase termsAcceptance;
     private HumanHandoffNotificationGateway handoffNotifications;
     private AiFundsGate aiFunds;
+    private NoticePreferenceService noticePreferences;
     private final Map<String, NonProspectPolicy.State> nonProspectStates = new ConcurrentHashMap<>();
     private final Map<String, LongAdder> hermesChatCallsByContact = new ConcurrentHashMap<>();
 
@@ -211,6 +213,11 @@ public final class ReceptionOrchestrator {
     /** Optional additive wiring preserves existing test constructors. */
     public void setTermsAcceptanceUseCase(TermsAcceptanceUseCase termsAcceptance) {
         this.termsAcceptance = termsAcceptance;
+    }
+
+    /** Optional additive wiring keeps notice consent outside the commercial policy. */
+    public void setNoticePreferenceService(NoticePreferenceService noticePreferences) {
+        this.noticePreferences = noticePreferences;
     }
 
     /** Optional additive wiring keeps handoff e-mail out of the domain policy. */
@@ -944,6 +951,48 @@ public final class ReceptionOrchestrator {
                                 ReceptionTurn turn) {
         InboundConversationEvent first = events.getFirst();
         InboundConversationEvent last = events.getLast();
+        if (noticePreferences != null && !initial.isHuman()) {
+            Optional<InboundConversationEvent> noticeChoice = events.stream()
+                    .filter(event -> NoticePreferenceService.isNoticeReply(
+                            event.interactiveReplyId(), event.conversationalText()))
+                    .findFirst();
+            if (noticeChoice.isPresent()) {
+                InboundConversationEvent choice = noticeChoice.orElseThrow();
+                boolean recorded = false;
+                String choiceMessageId = transcript.findByEventId(choice.eventId())
+                        .map(ReceptionMessage::id).orElse(choice.eventId());
+                try {
+                    recorded = noticePreferences.handleReply(first.contactId(),
+                            choice.interactiveReplyId(), choice.conversationalText(),
+                            choiceMessageId, choice.eventId(), last.occurredAt());
+                } catch (RuntimeException ignored) {
+                    // A malformed choice must not become a customer-visible
+                    // failure or an implicit permission.
+                }
+                if (!paidInferenceAllowed()) {
+                    return blockRunningTurnForAiFunds(turn, last.eventId());
+                }
+                if (recorded) {
+                    var decision = NoticePreferenceService.decisionFor(
+                            choice.interactiveReplyId(), choice.conversationalText()).orElse(null);
+                    String ack = decision == br.com.urbana.connect.domain.notice.model.NoticePreferenceStatus.GRANTED
+                            ? "Pronto! Você receberá os avisos desta contratação no WhatsApp. "
+                            + "A compra e os termos seguem como você escolheu."
+                            : "Pronto! Você não receberá os avisos desta contratação no WhatsApp. "
+                            + "A compra e os termos seguem como você escolheu.";
+                    ReceptionConversation canonical = conversations.findByContactId(first.contactId())
+                            .orElse(initial);
+                    appendOutbound(canonical, last.eventId() + ":notice-choice",
+                            turn.correlationId(), ack);
+                    AgentOutput output = new AgentOutput(ack, AgentNextAction.AWAIT_CUSTOMER);
+                    ReceptionTurn completed = turn.complete(AgentUsage.empty(), clock.instant(), output);
+                    turns.save(completed);
+                    metrics.recordTurn(completed);
+                    return new TurnReceipt(last.eventId(), turn.correlationId(),
+                            TurnStatus.COMPLETED, output, null);
+                }
+            }
+        }
         if (!paidInferenceAllowed()) {
             return blockRunningTurnForAiFunds(turn, last.eventId());
         }
@@ -1041,6 +1090,10 @@ public final class ReceptionOrchestrator {
                     turnStatus(currentTurn.status()), currentTurn.output(), currentTurn.failureClass());
         }
         String customerMessage = ensureInitialPresentation(canonical, output.message());
+        if (noticePreferences != null && noticeOfferForTurn(canonical, ledger, customerMessage)
+                && !customerMessage.contains(NoticePreferenceService.OFFER_TEXT)) {
+            customerMessage = customerMessage + "\n\n" + NoticePreferenceService.OFFER_TEXT;
+        }
         output = new AgentOutput(customerMessage, output.nextAction());
         if (hasNewerInboundThan(canonical, last)) {
             ReceptionTurn stale = turn.failSafeToRetry("STALE_INBOUND_BEFORE_PUBLICATION", clock.instant());
@@ -1295,6 +1348,25 @@ public final class ReceptionOrchestrator {
         return transcript.findByEventId(message.eventId()).orElse(message);
     }
 
+    private boolean noticeOfferForTurn(ReceptionConversation conversation,
+                                       List<br.com.urbana.connect.domain.reception.model.DomainToolInvocation> ledger,
+                                       String message) {
+        if (conversation.termsStatus() != TermsStatus.PRESENTED
+                || conversation.activeTermsConsentId() != null
+                || conversation.contractingUnitId() == null
+                || message == null) {
+            return false;
+        }
+        return ledger.stream()
+                .filter(value -> value.toolName() == DomainToolName.PREPARE_TERMS)
+                .filter(value -> value.status() == br.com.urbana.connect.domain.reception.model.DomainToolInvocationStatus.SUCCEEDED)
+                .reduce((first, last) -> last)
+                .map(invocation -> invocation.resultPayload())
+                .filter(payload -> payload instanceof Map<?, ?> map
+                        && map.get("url") != null && message.contains(map.get("url").toString()))
+                .isPresent();
+    }
+
     private ReceptionConversation recordTermsPresentationIfNeeded(ReceptionConversation conversation,
                                                                    List<br.com.urbana.connect.domain.reception.model.DomainToolInvocation> ledger,
                                                                    ReceptionTurn turn, ReceptionMessage outbound) {
@@ -1320,7 +1392,19 @@ public final class ReceptionOrchestrator {
                 invocation.get().id(), outbound.id(), outbound.createdAt(), null, null, null, null, outbound.createdAt(),
                 TermsConsentStatus.PRESENTED, conversation.version(), null);
         termsAcceptance.recordPresentation(audit);
-        return conversations.save(conversation.activateTermsConsent(presentationId, outbound.createdAt()));
+        ReceptionConversation activated = conversations.save(
+                conversation.activateTermsConsent(presentationId, outbound.createdAt()));
+        if (noticePreferences != null && outbound.text() != null
+                && outbound.text().contains(NoticePreferenceService.OFFER_TEXT)) {
+            try {
+                noticePreferences.offer(conversation.contactId(), conversation.contractingUnitId(),
+                        conversation.id(), presentationId, outbound.id(), outbound.createdAt());
+            } catch (RuntimeException ignored) {
+                // The terms evidence remains authoritative; a missing offer can
+                // be presented again later, never inferred as permission.
+            }
+        }
+        return activated;
     }
 
     /** Prevents a delayed turn from replying after a newer inbound was persisted. */

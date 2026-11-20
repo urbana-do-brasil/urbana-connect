@@ -13,9 +13,11 @@ import br.com.urbana.connect.domain.reception.model.ReceptionMessageType;
 import br.com.urbana.connect.domain.reception.port.out.ChannelAddressGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionTranscriptGateway;
-import br.com.urbana.connect.domain.scheduling.model.SchedulingDeliveryReceipt;
-import br.com.urbana.connect.domain.scheduling.model.SchedulingLinkMessage;
-import br.com.urbana.connect.domain.scheduling.port.out.SchedulingLinkSender;
+import br.com.urbana.connect.application.notice.NoticePreferenceService;
+import br.com.urbana.connect.domain.notice.model.NoticeDeliveryReceipt;
+import br.com.urbana.connect.domain.notice.model.NoticePreferenceStatus;
+import br.com.urbana.connect.domain.notice.model.OutboundNotice;
+import br.com.urbana.connect.domain.notice.port.out.NoticeTransport;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.MongoReceptionTranscriptGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataReceptionMessageRepository;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -95,7 +97,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "urbana.scheduling.booking-url=https://calendar.app.google/fixture-unit-booking",
         "urbana.scheduling.dispatch-enabled=true",
         "urbana.scheduling.scheduler-enabled=false",
-        "urbana.scheduling.customer-service-window=24h"
+        "urbana.scheduling.customer-service-window=24h",
+        "urbana.notices.enabled=true",
+        "urbana.notices.dispatch-enabled=true",
+        "urbana.notices.locator-key=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+        "urbana.notices.reconcile-interval-ms=3600000",
+        "urbana.notices.initial-delay-ms=3600000"
 })
 @AutoConfigureMockMvc
 @Testcontainers
@@ -105,7 +112,7 @@ class SchedulingHandoffIntegrationTest {
     private static final String ARCHITECT_TOKEN = "arch-demo-token";
     private static final String OTHER_ARCHITECT_TOKEN = "arch-other-token";
     private static final String BOOKING_URL = "https://calendar.app.google/fixture-unit-booking";
-    private static final RecordingSchedulingLinkSender SENDER = new RecordingSchedulingLinkSender();
+    private static final RecordingNoticeTransport TRANSPORT = new RecordingNoticeTransport();
     private static final MutableFundsState FUNDS = new MutableFundsState();
 
     private static final Path STORAGE;
@@ -156,18 +163,21 @@ class SchedulingHandoffIntegrationTest {
     @Autowired
     private SchedulingHandoffService scheduling;
     @Autowired
+    private NoticePreferenceService preferences;
+    @Autowired
     private MutableClock clock;
 
     @BeforeEach
     void resetState() {
         for (String collection : new String[]{"briefing_drafts", "briefing_attachments",
                 "reception_conversations", "reception_messages", "reception_channel_addresses",
-                "unit_scheduling_handoffs"}) {
+                "unit_scheduling_handoffs", "operational_notices", "notice_preferences",
+                "briefing_locators"}) {
             mongoTemplate.remove(new Query(), collection);
         }
         clock.set(START);
         FUNDS.exhausted = false;
-        SENDER.clear();
+        TRANSPORT.clear();
     }
 
     @Test
@@ -204,10 +214,8 @@ class SchedulingHandoffIntegrationTest {
         assertThat(firstQueue.get("handoffReadyCount").asInt()).isEqualTo(1);
         assertThat(firstQueue.toString()).doesNotContain("Quarto", "poc:ana", "notas privadas");
 
-        assertThat(SENDER.sent).singleElement().satisfies(sent -> {
-            assertThat(sent.message().contractingUnitId()).isEqualTo("unit-a");
-            assertThat(sent.message().bookingUrl()).isEqualTo(BOOKING_URL);
-            assertThat(sent.text())
+        assertThat(TRANSPORT.sent).singleElement().satisfies(sent -> {
+            assertThat(sent.body())
                     .contains("Decor Interiores (Sala)", BOOKING_URL)
                     .doesNotContain("Quarto", "poc:ana", "notas privadas", "briefing-b");
         });
@@ -223,9 +231,9 @@ class SchedulingHandoffIntegrationTest {
         assertThat(secondQueue.get("items").get(0).get("briefingId").asText()).isEqualTo(briefingA);
         assertThat(secondQueue.get("items").get(1).get("briefingId").asText()).isEqualTo(briefingB);
         assertThat(secondQueue.get("items").get(1).get("contractingUnitId").asText()).isEqualTo("unit-b");
-        assertThat(SENDER.sent).hasSize(2);
-        assertThat(SENDER.sent.get(1).message().contractingUnitId()).isEqualTo("unit-b");
-        assertThat(SENDER.sent.get(1).text()).contains("Quarto").doesNotContain("Sala", "poc:ana");
+        assertThat(TRANSPORT.sent).hasSize(2);
+        assertThat(TRANSPORT.sent.get(1).body()).contains("Quarto")
+                .doesNotContain("Sala", "poc:ana");
 
         // Repeating the same approval is idempotent and never resends.
         approve(briefingA).andExpect(status().isOk())
@@ -233,7 +241,7 @@ class SchedulingHandoffIntegrationTest {
         scheduling.reconcileApproved();
         scheduling.reconcileApproved();
         assertThat(queue(ARCHITECT_TOKEN).get("items")).hasSize(2);
-        assertThat(SENDER.sent).hasSize(2);
+        assertThat(TRANSPORT.sent).hasSize(2);
     }
 
     @Test
@@ -253,7 +261,7 @@ class SchedulingHandoffIntegrationTest {
         assertThat(item.get("deliveryBlockedReason").asText()).isEqualTo("HUMAN_PAUSE");
         assertThat(queue.get("queuedCount").asInt()).isEqualTo(1);
         assertThat(queue.get("handoffReadyCount").asInt()).isZero();
-        assertThat(SENDER.sent).isEmpty();
+        assertThat(TRANSPORT.sent).isEmpty();
 
         // Explicit recovery after the pause: the queued link can be attempted
         // without creating a second handoff.
@@ -263,7 +271,7 @@ class SchedulingHandoffIntegrationTest {
         JsonNode recovered = queue(ARCHITECT_TOKEN).get("items").get(0);
         assertThat(recovered.get("deliveryStatus").asText()).isEqualTo("HANDOFF_READY");
         assertThat(recovered.get("deliveryBlockedReason").isNull()).isTrue();
-        assertThat(SENDER.sent).hasSize(1);
+        assertThat(TRANSPORT.sent).hasSize(1);
     }
 
     @Test
@@ -278,13 +286,13 @@ class SchedulingHandoffIntegrationTest {
         JsonNode queued = queue(ARCHITECT_TOKEN).get("items").get(0);
         assertThat(queued.get("deliveryStatus").asText()).isEqualTo("QUEUED");
         assertThat(queued.get("deliveryBlockedReason").asText()).isEqualTo("FUNDS_PAUSE");
-        assertThat(SENDER.sent).isEmpty();
+        assertThat(TRANSPORT.sent).isEmpty();
 
         FUNDS.exhausted = false;
         scheduling.dispatchPending();
         assertThat(queue(ARCHITECT_TOKEN).get("items").get(0).get("deliveryStatus").asText())
                 .isEqualTo("HANDOFF_READY");
-        assertThat(SENDER.sent).hasSize(1);
+        assertThat(TRANSPORT.sent).hasSize(1);
     }
 
     @Test
@@ -298,13 +306,13 @@ class SchedulingHandoffIntegrationTest {
         JsonNode queued = queue(ARCHITECT_TOKEN).get("items").get(0);
         assertThat(queued.get("deliveryStatus").asText()).isEqualTo("QUEUED");
         assertThat(queued.get("deliveryBlockedReason").asText()).isEqualTo("WINDOW_CLOSED");
-        assertThat(SENDER.sent).isEmpty();
+        assertThat(TRANSPORT.sent).isEmpty();
 
         inbound("conv-window", "poc:ana", clock.instant().minus(Duration.ofMinutes(1)));
         scheduling.dispatchPending();
         assertThat(queue(ARCHITECT_TOKEN).get("items").get(0).get("deliveryStatus").asText())
                 .isEqualTo("HANDOFF_READY");
-        assertThat(SENDER.sent).hasSize(1);
+        assertThat(TRANSPORT.sent).hasSize(1);
     }
 
     @Test
@@ -353,12 +361,17 @@ class SchedulingHandoffIntegrationTest {
     private String awaitingReview(String suffix, String conversationId, String contactId,
                                   String environment) {
         Instant now = clock.instant();
+        String unitId = "unit-" + suffix;
         BriefingDraft draft = new BriefingDraft("briefing-" + suffix, "charge-" + suffix,
-                "unit-" + suffix, conversationId, contactId, "DECOR_INTERIORES", "arch-demo",
+                unitId, conversationId, contactId, "DECOR_INTERIORES", "arch-demo",
                 environment, new BigDecimal("3.0"), new BigDecimal("4.0"), null,
                 "notas privadas", BriefingDraft.AWAITING_REVIEW, now.minus(Duration.ofMinutes(30)),
                 null, null, List.of(), List.of(), 1, now.minus(Duration.ofHours(1)),
                 now.minus(Duration.ofMinutes(30)), 1);
+        preferences.offer(contactId, unitId, conversationId, "terms-" + suffix,
+                "outbound-terms-" + suffix, now);
+        preferences.recordChoice(contactId, unitId, NoticePreferenceStatus.GRANTED,
+                "choice-" + suffix, "event-choice-" + suffix, "AVISOS SIM", now);
         return drafts.create(draft).id();
     }
 
@@ -383,21 +396,18 @@ class SchedulingHandoffIntegrationTest {
         return "poc:ana".equals(contactId) ? "5511999999999" : "5511888888888";
     }
 
-    static final class RecordingSchedulingLinkSender implements SchedulingLinkSender {
-        private final List<Sent> sent = new CopyOnWriteArrayList<>();
+    static final class RecordingNoticeTransport implements NoticeTransport {
+        private final List<OutboundNotice> sent = new CopyOnWriteArrayList<>();
 
         @Override
-        public SchedulingDeliveryReceipt send(SchedulingLinkMessage message, String renderedText) {
-            sent.add(new Sent(message, renderedText));
-            return SchedulingDeliveryReceipt.delivered();
+        public NoticeDeliveryReceipt send(OutboundNotice notice) {
+            sent.add(notice);
+            return NoticeDeliveryReceipt.accepted("fake-" + sent.size());
         }
 
         void clear() {
             sent.clear();
         }
-    }
-
-    record Sent(SchedulingLinkMessage message, String text) {
     }
 
     static final class MutableFundsState implements AiFundsStateGateway {
@@ -460,8 +470,8 @@ class SchedulingHandoffIntegrationTest {
 
         @Bean
         @Primary
-        SchedulingLinkSender schedulingTestSender() {
-            return SENDER;
+        NoticeTransport schedulingTestTransport() {
+            return TRANSPORT;
         }
 
         @Bean

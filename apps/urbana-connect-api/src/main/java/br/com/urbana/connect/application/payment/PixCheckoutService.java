@@ -10,6 +10,7 @@ import br.com.urbana.connect.domain.payment.model.PaymentChargeStatus;
 import br.com.urbana.connect.domain.payment.model.PaymentMethod;
 import br.com.urbana.connect.domain.payment.model.PaymentProviderUnavailableException;
 import br.com.urbana.connect.domain.payment.model.PixChargeRequest;
+import br.com.urbana.connect.domain.notice.port.out.BriefingLocatorVault;
 import br.com.urbana.connect.domain.payment.model.TermsNotAcceptedException;
 import br.com.urbana.connect.domain.payment.port.out.AsaasPaymentGateway;
 import br.com.urbana.connect.domain.payment.port.out.BriefingReleaseNoticeGateway;
@@ -21,6 +22,8 @@ import br.com.urbana.connect.domain.reception.model.TermsConsentAudit;
 import br.com.urbana.connect.domain.reception.model.TermsStatus;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 import org.springframework.dao.DuplicateKeyException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -42,9 +45,11 @@ import java.util.UUID;
  * application. It never trusts a client-supplied amount, link or consent.
  */
 public class PixCheckoutService {
+    private static final Logger LOGGER = LoggerFactory.getLogger(PixCheckoutService.class);
     private static final int CHECKOUT_EXPIRY_MINUTES = 1440;
     private static final SecureRandom RANDOM = new SecureRandom();
 
+    private BriefingLocatorVault locatorVault;
     private final PaymentProperties properties;
     private final ReceptionConversationGateway conversations;
     private final TermsAcceptanceUseCase termsAcceptance;
@@ -66,6 +71,11 @@ public class PixCheckoutService {
         this.notices = Objects.requireNonNull(notices, "notices");
         this.gateway = Objects.requireNonNull(gateway, "gateway");
         this.clock = Objects.requireNonNull(clock, "clock");
+    }
+
+    /** Additive T09 wiring; without a vault the charge flow is unchanged. */
+    public void setBriefingLocatorVault(BriefingLocatorVault locatorVault) {
+        this.locatorVault = locatorVault;
     }
 
     public boolean enabled() {
@@ -154,6 +164,7 @@ public class PixCheckoutService {
             charges.save(current.supersede(newChargeId, now));
             active = charges.save(active.makeCurrent(now));
         }
+        recordDurableLocator(active, rawToken, now);
         ReceptionConversation prepared = policy.prepareProviderPayment(conversation, now);
         if (prepared != conversation) {
             conversations.save(prepared);
@@ -228,6 +239,27 @@ public class PixCheckoutService {
             throw new TermsNotAcceptedException("terms presentation is not current for this contracting unit");
         }
         return new CurrentTerms(evidence.presentationId(), evidence.termsResource());
+    }
+
+    private void recordDurableLocator(PaymentCharge charge, String rawToken, Instant now) {
+        if (locatorVault == null || rawToken == null || rawToken.isBlank()) {
+            return;
+        }
+        String base = briefingBaseUrl();
+        if (base.isBlank() || (!base.startsWith("https://") && !base.startsWith("http://"))) {
+            LOGGER.warn("briefing_locator_not_recorded_invalid_base charge={} unit={}",
+                    charge.id(), charge.contractingUnitId());
+            return;
+        }
+        try {
+            locatorVault.record(charge.id(), charge.contractingUnitId(),
+                    base + "/briefing/" + rawToken, now);
+        } catch (RuntimeException failure) {
+            // Payment remains valid; the notice path fails closed later as
+            // LOCATOR_UNAVAILABLE instead of rebuilding an insecure link.
+            LOGGER.warn("briefing_locator_not_recorded charge={} unit={}", charge.id(),
+                    charge.contractingUnitId());
+        }
     }
 
     private PixCheckoutResult existing(PaymentCharge charge) {

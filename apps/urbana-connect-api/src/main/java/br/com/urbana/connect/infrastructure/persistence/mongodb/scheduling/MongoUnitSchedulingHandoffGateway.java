@@ -59,6 +59,32 @@ public final class MongoUnitSchedulingHandoffGateway implements UnitSchedulingHa
     }
 
     @Override
+    public List<UnitSchedulingHandoff> findSent() {
+        return repository.findByStatusOrderBySentAtAscIdAsc(UnitSchedulingHandoff.SENT).stream()
+                .map(this::toDomain).toList();
+    }
+
+    @Override
+    public Optional<UnitSchedulingHandoff> markHandoffAccepted(String id, long expectedVersion,
+                                                               Instant now) {
+        Query query = Query.query(Criteria.where("_id").is(id)
+                .and("status").is(UnitSchedulingHandoff.QUEUED)
+                .and("version").is(expectedVersion));
+        Update update = new Update()
+                .set("status", UnitSchedulingHandoff.HANDOFF_READY)
+                .set("sentAt", now)
+                .set("handoffReadyAt", now)
+                .set("deliveryBlockedReason", null)
+                .set("lastAttemptAt", now)
+                .set("updatedAt", now)
+                .inc("deliveryAttempts", 1)
+                .inc("version", 1);
+        return Optional.ofNullable(template.findAndModify(query, update,
+                FindAndModifyOptions.options().returnNew(true), UnitSchedulingHandoffDocument.class))
+                .map(this::toDomain);
+    }
+
+    @Override
     public Optional<UnitSchedulingHandoff> markSent(String id, long expectedVersion, Instant now) {
         Query query = Query.query(Criteria.where("_id").is(id)
                 .and("status").is(UnitSchedulingHandoff.QUEUED)

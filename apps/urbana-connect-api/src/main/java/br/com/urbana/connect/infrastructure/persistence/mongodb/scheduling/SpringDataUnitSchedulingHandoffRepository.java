@@ -13,4 +13,6 @@ public interface SpringDataUnitSchedulingHandoffRepository
     List<UnitSchedulingHandoffDocument> findByArchitectIdOrderByQueuedAtAscIdAsc(String architectId);
 
     List<UnitSchedulingHandoffDocument> findByStatusOrderByQueuedAtAscIdAsc(String status);
+
+    List<UnitSchedulingHandoffDocument> findByStatusOrderBySentAtAscIdAsc(String status);
 }
