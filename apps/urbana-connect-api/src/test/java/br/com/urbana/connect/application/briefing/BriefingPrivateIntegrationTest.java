@@ -12,6 +12,8 @@ import br.com.urbana.connect.domain.reception.port.out.ChannelAddressGateway;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.Cookie;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -56,6 +58,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
@@ -78,6 +82,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "urbana.payments.asaas.customer-id=cus_test_sandbox",
         "urbana.payments.asaas.api-key=test-api-key-not-used",
         "urbana.payments.asaas.webhook-token=test-webhook-token-0123456789abcdef",
+        "whatsapp.webhook.verify-token=test-subscribe-verify-token",
+        "whatsapp.webhook.app-secret=test-meta-app-secret-0123456789abcdef",
         "urbana.briefing.challenge-ttl=10m",
         "urbana.briefing.session-ttl=7d",
         "urbana.briefing.max-attempts=3",
@@ -101,6 +107,8 @@ class BriefingPrivateIntegrationTest {
     private static final String OTHER_PHONE = "5511888888888";
     private static final String ARCHITECT_TOKEN = "arch-demo-token";
     private static final String OTHER_ARCHITECT_TOKEN = "arch-other-token";
+    private static final String APP_SECRET = "test-meta-app-secret-0123456789abcdef";
+    private static final String VERIFY_TOKEN = "test-subscribe-verify-token";
 
     private static final Path STORAGE;
     static {
@@ -455,6 +463,63 @@ class BriefingPrivateIntegrationTest {
     }
 
     @Test
+    void signedLegitimateNonVerificationMessageStillRoutesToTheChat() throws Exception {
+        sendSignedWhatsAppFrom(CUSTOMER_PHONE, "Olá, preciso de ajuda com o ambiente.");
+
+        verify(conversationFlowService).handleIncomingMessage(any(), any());
+        verifyNoInteractions(whatsapp);
+    }
+
+    @Test
+    void unsignedOrTamperedWhatsAppCannotVerifyOrSeedAnAddress() throws Exception {
+        String token = "signature-only-token";
+        releasedCharge("poc:ana", "unit-signature-only", token, true);
+        Cookie browser = browserCookie(token);
+        String code = verificationCode(token, browser);
+        MemoryAddresses memory = (MemoryAddresses) addresses;
+
+        memory.clear();
+        sendUnsignedWhatsAppFrom(CUSTOMER_PHONE, code);
+        // An unsigned malformed body must be rejected by the signature gate,
+        // not parsed into a 400 by the JSON layer.
+        mvc.perform(post("/api/webhook")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{not-json"))
+                .andExpect(status().isForbidden());
+        mvc.perform(get(briefingPath(token) + "/api/session").cookie(browser))
+                .andExpect(status().isUnauthorized());
+        assertThat(memory.isEmpty()).as("unsigned payload must not map an address").isTrue();
+
+        // Re-bind the legitimate address so a tampered payload would verify if
+        // the filter accepted it. Exact-byte validation must reject it anyway.
+        memory.remember("poc:ana", CUSTOMER_PHONE);
+        sendTamperedSignedWhatsAppFrom(CUSTOMER_PHONE, code);
+        mvc.perform(get(briefingPath(token) + "/api/session").cookie(browser))
+                .andExpect(status().isUnauthorized());
+        verifyNoInteractions(conversationFlowService);
+
+        // The rejected attempts did not consume the challenge or the address.
+        sendSignedWhatsAppFrom(CUSTOMER_PHONE, code);
+        mvc.perform(get(briefingPath(token) + "/api/session").cookie(browser))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void signatureSecretIsNotLogged(CapturedOutput output) throws Exception {
+        String token = "telemetry-secret-token";
+        releasedCharge("poc:ana", "unit-telemetry-secret", token, true);
+        Cookie browser = browserCookie(token);
+        String code = verificationCode(token, browser);
+        sendSignedWhatsAppFrom(CUSTOMER_PHONE, code);
+
+        assertThat(output.getOut() + output.getErr())
+                .doesNotContain(APP_SECRET)
+                .doesNotContain(VERIFY_TOKEN)
+                .doesNotContain("sha256=")
+                .doesNotContain(code);
+    }
+
+    @Test
     void theVerificationCodeAndBrowserTokenNeverAppearInTelemetry(CapturedOutput output) throws Exception {
         String token = "telemetry-token";
         releasedCharge("poc:ana", "unit-telemetry", token, true);
@@ -542,20 +607,54 @@ class BriefingPrivateIntegrationTest {
     }
 
     private void sendWhatsAppFrom(String phone, String code) throws Exception {
+        sendSignedWhatsAppFrom(phone, code);
+    }
+
+    private void sendSignedWhatsAppFrom(String phone, String text) throws Exception {
+        String payload = whatsAppPayload(phone, text);
+        byte[] body = payload.getBytes(StandardCharsets.UTF_8);
         mvc.perform(post("/api/webhook")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "object":"whatsapp_business_account",
-                                  "entry":[{"changes":[{"value":{"messages":[{
-                                    "id":"wamid-%s",
-                                    "from":"%s",
-                                    "type":"text",
-                                    "text":{"body":"%s"}
-                                  }]}}]}]
-                                }
-                                """.formatted(Instant.now().toEpochMilli(), phone, code)))
+                        .header("X-Hub-Signature-256", signature(body))
+                        .content(body))
                 .andExpect(status().isOk());
+    }
+
+    private void sendUnsignedWhatsAppFrom(String phone, String text) throws Exception {
+        mvc.perform(post("/api/webhook")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(whatsAppPayload(phone, text)))
+                .andExpect(status().isForbidden());
+    }
+
+    private void sendTamperedSignedWhatsAppFrom(String phone, String text) throws Exception {
+        String original = whatsAppPayload(phone, text);
+        String tampered = original.replace("}", " }");
+        mvc.perform(post("/api/webhook")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("X-Hub-Signature-256", signature(original.getBytes(StandardCharsets.UTF_8)))
+                        .content(tampered.getBytes(StandardCharsets.UTF_8)))
+                .andExpect(status().isForbidden());
+    }
+
+    private static String whatsAppPayload(String phone, String text) {
+        return """
+                {
+                  "object":"whatsapp_business_account",
+                  "entry":[{"changes":[{"value":{"messages":[{
+                    "id":"wamid-%s",
+                    "from":"%s",
+                    "type":"text",
+                    "text":{"body":"%s"}
+                  }]}}]}]
+                }
+                """.formatted(Instant.now().toEpochMilli(), phone, text);
+    }
+
+    private static String signature(byte[] body) throws Exception {
+        Mac mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(APP_SECRET.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+        return "sha256=" + HexFormat.of().formatHex(mac.doFinal(body));
     }
 
     private JsonNode upload(String token, Cookie browser, String kind, String filename, String contentType,
@@ -689,6 +788,10 @@ class BriefingPrivateIntegrationTest {
 
         void clear() {
             byContact.clear();
+        }
+
+        boolean isEmpty() {
+            return byContact.isEmpty();
         }
     }
 }

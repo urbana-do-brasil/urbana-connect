@@ -52,6 +52,10 @@ whatsapp:
     phone-number-id: ${WHATSAPP_PHONE_NUMBER_ID:}
   webhook:
     verify-token: ${WHATSAPP_VERIFY_TOKEN:}
+    # Meta App Secret used only for X-Hub-Signature-256. This is not the GET
+    # subscribe verify token. Required when private briefing auth is enabled;
+    # when blank, signed-required webhook requests are rejected before parsing.
+    app-secret: ${WHATSAPP_APP_SECRET:}
 
 # Dedicated local targets may acknowledge ingress without activating outbound processing.
 webhook:
