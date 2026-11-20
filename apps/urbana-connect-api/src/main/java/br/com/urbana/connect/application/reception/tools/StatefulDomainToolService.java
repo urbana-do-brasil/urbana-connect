@@ -475,7 +475,9 @@ public final class StatefulDomainToolService implements DomainToolService {
                             + "liberado após o pagamento integral da cobrança.");
             case CONFIRMED -> Map.of("status", "CONFIRMED", "serviceType", conversation.selectedService(),
                     "nextAction", "NONE",
-                    CUSTOMER_MESSAGE, "O pagamento já foi confirmado e o briefing está liberado.");
+                    CUSTOMER_MESSAGE, pixCheckout != null && pixCheckout.enabled()
+                            ? "O pagamento já foi confirmado e o briefing está liberado."
+                            : "O pagamento já foi confirmado pela arquiteta.");
             case NOT_STARTED, REJECTED -> Map.of("status", conversation.paymentStatus().name(),
                     "serviceType", conversation.selectedService(), "nextAction", "NONE",
                     PAYMENT_MODE, PAYMENT_MODE_LEGACY_PROOF,
