@@ -12,6 +12,7 @@ import br.com.urbana.connect.domain.reception.port.out.ReceptionTranscriptGatewa
 import br.com.urbana.connect.domain.reception.port.out.TermsConsentAuditGateway;
 import br.com.urbana.connect.infrastructure.notice.DisabledNoticeTransport;
 import br.com.urbana.connect.infrastructure.notice.LocatorCipher;
+import br.com.urbana.connect.infrastructure.notice.MetaNoticeTransport;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.notice.MongoBriefingLocatorVault;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.notice.MongoNoticePreferenceGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.notice.MongoOperationalNoticeGateway;
@@ -32,13 +33,15 @@ import java.util.function.BooleanSupplier;
 
 /**
  * T09 wiring is default-off. Enabling notices requires an explicit encrypted
- * locator key; the only transport provided here is a rejecting fake, so no
- * paid message is activated by configuration alone.
+ * locator key. The transport is a rejecting fake unless the operator
+ * explicitly selects the Meta adapter; selecting it also requires validated
+ * credentials and still does not activate the dispatch scheduler or a paid
+ * template by itself.
  */
 @Configuration(proxyBeanMethods = false)
 @Profile("!test")
 @ConditionalOnProperty(name = "urbana.notices.enabled", havingValue = "true")
-@EnableConfigurationProperties(NoticeProperties.class)
+@EnableConfigurationProperties({NoticeProperties.class, MetaNoticeTransportProperties.class})
 @EnableScheduling
 public class NoticeConfiguration {
 
@@ -71,8 +74,13 @@ public class NoticeConfiguration {
     }
 
     @Bean
-    public NoticeTransport noticeTransport() {
-        return new DisabledNoticeTransport();
+    public NoticeTransport noticeTransport(NoticeProperties properties,
+                                           MetaNoticeTransportProperties meta,
+                                           NoticeTemplateCatalog templates) {
+        return switch (properties.getTransport()) {
+            case DISABLED -> new DisabledNoticeTransport();
+            case META -> MetaNoticeTransport.forGraphApi(meta, templates);
+        };
     }
 
     @Bean
