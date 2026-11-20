@@ -55,6 +55,10 @@ public final class MetaWebhookSignatureFilter extends OncePerRequestFilter imple
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         String path = request.getRequestURI().substring(request.getContextPath().length());
+        int pathParameter = path.indexOf(';');
+        if (pathParameter >= 0) {
+            path = path.substring(0, pathParameter);
+        }
         boolean isWebhookPath = "/api/webhook".equals(path) || "/api/webhook/".equals(path);
         return !"POST".equalsIgnoreCase(request.getMethod()) || !isWebhookPath;
     }

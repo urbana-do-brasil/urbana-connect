@@ -147,6 +147,21 @@ class MetaWebhookSignatureFilterTest {
         assertThat(called).isFalse();
     }
 
+    @Test
+    void postPathParameterCannotBypassTheSignatureFilter() throws Exception {
+        MetaWebhookSignatureFilter filter = new MetaWebhookSignatureFilter(true, APP_SECRET);
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/webhook;jsessionid=abc");
+        request.setContentType("application/json");
+        request.setContent(BODY.getBytes(StandardCharsets.UTF_8));
+        AtomicBoolean called = new AtomicBoolean();
+
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        filter.doFilter(request, response, chain(called, new AtomicReference<>()));
+
+        assertThat(response.getStatus()).isEqualTo(403);
+        assertThat(called).isFalse();
+    }
+
     private static MockHttpServletRequest post(String body) {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/webhook");
         request.setContentType("application/json");
