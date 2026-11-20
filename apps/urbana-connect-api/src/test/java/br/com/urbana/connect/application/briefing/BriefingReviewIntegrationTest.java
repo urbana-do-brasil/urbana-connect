@@ -1,6 +1,8 @@
 package br.com.urbana.connect.application.briefing;
 
 import br.com.urbana.connect.application.conversation.ConversationFlowService;
+import br.com.urbana.connect.domain.briefing.model.BriefingAttachment;
+import br.com.urbana.connect.domain.briefing.port.out.BriefingAttachmentGateway;
 import br.com.urbana.connect.domain.conversation.port.out.WhatsAppMessageGateway;
 import br.com.urbana.connect.domain.payment.model.AsaasPixCharge;
 import br.com.urbana.connect.domain.payment.model.JointCharge;
@@ -9,6 +11,7 @@ import br.com.urbana.connect.domain.payment.model.PaymentCharge;
 import br.com.urbana.connect.domain.payment.port.out.JointChargeGateway;
 import br.com.urbana.connect.domain.payment.port.out.PaymentChargeGateway;
 import br.com.urbana.connect.domain.reception.port.out.ChannelAddressGateway;
+import br.com.urbana.connect.infrastructure.persistence.mongodb.briefing.BriefingAttachmentDocument;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.Cookie;
@@ -25,7 +28,9 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.http.MediaType;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
@@ -174,6 +179,9 @@ class BriefingReviewIntegrationTest {
     private ChannelAddressGateway addresses;
 
     @Autowired
+    private BriefingAttachmentGateway briefingAttachments;
+
+    @Autowired
     private MutableClock clock;
 
     @Autowired
@@ -289,6 +297,9 @@ class BriefingReviewIntegrationTest {
                         .file(new MockMultipartFile("file", "outra.jpg", "image/jpeg", jpeg()))
                         .param("kind", "PHOTO")
                         .cookie(browser))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("BRIEFING_LOCKED"));
+        replaceFile(token, browser, fileId, "outra.jpg", "image/jpeg", jpeg())
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.error").value("BRIEFING_LOCKED"));
 
@@ -784,6 +795,208 @@ class BriefingReviewIntegrationTest {
                 .andExpect(jsonPath("$.items[0].revision").value(2));
     }
 
+    @Test
+    void replacesRequestedVideoWhenQuotaIsFullAndRemovesAccessToTheOldContent() throws Exception {
+        String token = "replace-video-token";
+        releasedCharge("poc:ana", "unit-replace-video", token);
+        Cookie browser = verifiedBrowser(token);
+        saveDraft(token, browser, "Sala", 3, 4, "segredo do cliente");
+        String photoId = upload(token, browser, "PHOTO", "sala.jpg", "image/jpeg", jpeg())
+                .get("id").asText();
+        byte[] oldVideo = mp4();
+        String videoId = upload(token, browser, "VIDEO", "sala.mp4", "video/mp4", oldVideo)
+                .get("id").asText();
+        String briefingId = submit(token, browser)
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString()
+                .transform(this::briefingId);
+
+        reviewWithFields(briefingId, "CHANGES_REQUESTED",
+                List.of("O vídeo está tremido; envie outro."), List.of("VIDEO"))
+                .andExpect(status().isOk());
+
+        // A replacement obeys the same per-kind size limit as an upload and
+        // leaves the old content untouched when rejected.
+        replaceFile(token, browser, videoId, "grande.mp4", "video/mp4", mp4Bytes(5000))
+                .andExpect(status().isPayloadTooLarge())
+                .andExpect(jsonPath("$.error").value("FILE_TOO_LARGE"));
+        mvc.perform(get(briefingPath(token) + "/api/files/" + videoId).cookie(browser))
+                .andExpect(status().isOk())
+                .andExpect(content().bytes(oldVideo));
+
+        long storedBefore = storedFileCount();
+        byte[] replacement = mp4Replacement();
+        replaceFile(token, browser, videoId, "sala-corrigido.mp4", "video/mp4", replacement)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(videoId))
+                .andExpect(jsonPath("$.kind").value("VIDEO"))
+                .andExpect(jsonPath("$.contentType").value("video/mp4"))
+                .andExpect(jsonPath("$.size").value(replacement.length));
+
+        // The slot remains the requested video; the old bytes are no longer
+        // served and the superseded private object was removed.
+        mvc.perform(get(briefingPath(token) + "/api/files/" + videoId).cookie(browser))
+                .andExpect(status().isOk())
+                .andExpect(content().bytes(replacement));
+        assertThat(storedFileCount()).isEqualTo(storedBefore);
+
+        // The photo was not requested and remains byte-for-byte immutable.
+        mvc.perform(get(briefingPath(token) + "/api/files/" + photoId).cookie(browser))
+                .andExpect(status().isOk())
+                .andExpect(content().bytes(jpeg()));
+        replaceFile(token, browser, photoId, "outra.jpg", "image/jpeg", jpeg())
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("BRIEFING_FIELD_NOT_REQUESTED"))
+                .andExpect(jsonPath("$.fields[0]").value("PHOTOS"));
+        mvc.perform(get(briefingPath(token) + "/api/session").cookie(browser))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CHANGES_REQUESTED"))
+                .andExpect(jsonPath("$.attachments.length()").value(2))
+                .andExpect(jsonPath("$.attachments[1].id").value(videoId))
+                .andExpect(jsonPath("$.attachments[1].size").value(replacement.length));
+
+        submit(token, browser)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("AWAITING_REVIEW"))
+                .andExpect(jsonPath("$.revision").value(2))
+                .andExpect(jsonPath("$.readyForScheduling").value(false));
+        assertThat(internalEmails()).hasSize(2);
+    }
+
+    @Test
+    void replacementRejectsCrossUnitFilesUnrequestedTypesAndWrongContent() throws Exception {
+        String firstToken = "replace-unit-a";
+        String secondToken = "replace-unit-b";
+        releasedCharge("poc:ana", "unit-replace-a", firstToken);
+        releasedCharge("poc:ana", "unit-replace-b", secondToken);
+        Cookie firstBrowser = verifiedBrowser(firstToken);
+        Cookie secondBrowser = verifiedBrowser(secondToken);
+
+        saveDraft(firstToken, firstBrowser, "Sala", 3, 4, null);
+        String photoId = upload(firstToken, firstBrowser, "PHOTO", "sala.jpg", "image/jpeg", jpeg())
+                .get("id").asText();
+        byte[] video = mp4();
+        String videoId = upload(firstToken, firstBrowser, "VIDEO", "sala.mp4", "video/mp4", video)
+                .get("id").asText();
+        String briefingId = submit(firstToken, firstBrowser)
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString()
+                .transform(this::briefingId);
+        reviewWithFields(briefingId, "CHANGES_REQUESTED",
+                List.of("Troque a foto da parede."), List.of("PHOTOS"))
+                .andExpect(status().isOk());
+
+        // The same file identifier is not found through another unit's
+        // authorized session, even before its own state is considered.
+        replaceFile(secondToken, secondBrowser, photoId, "tentativa.jpg", "image/jpeg", jpeg())
+                .andExpect(status().isNotFound());
+        replaceFile(secondToken, secondBrowser, videoId, "tentativa.mp4", "video/mp4", mp4())
+                .andExpect(status().isNotFound());
+
+        replaceFile(firstToken, firstBrowser, videoId, "tentativa.mp4", "video/mp4", mp4())
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("BRIEFING_FIELD_NOT_REQUESTED"))
+                .andExpect(jsonPath("$.fields[0]").value("VIDEO"));
+        replaceFile(firstToken, firstBrowser, photoId, "tentativa.mp4", "video/mp4", mp4())
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(jsonPath("$.error").value("UNSUPPORTED_FILE_TYPE"));
+
+        mvc.perform(get(briefingPath(firstToken) + "/api/files/" + photoId).cookie(firstBrowser))
+                .andExpect(status().isOk())
+                .andExpect(content().bytes(jpeg()));
+        mvc.perform(get(briefingPath(firstToken) + "/api/files/" + videoId).cookie(firstBrowser))
+                .andExpect(status().isOk())
+                .andExpect(content().bytes(video));
+        mvc.perform(get(briefingPath(secondToken) + "/api/session").cookie(secondBrowser))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("DRAFT"));
+    }
+
+    @Test
+    void attachmentReplacementUsesCompareAndSetVersion() throws Exception {
+        String token = "replace-cas-token";
+        releasedCharge("poc:ana", "unit-replace-cas", token);
+        Cookie browser = verifiedBrowser(token);
+        saveDraft(token, browser, "Sala", 3, 4, null);
+        String photoId = upload(token, browser, "PHOTO", "sala.jpg", "image/jpeg", jpeg())
+                .get("id").asText();
+        // Attachments created before T06 have no version field; they behave as
+        // version zero and remain replaceable after an authorized correction.
+        mongoTemplate.updateFirst(Query.query(Criteria.where("_id").is(photoId)),
+                new Update().unset("version"), BriefingAttachmentDocument.class);
+        var current = briefingAttachments.findById(photoId).orElseThrow();
+        assertThat(current.version()).isZero();
+
+        var first = new BriefingAttachment(
+                current.id(), current.briefingId(), current.kind(), "replacement-one.jpg",
+                "image/jpeg", 2, current.createdAt(), current.version());
+        var second = new BriefingAttachment(
+                current.id(), current.briefingId(), current.kind(), "replacement-two.jpg",
+                "image/jpeg", 3, current.createdAt(), current.version());
+
+        assertThat(briefingAttachments.replace(current.id(), current.version(),
+                current.storageKey(), first)).hasValueSatisfying(replaced -> {
+                    assertThat(replaced.storageKey()).isEqualTo("replacement-one.jpg");
+                    assertThat(replaced.version()).isEqualTo(current.version() + 1);
+                });
+        assertThat(briefingAttachments.replace(current.id(), current.version(),
+                current.storageKey(), second)).isEmpty();
+        assertThat(briefingAttachments.findById(photoId).orElseThrow().storageKey())
+                .isEqualTo("replacement-one.jpg");
+    }
+
+    @Test
+    void concurrentReplacementsKeepOneCompleteCandidateAndCleanTheLosers() throws Exception {
+        String token = "replace-race-token";
+        releasedCharge("poc:ana", "unit-replace-race", token);
+        Cookie browser = verifiedBrowser(token);
+        saveDraft(token, browser, "Sala", 3, 4, null);
+        upload(token, browser, "PHOTO", "sala.jpg", "image/jpeg", jpeg());
+        String videoId = upload(token, browser, "VIDEO", "sala.mp4", "video/mp4", mp4())
+                .get("id").asText();
+        String briefingId = submit(token, browser)
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString()
+                .transform(this::briefingId);
+        reviewWithFields(briefingId, "CHANGES_REQUESTED",
+                List.of("O vídeo está tremido."), List.of("VIDEO"))
+                .andExpect(status().isOk());
+
+        long storedBefore = storedFileCount();
+        List<byte[]> candidates = List.of(
+                mp4Replacement(), mp4Replacement((byte) 1), mp4Replacement((byte) 2),
+                mp4Replacement((byte) 3), mp4Replacement((byte) 4), mp4Replacement((byte) 5));
+        ExecutorService pool = Executors.newFixedThreadPool(6);
+        List<MvcResult> results = new ArrayList<>();
+        try {
+            List<Callable<MvcResult>> calls = new ArrayList<>();
+            for (byte[] candidate : candidates) {
+                calls.add(() -> replaceFile(token, browser, videoId, "candidato.mp4",
+                        "video/mp4", candidate).andReturn());
+            }
+            for (Future<MvcResult> result : pool.invokeAll(calls)) {
+                results.add(result.get());
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+
+        assertThat(results).allSatisfy(result -> assertThat(result.getResponse().getStatus())
+                .isIn(200, 409));
+        assertThat(results).filteredOn(result -> result.getResponse().getStatus() == 200)
+                .isNotEmpty();
+        assertThat(results).filteredOn(result -> result.getResponse().getStatus() == 409)
+                .allSatisfy(result -> assertThat(result.getResponse().getContentAsString())
+                        .contains("BRIEFING_FILE_CHANGED"));
+
+        byte[] persisted = mvc.perform(get(briefingPath(token) + "/api/files/" + videoId)
+                        .cookie(browser))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+        assertThat(candidates).anySatisfy(candidate -> assertThat(persisted).isEqualTo(candidate));
+        assertThat(storedFileCount()).isEqualTo(storedBefore);
+    }
+
     private ResultActions submit(String token, Cookie browser) throws Exception {
         return mvc.perform(post(briefingPath(token) + "/api/submission").cookie(browser));
     }
@@ -906,6 +1119,24 @@ class BriefingReviewIntegrationTest {
         return "sha256=" + HexFormat.of().formatHex(mac.doFinal(body));
     }
 
+    private ResultActions replaceFile(String token, Cookie browser, String fileId, String filename,
+                                      String contentType, byte[] bytes) throws Exception {
+        var request = multipart(briefingPath(token) + "/api/files/" + fileId)
+                .file(new MockMultipartFile("file", filename, contentType, bytes))
+                .cookie(browser);
+        request.with(servletRequest -> {
+            servletRequest.setMethod("PUT");
+            return servletRequest;
+        });
+        return mvc.perform(request);
+    }
+
+    private long storedFileCount() throws IOException {
+        try (var paths = Files.list(STORAGE)) {
+            return paths.filter(Files::isRegularFile).count();
+        }
+    }
+
     private JsonNode upload(String token, Cookie browser, String kind, String filename,
                             String contentType, byte[] bytes) throws Exception {
         MvcResult result = mvc.perform(multipart(briefingPath(token) + "/api/files")
@@ -962,6 +1193,30 @@ class BriefingReviewIntegrationTest {
 
     private static byte[] mp4() {
         return new byte[]{0x00, 0x00, 0x00, 0x18, 'f', 't', 'y', 'p', 'm', 'p', '4', '2'};
+    }
+
+    private static byte[] mp4Replacement() {
+        return mp4Replacement((byte) 0);
+    }
+
+    private static byte[] mp4Replacement(byte marker) {
+        byte[] bytes = mp4Bytes(16);
+        bytes[12] = marker;
+        return bytes;
+    }
+
+    private static byte[] mp4Bytes(int size) {
+        byte[] bytes = new byte[Math.max(size, 12)];
+        bytes[3] = 0x18;
+        bytes[4] = 'f';
+        bytes[5] = 't';
+        bytes[6] = 'y';
+        bytes[7] = 'p';
+        bytes[8] = 'm';
+        bytes[9] = 'p';
+        bytes[10] = '4';
+        bytes[11] = '2';
+        return bytes;
     }
 
     private static String sha256(String value) {

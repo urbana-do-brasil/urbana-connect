@@ -34,8 +34,9 @@ HTML/CSS/JS reais do briefing privado em `/briefing-assets` e simula as APIs.
 Ele valida o layout móvel, o rascunho retomado pelo mesmo link, o envio
 deliberado para revisão, o bloqueio por material obrigatório ausente, o estado
 de link encaminhado sem formulário e a correção somente dos itens liberados
-pela arquiteta, incluindo vídeo quando pedido. A autorização real de pagamento,
-WhatsApp, sessão, e-mail e arquivos é coberta pelos testes de integração da API.
+pela arquiteta, incluindo vídeo quando pedido e a substituição de um arquivo
+específico mesmo com a cota cheia. A autorização real de pagamento, WhatsApp,
+sessão, e-mail e arquivos é coberta pelos testes de integração da API.
 
 ## Painel da arquiteta
 
