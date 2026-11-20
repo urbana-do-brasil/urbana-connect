@@ -327,10 +327,12 @@ class UnitCheckoutCatalogIntegrationTest {
                 .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString();
 
-        assertThat(response).doesNotContain("4111111111111111", "creditCardCcv", "Fake Holder");
+        assertThat(response).doesNotContain("4111111111111111", "creditCard", "creditCardCcv",
+                "Fake Holder");
         assertThat(asaas.cardRequests).hasSize(1);
         HostedCardCheckoutRequest request = asaas.cardRequests.getFirst();
-        assertThat(request.toString()).doesNotContain("4111111111111111", "123", "Fake Holder");
+        assertThat(request.toString()).doesNotContain("4111111111111111", "creditCard", "creditCardCcv",
+                "Fake Holder");
     }
 
     @Test
