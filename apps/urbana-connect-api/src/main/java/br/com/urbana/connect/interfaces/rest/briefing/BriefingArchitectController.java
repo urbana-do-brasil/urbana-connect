@@ -74,7 +74,7 @@ public class BriefingArchitectController {
             throw BriefingException.invalidReview("review body is required");
         }
         BriefingDraftService.ReviewResult result = service.review(principal, briefingId,
-                request.decision(), request.missingItems());
+                request.decision(), request.missingItems(), request.correctionFields());
         return ok(StateResponse.from(briefingId, result.state(), result.duplicate()));
     }
 
@@ -113,19 +113,20 @@ public class BriefingArchitectController {
         }
     }
 
-    public record ReviewRequest(String decision, List<String> missingItems) {
+    public record ReviewRequest(String decision, List<String> missingItems,
+                                List<String> correctionFields) {
     }
 
     public record StateResponse(String briefingId, String serviceType, String serviceName, String status,
                                 Instant submittedAt, Instant reviewedAt, String reviewedBy,
-                                List<String> missingItems, long revision, boolean readyForScheduling,
-                                boolean duplicate, DraftResponse draft,
+                                List<String> missingItems, List<String> correctionFields, long revision,
+                                boolean readyForScheduling, boolean duplicate, DraftResponse draft,
                                 List<AttachmentResponse> attachments, RequirementsResponse requirements) {
         static StateResponse from(String briefingId, BriefingDraftService.StateView view, boolean duplicate) {
             BriefingDraft draft = view.draft();
             return new StateResponse(briefingId, draft.serviceType(), view.serviceName(), draft.status(),
                     draft.submittedAt(), draft.reviewedAt(), draft.reviewedBy(), draft.missingItems(),
-                    draft.revision(), draft.isReadyForScheduling(), duplicate,
+                    draft.correctionFields(), draft.revision(), draft.isReadyForScheduling(), duplicate,
                     new DraftResponse(draft.environmentName(), draft.widthMeters(), draft.lengthMeters(),
                             draft.ceilingMeters(), draft.notes(), draft.updatedAt()),
                     view.attachments().stream().map(attachment -> AttachmentResponse.from(briefingId, attachment))

@@ -24,6 +24,7 @@ public class BriefingApiExceptionHandler {
             case PAYMENT_NOT_RELEASED -> HttpStatus.LOCKED;
             case VERIFICATION_UNAVAILABLE, STORAGE_UNAVAILABLE -> HttpStatus.SERVICE_UNAVAILABLE;
             case FORM_NOT_AVAILABLE, ATTACHMENT_LIMIT_REACHED, BRIEFING_INCOMPLETE, BRIEFING_LOCKED,
+                 BRIEFING_FIELD_NOT_REQUESTED, BRIEFING_CORRECTION_NOT_AVAILABLE,
                  REVIEW_NOT_PENDING, REVIEW_ALREADY_DECIDED -> HttpStatus.CONFLICT;
             case INVALID, INVALID_REVIEW -> HttpStatus.BAD_REQUEST;
             case UNSUPPORTED_FILE_TYPE -> HttpStatus.UNSUPPORTED_MEDIA_TYPE;
@@ -39,7 +40,8 @@ public class BriefingApiExceptionHandler {
         body.put("error", failure.code() == BriefingException.Code.ACCESS_REQUIRED
                 ? "WHATSAPP_VERIFICATION_REQUIRED" : failure.code().name());
         if (!failure.details().isEmpty()) {
-            body.put("missingItems", failure.details());
+            body.put(failure.code() == BriefingException.Code.BRIEFING_FIELD_NOT_REQUESTED
+                    ? "fields" : "missingItems", failure.details());
         }
         return response.body(body);
     }

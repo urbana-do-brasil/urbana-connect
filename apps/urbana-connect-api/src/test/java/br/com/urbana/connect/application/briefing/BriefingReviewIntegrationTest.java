@@ -108,6 +108,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "urbana.briefing.review-base-url=https://painel.urbana.test",
         "urbana.briefing.review-notifications.enabled=true",
         "urbana.briefing.review-notifications.recipient=arquiteta@example.test",
+        "urbana.briefing.correction-notifications.mode=simulated",
         "operator.panel.api-token=operator-secret-not-for-briefing"
 })
 @AutoConfigureMockMvc
@@ -175,6 +176,9 @@ class BriefingReviewIntegrationTest {
     @Autowired
     private MutableClock clock;
 
+    @Autowired
+    private LocalSimulatedBriefingCorrectionNotifier correctionNotifier;
+
     @MockitoBean
     private JavaMailSender mailSender;
 
@@ -192,6 +196,7 @@ class BriefingReviewIntegrationTest {
         }
         clock.set(START);
         ((MemoryAddresses) addresses).clear();
+        correctionNotifier.clear();
         clearInvocations(mailSender);
     }
 
@@ -469,6 +474,13 @@ class BriefingReviewIntegrationTest {
         review(briefingId, "UNKNOWN", List.of("Foto"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value("INVALID_REVIEW"));
+        reviewWithFields(briefingId, "APPROVED", List.of(), List.of("PHOTOS"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("INVALID_REVIEW"));
+        reviewWithFields(briefingId, "CHANGES_REQUESTED", List.of("Foto"),
+                List.of("NOT_A_FIELD"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("INVALID_REVIEW"));
 
         mvc.perform(get("/api/briefing/architect/" + briefingId)
                         .header("Authorization", "Bearer " + ARCHITECT_TOKEN))
@@ -512,6 +524,266 @@ class BriefingReviewIntegrationTest {
                 .andExpect(jsonPath("$.items[0].revision").value(1));
     }
 
+    @Test
+    void correctionUnlocksOnlyRequestedFieldsAndResubmissionReturnsToReviewOnce() throws Exception {
+        String token = "correction-measure-token";
+        releasedCharge("poc:ana", "unit-correction-measure", token);
+        Cookie browser = verifiedBrowser(token);
+        saveDraft(token, browser, "Sala", 3.5, 4.2, "segredo do cliente: parede azul");
+        String photoId = upload(token, browser, "PHOTO", "foto-sala.jpg", "image/jpeg", jpeg())
+                .get("id").asText();
+        String briefingId = submit(token, browser)
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString()
+                .transform(this::briefingId);
+
+        reviewWithFields(briefingId, "CHANGES_REQUESTED",
+                List.of("Confirme a largura da parede."), List.of("MEASUREMENTS"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CHANGES_REQUESTED"))
+                .andExpect(jsonPath("$.correctionFields[0]").value("MEASUREMENTS"))
+                .andExpect(jsonPath("$.readyForScheduling").value(false));
+
+        assertThat(correctionNotifier.notices()).singleElement().satisfies(notice -> {
+            assertThat(notice.briefingId()).isEqualTo(briefingId);
+            assertThat(notice.revision()).isEqualTo(1);
+            assertThat(notice.correctionFields()).containsExactly("MEASUREMENTS");
+            assertThat(notice.requestedAt()).isEqualTo(START);
+            assertThat(notice.toString())
+                    .doesNotContain(CUSTOMER_PHONE, token, "Sala", "segredo do cliente",
+                            "3.5", "4.2", photoId, "foto-sala.jpg");
+        });
+        assertThat(internalEmails()).hasSize(1);
+
+        // Repeating the exact same decision is idempotent and does not emit a
+        // second correction guidance notice.
+        reviewWithFields(briefingId, "CHANGES_REQUESTED",
+                List.of("Confirme a largura da parede."), List.of("MEASUREMENTS"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.duplicate").value(true))
+                .andExpect(jsonPath("$.status").value("CHANGES_REQUESTED"));
+        assertThat(correctionNotifier.notices()).hasSize(1);
+
+        mvc.perform(get(briefingPath(token) + "/api/session").cookie(browser))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CHANGES_REQUESTED"))
+                .andExpect(jsonPath("$.correctionFields[0]").value("MEASUREMENTS"))
+                .andExpect(jsonPath("$.missingItems[0]").value("Confirme a largura da parede."))
+                .andExpect(jsonPath("$.readyForScheduling").value(false));
+
+        // A field the architect did not request stays byte-for-byte immutable.
+        saveDraftAttempt(token, browser, "Sala", 3.5, 4.2, "outra observação")
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("BRIEFING_FIELD_NOT_REQUESTED"))
+                .andExpect(jsonPath("$.fields[0]").value("notes"));
+        saveDraftAttempt(token, browser, "Cozinha", 3.5, 4.2, "segredo do cliente: parede azul")
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("BRIEFING_FIELD_NOT_REQUESTED"))
+                .andExpect(jsonPath("$.fields[0]").value("environmentName"));
+        mvc.perform(get(briefingPath(token) + "/api/session").cookie(browser))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.draft.environmentName").value("Sala"))
+                .andExpect(jsonPath("$.draft.notes").value("segredo do cliente: parede azul"))
+                .andExpect(jsonPath("$.draft.widthMeters").value(3.5));
+
+        // Attachments that were not requested remain the same; no silent
+        // replacement or deletion is exposed by this slice.
+        mvc.perform(multipart(briefingPath(token) + "/api/files")
+                        .file(new MockMultipartFile("file", "outra.jpg", "image/jpeg", jpeg()))
+                        .param("kind", "PHOTO")
+                        .cookie(browser))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("BRIEFING_FIELD_NOT_REQUESTED"))
+                .andExpect(jsonPath("$.fields[0]").value("PHOTOS"));
+
+        saveDraftAttempt(token, browser, "Sala", 3.6, 4.2, "segredo do cliente: parede azul")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CHANGES_REQUESTED"))
+                .andExpect(jsonPath("$.draft.widthMeters").value(3.6))
+                .andExpect(jsonPath("$.draft.notes").value("segredo do cliente: parede azul"))
+                .andExpect(jsonPath("$.attachments[0].id").value(photoId))
+                .andExpect(jsonPath("$.readyForScheduling").value(false));
+
+        submit(token, browser)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("AWAITING_REVIEW"))
+                .andExpect(jsonPath("$.revision").value(2))
+                .andExpect(jsonPath("$.submittedAt").isNotEmpty())
+                .andExpect(jsonPath("$.reviewedAt").isEmpty())
+                .andExpect(jsonPath("$.missingItems").isEmpty())
+                .andExpect(jsonPath("$.correctionFields").isEmpty())
+                .andExpect(jsonPath("$.readyForScheduling").value(false));
+
+        // One new internal notice for the new revision, still without any
+        // customer answer, measure, file or customer token.
+        List<SimpleMailMessage> emails = internalEmails();
+        assertThat(emails).hasSize(2);
+        assertThat(emails.get(1).getText())
+                .contains("https://painel.urbana.test/painel/revisao?briefingId=" + briefingId,
+                        "Decor Interiores")
+                .doesNotContain(CUSTOMER_PHONE, token, "Sala", "segredo do cliente",
+                        "3.5", "3.6", "4.2", photoId, "foto-sala.jpg");
+
+        submit(token, browser)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("AWAITING_REVIEW"))
+                .andExpect(jsonPath("$.revision").value(2));
+        assertThat(internalEmails()).hasSize(2);
+
+        // The corrected unit is still not schedulable until a new human
+        // approval; the previous approval was never reused.
+        review(briefingId, "APPROVED", List.of())
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.revision").value(2))
+                .andExpect(jsonPath("$.readyForScheduling").value(true));
+        mvc.perform(get(briefingPath(token) + "/api/session").cookie(browser))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("APPROVED"))
+                .andExpect(jsonPath("$.readyForScheduling").value(true));
+        assertThat(correctionNotifier.notices()).hasSize(1);
+    }
+
+    @Test
+    void requestedVideoCanBeAddedDuringCorrectionAndIsRequiredBeforeResubmission() throws Exception {
+        String token = "correction-video-token";
+        releasedCharge("poc:ana", "unit-correction-video", token);
+        Cookie browser = verifiedBrowser(token);
+        saveDraft(token, browser, "Sala", 3, 4, null);
+        String photoId = upload(token, browser, "PHOTO", "sala.jpg", "image/jpeg", jpeg())
+                .get("id").asText();
+        String briefingId = submit(token, browser)
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString()
+                .transform(this::briefingId);
+
+        reviewWithFields(briefingId, "CHANGES_REQUESTED",
+                List.of("Envie um vídeo curto mostrando a janela."), List.of("VIDEO"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.correctionFields[0]").value("VIDEO"));
+
+        submit(token, browser)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("BRIEFING_INCOMPLETE"))
+                .andExpect(jsonPath("$.missingItems[0]").value("VIDEO"));
+        mvc.perform(get(briefingPath(token) + "/api/session").cookie(browser))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CHANGES_REQUESTED"))
+                .andExpect(jsonPath("$.revision").value(1));
+
+        mvc.perform(multipart(briefingPath(token) + "/api/files")
+                        .file(new MockMultipartFile("file", "outra.jpg", "image/jpeg", jpeg()))
+                        .param("kind", "PHOTO")
+                        .cookie(browser))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("BRIEFING_FIELD_NOT_REQUESTED"));
+
+        String videoId = upload(token, browser, "VIDEO", "sala.mp4", "video/mp4", mp4())
+                .get("id").asText();
+        submit(token, browser)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("AWAITING_REVIEW"))
+                .andExpect(jsonPath("$.revision").value(2))
+                .andExpect(jsonPath("$.attachments[0].id").value(photoId))
+                .andExpect(jsonPath("$.attachments[1].id").value(videoId))
+                .andExpect(jsonPath("$.attachments[1].kind").value("VIDEO"))
+                .andExpect(jsonPath("$.readyForScheduling").value(false));
+
+        mvc.perform(get(briefingPath(token) + "/api/files/" + photoId).cookie(browser))
+                .andExpect(status().isOk())
+                .andExpect(content().bytes(jpeg()));
+        mvc.perform(get("/api/briefing/architect/" + briefingId)
+                        .header("Authorization", "Bearer " + ARCHITECT_TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.correctionFields").isEmpty())
+                .andExpect(jsonPath("$.attachments[1].kind").value("VIDEO"));
+        assertThat(internalEmails()).hasSize(2);
+        assertThat(correctionNotifier.notices()).hasSize(1);
+    }
+
+    @Test
+    void freeTextCorrectionWithoutReleasedFieldsFailsClosed() throws Exception {
+        String token = "correction-legacy-token";
+        releasedCharge("poc:ana", "unit-correction-legacy", token);
+        Cookie browser = verifiedBrowser(token);
+        saveDraft(token, browser, "Sala", 3, 4, null);
+        upload(token, browser, "PHOTO", "sala.jpg", "image/jpeg", jpeg());
+        String briefingId = submit(token, browser)
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString()
+                .transform(this::briefingId);
+
+        // The free-text guidance accepted by T05 is preserved for
+        // compatibility, but it cannot safely constrain a field by itself.
+        review(briefingId, "CHANGES_REQUESTED", List.of("Falta uma foto da parede oposta."))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CHANGES_REQUESTED"))
+                .andExpect(jsonPath("$.missingItems[0]").value("Falta uma foto da parede oposta."))
+                .andExpect(jsonPath("$.correctionFields").isEmpty());
+
+        mvc.perform(get(briefingPath(token) + "/api/session").cookie(browser))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.correctionFields").isEmpty());
+
+        saveDraftAttempt(token, browser, "Sala", 3.1, 4, null)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("BRIEFING_CORRECTION_NOT_AVAILABLE"));
+        mvc.perform(multipart(briefingPath(token) + "/api/files")
+                        .file(new MockMultipartFile("file", "outra.jpg", "image/jpeg", jpeg()))
+                        .param("kind", "PHOTO")
+                        .cookie(browser))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("BRIEFING_CORRECTION_NOT_AVAILABLE"));
+        submit(token, browser)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("BRIEFING_CORRECTION_NOT_AVAILABLE"));
+
+        assertThat(correctionNotifier.notices()).isEmpty();
+        assertThat(internalEmails()).hasSize(1);
+    }
+
+    @Test
+    void concurrentCorrectionResubmissionsNotifyOnlyOnceForTheNewRevision() throws Exception {
+        String token = "correction-race-token";
+        releasedCharge("poc:ana", "unit-correction-race", token);
+        Cookie browser = verifiedBrowser(token);
+        saveDraft(token, browser, "Sala", 3, 4, null);
+        upload(token, browser, "PHOTO", "sala.jpg", "image/jpeg", jpeg());
+        String briefingId = submit(token, browser)
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString()
+                .transform(this::briefingId);
+        reviewWithFields(briefingId, "CHANGES_REQUESTED",
+                List.of("Confirme as medidas."), List.of("MEASUREMENTS"))
+                .andExpect(status().isOk());
+
+        ExecutorService pool = Executors.newFixedThreadPool(6);
+        try {
+            List<Callable<Integer>> calls = new ArrayList<>();
+            for (int index = 0; index < 6; index++) {
+                calls.add(() -> submit(token, browser).andReturn().getResponse().getStatus());
+            }
+            List<Future<Integer>> results = pool.invokeAll(calls);
+            for (Future<Integer> result : results) {
+                assertThat(result.get()).isEqualTo(200);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+
+        assertThat(internalEmails()).hasSize(2);
+        assertThat(correctionNotifier.notices()).hasSize(1);
+        mvc.perform(get(briefingPath(token) + "/api/session").cookie(browser))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("AWAITING_REVIEW"))
+                .andExpect(jsonPath("$.revision").value(2))
+                .andExpect(jsonPath("$.correctionFields").isEmpty());
+        mvc.perform(get("/api/briefing/architect/queue")
+                        .header("Authorization", "Bearer " + ARCHITECT_TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.waitingCount").value(1))
+                .andExpect(jsonPath("$.items[0].revision").value(2));
+    }
+
     private ResultActions submit(String token, Cookie browser) throws Exception {
         return mvc.perform(post(briefingPath(token) + "/api/submission").cookie(browser));
     }
@@ -527,6 +799,18 @@ class BriefingReviewIntegrationTest {
                 "decision", decision, "missingItems", missingItems));
         return mvc.perform(post("/api/briefing/architect/" + briefingId + "/review")
                 .header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body));
+    }
+
+    private ResultActions reviewWithFields(String briefingId, String decision,
+                                           List<String> missingItems,
+                                           List<String> correctionFields) throws Exception {
+        String body = objectMapper.writeValueAsString(Map.of(
+                "decision", decision, "missingItems", missingItems,
+                "correctionFields", correctionFields));
+        return mvc.perform(post("/api/briefing/architect/" + briefingId + "/review")
+                .header("Authorization", "Bearer " + ARCHITECT_TOKEN)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(body));
     }
@@ -547,6 +831,13 @@ class BriefingReviewIntegrationTest {
 
     private void saveDraft(String token, Cookie browser, String environment, Number width,
                            Number length, String notes) throws Exception {
+        saveDraftAttempt(token, browser, environment, width, length, notes)
+                .andExpect(status().isOk());
+    }
+
+    private ResultActions saveDraftAttempt(String token, Cookie browser, String environment,
+                                           Number width, Number length, String notes)
+            throws Exception {
         StringBuilder body = new StringBuilder("{");
         body.append("\"environmentName\":\"").append(environment).append("\",")
                 .append("\"widthMeters\":").append(width).append(",")
@@ -555,11 +846,10 @@ class BriefingReviewIntegrationTest {
             body.append(",\"notes\":\"").append(notes).append("\"");
         }
         body.append("}");
-        mvc.perform(put(briefingPath(token) + "/api/draft")
-                        .cookie(browser)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(body.toString()))
-                .andExpect(status().isOk());
+        return mvc.perform(put(briefingPath(token) + "/api/draft")
+                .cookie(browser)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body.toString()));
     }
 
     private Cookie verifiedBrowser(String token) throws Exception {
@@ -668,6 +958,10 @@ class BriefingReviewIntegrationTest {
     private static byte[] jpeg() {
         return new byte[]{(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0x00, 0x10, 'J', 'F', 'I',
                 'F', 0x00, 0x01};
+    }
+
+    private static byte[] mp4() {
+        return new byte[]{0x00, 0x00, 0x00, 0x18, 'f', 't', 'y', 'p', 'm', 'p', '4', '2'};
     }
 
     private static String sha256(String value) {

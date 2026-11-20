@@ -25,6 +25,7 @@ function briefing(status: Decision = 'AWAITING_REVIEW', missingItems: string[] =
     reviewedAt: status === 'AWAITING_REVIEW' ? null : '2026-11-19T12:05:00Z',
     reviewedBy: status === 'AWAITING_REVIEW' ? null : 'arch-demo',
     missingItems,
+    correctionFields: [] as string[],
     revision: 1,
     readyForScheduling: status === 'APPROVED',
     duplicate: false,
@@ -125,6 +126,7 @@ test.describe('revisão de briefing pela arquiteta', () => {
 
   test('registra os itens pendentes sem aprovar a unidade', async ({ page }) => {
     let missing: string[] = [];
+    let released: string[] = [];
 
     await reviewPanel(page, async (route) => {
       const request = route.request();
@@ -137,14 +139,21 @@ test.describe('revisão de briefing pela arquiteta', () => {
         return;
       }
       if (request.method() === 'GET' && path.endsWith('/briefing-1')) {
-        await fulfilJson(route, 200, briefing(missing.length === 0 ? 'AWAITING_REVIEW' : 'CHANGES_REQUESTED', missing));
+        const result = briefing(missing.length === 0 ? 'AWAITING_REVIEW' : 'CHANGES_REQUESTED', missing);
+        await fulfilJson(route, 200, { ...result, correctionFields: released });
         return;
       }
       if (request.method() === 'POST' && path.endsWith('/review')) {
-        const body = request.postDataJSON() as { decision: string; missingItems: string[] };
+        const body = request.postDataJSON() as {
+          decision: string;
+          missingItems: string[];
+          correctionFields: string[];
+        };
         expect(body.decision).toBe('CHANGES_REQUESTED');
         missing = body.missingItems;
-        await fulfilJson(route, 200, briefing('CHANGES_REQUESTED', missing));
+        released = body.correctionFields;
+        const result = briefing('CHANGES_REQUESTED', missing);
+        await fulfilJson(route, 200, { ...result, correctionFields: released });
         return;
       }
       await fulfilJson(route, 404, { error: 'NOT_FOUND' });
@@ -159,10 +168,16 @@ test.describe('revisão de briefing pela arquiteta', () => {
 
     await page.getByLabel(/itens pendentes/i).fill('Falta uma foto da parede oposta.');
     await page.getByRole('button', { name: /registrar pendências/i }).click();
+    await expect(page.getByRole('alert')).toContainText(/selecione ao menos um item editável/i);
+
+    await page.getByRole('checkbox', { name: 'Fotos' }).check();
+    await page.getByRole('checkbox', { name: 'Vídeo' }).check();
+    await page.getByRole('button', { name: /registrar pendências/i }).click();
 
     await expect(page.getByText(/Pendências registradas/)).toBeVisible();
     await expect(page.getByText('Correções solicitadas')).toBeVisible();
     await expect(page.getByText('Falta uma foto da parede oposta.')).toBeVisible();
+    await expect(page.getByText(/Campos liberados: Fotos, Vídeo/i)).toBeVisible();
     await expect(page.getByRole('button', { name: /aprovar materiais/i })).toHaveCount(0);
   });
 

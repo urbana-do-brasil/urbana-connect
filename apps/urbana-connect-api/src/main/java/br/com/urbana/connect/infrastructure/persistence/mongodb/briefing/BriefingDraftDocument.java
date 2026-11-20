@@ -33,6 +33,7 @@ public class BriefingDraftDocument {
     private Instant reviewedAt;
     private String reviewedBy;
     private List<String> missingItems;
+    private List<String> correctionFields;
     private long revision;
     private Instant createdAt;
     private Instant updatedAt;

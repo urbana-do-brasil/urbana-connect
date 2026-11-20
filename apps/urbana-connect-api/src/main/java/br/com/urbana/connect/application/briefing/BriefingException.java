@@ -18,6 +18,8 @@ public class BriefingException extends RuntimeException {
         PRINCIPAL_REQUIRED,
         BRIEFING_INCOMPLETE,
         BRIEFING_LOCKED,
+        BRIEFING_FIELD_NOT_REQUESTED,
+        BRIEFING_CORRECTION_NOT_AVAILABLE,
         REVIEW_NOT_PENDING,
         REVIEW_ALREADY_DECIDED,
         INVALID_REVIEW
@@ -104,6 +106,18 @@ public class BriefingException extends RuntimeException {
     public static BriefingException locked() {
         return new BriefingException(Code.BRIEFING_LOCKED,
                 "The briefing is locked while it is under review or already reviewed");
+    }
+
+    /** A correction may only touch fields the architect explicitly released. */
+    public static BriefingException fieldNotRequested(List<String> fields) {
+        return new BriefingException(Code.BRIEFING_FIELD_NOT_REQUESTED,
+                "Only the fields requested by the architect can be changed", fields, null);
+    }
+
+    /** Legacy free-text guidance did not name any safely editable field. */
+    public static BriefingException correctionUnavailable() {
+        return new BriefingException(Code.BRIEFING_CORRECTION_NOT_AVAILABLE,
+                "The correction cannot be edited because no field was explicitly released");
     }
 
     public static BriefingException reviewNotPending() {

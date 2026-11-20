@@ -1,5 +1,22 @@
 export type BriefingStatus = 'DRAFT' | 'AWAITING_REVIEW' | 'APPROVED' | 'CHANGES_REQUESTED';
 
+export type CorrectionField = 'ENVIRONMENT_NAME' | 'MEASUREMENTS' | 'NOTES' | 'PHOTOS' | 'VIDEO';
+
+export const CORRECTION_FIELD_OPTIONS: ReadonlyArray<{
+  value: CorrectionField;
+  label: string;
+}> = [
+  { value: 'ENVIRONMENT_NAME', label: 'Ambiente' },
+  { value: 'MEASUREMENTS', label: 'Medidas (largura, comprimento e pé-direito)' },
+  { value: 'NOTES', label: 'Observações' },
+  { value: 'PHOTOS', label: 'Fotos' },
+  { value: 'VIDEO', label: 'Vídeo' },
+];
+
+export function correctionFieldLabel(field: CorrectionField): string {
+  return CORRECTION_FIELD_OPTIONS.find((option) => option.value === field)?.label ?? field;
+}
+
 export interface ArchitectQueueItem {
   briefingId: string;
   status: BriefingStatus;
@@ -33,6 +50,7 @@ export interface ArchitectBriefing {
   reviewedAt: string | null;
   reviewedBy: string | null;
   missingItems: string[];
+  correctionFields: CorrectionField[];
   revision: number;
   readyForScheduling: boolean;
   duplicate: boolean;
@@ -59,6 +77,7 @@ export type ReviewDecision = 'APPROVED' | 'CHANGES_REQUESTED';
 export interface ArchitectApi {
   queue(): Promise<ArchitectQueue>;
   view(briefingId: string): Promise<ArchitectBriefing>;
-  review(briefingId: string, decision: ReviewDecision, missingItems?: string[]): Promise<ArchitectBriefing>;
+  review(briefingId: string, decision: ReviewDecision, missingItems?: string[],
+         correctionFields?: CorrectionField[]): Promise<ArchitectBriefing>;
   file(briefingId: string, fileId: string): Promise<Blob>;
 }

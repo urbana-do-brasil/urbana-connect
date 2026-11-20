@@ -26,6 +26,7 @@ const briefing: ArchitectBriefing = {
   reviewedAt: null,
   reviewedBy: null,
   missingItems: [],
+  correctionFields: [],
   revision: 1,
   readyForScheduling: false,
   duplicate: false,
@@ -79,11 +80,16 @@ describe('cliente de revisão da arquiteta', () => {
     });
 
     await client.review('briefing-1', 'APPROVED');
-    await client.review('briefing-1', 'CHANGES_REQUESTED', ['Falta foto da parede oposta.']);
+    await client.review('briefing-1', 'CHANGES_REQUESTED', ['Falta foto da parede oposta.'],
+      ['PHOTOS', 'VIDEO']);
 
     expect(bodies).toEqual([
-      { decision: 'APPROVED', missingItems: [] },
-      { decision: 'CHANGES_REQUESTED', missingItems: ['Falta foto da parede oposta.'] },
+      { decision: 'APPROVED', missingItems: [], correctionFields: [] },
+      {
+        decision: 'CHANGES_REQUESTED',
+        missingItems: ['Falta foto da parede oposta.'],
+        correctionFields: ['PHOTOS', 'VIDEO'],
+      },
     ]);
   });
 

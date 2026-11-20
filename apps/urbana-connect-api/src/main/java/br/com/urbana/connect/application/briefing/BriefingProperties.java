@@ -22,6 +22,7 @@ public class BriefingProperties {
     private long maxVideoBytes = 50L * 1024 * 1024;
     private String reviewBaseUrl = "http://localhost:4173";
     private ReviewNotifications reviewNotifications = new ReviewNotifications();
+    private CorrectionNotifications correctionNotifications = new CorrectionNotifications();
     private Architect architect = new Architect();
 
     public String getStorageDir() {
@@ -105,6 +106,15 @@ public class BriefingProperties {
                 ? new ReviewNotifications() : reviewNotifications;
     }
 
+    public CorrectionNotifications getCorrectionNotifications() {
+        return correctionNotifications;
+    }
+
+    public void setCorrectionNotifications(CorrectionNotifications correctionNotifications) {
+        this.correctionNotifications = correctionNotifications == null
+                ? new CorrectionNotifications() : correctionNotifications;
+    }
+
     public Architect getArchitect() {
         return architect;
     }
@@ -132,6 +142,23 @@ public class BriefingProperties {
 
         public void setRecipient(String recipient) {
             this.recipient = recipient == null ? "" : recipient;
+        }
+    }
+
+    /**
+     * Customer correction notice is disabled by default. The only implemented
+     * mode records the notice locally for demonstration; no WhatsApp or paid
+     * template is called by this slice.
+     */
+    public static class CorrectionNotifications {
+        private String mode = "disabled";
+
+        public String getMode() {
+            return mode;
+        }
+
+        public void setMode(String mode) {
+            this.mode = mode == null ? "disabled" : mode;
         }
     }
 
