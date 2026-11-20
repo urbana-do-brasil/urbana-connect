@@ -1,0 +1,150 @@
+package br.com.urbana.connect.application.briefing;
+
+import br.com.urbana.connect.application.payment.BriefingPageService;
+import br.com.urbana.connect.application.reception.CommercialPolicyService;
+import br.com.urbana.connect.domain.briefing.model.BriefingArchitectPrincipal;
+import br.com.urbana.connect.domain.briefing.port.out.BriefingAccessGateway;
+import br.com.urbana.connect.domain.briefing.port.out.BriefingAttachmentGateway;
+import br.com.urbana.connect.domain.briefing.port.out.BriefingDraftGateway;
+import br.com.urbana.connect.domain.briefing.port.out.BriefingFileStorage;
+import br.com.urbana.connect.domain.reception.port.out.ChannelAddressGateway;
+import br.com.urbana.connect.infrastructure.briefing.LocalBriefingFileStorage;
+import br.com.urbana.connect.infrastructure.persistence.mongodb.briefing.MongoBriefingAccessGateway;
+import br.com.urbana.connect.infrastructure.persistence.mongodb.briefing.MongoBriefingAttachmentGateway;
+import br.com.urbana.connect.infrastructure.persistence.mongodb.briefing.MongoBriefingDraftGateway;
+import br.com.urbana.connect.infrastructure.persistence.mongodb.briefing.SpringDataBriefingAccessChallengeRepository;
+import br.com.urbana.connect.infrastructure.persistence.mongodb.briefing.SpringDataBriefingAccessSessionRepository;
+import br.com.urbana.connect.infrastructure.persistence.mongodb.briefing.SpringDataBriefingAttachmentRepository;
+import br.com.urbana.connect.infrastructure.persistence.mongodb.briefing.SpringDataBriefingDraftRepository;
+import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.MongoChannelAddressGateway;
+import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataChannelAddressRepository;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Profile;
+import org.springframework.data.mongodb.core.MongoTemplate;
+
+import java.time.Clock;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+
+/**
+ * T04 wiring. Production architect identity is intentionally not guessed: the
+ * default authenticator denies every request. Only an explicit local simulated
+ * mode is accepted for demonstration, with a separate credential namespace.
+ */
+@Configuration(proxyBeanMethods = false)
+@Profile("!test")
+@EnableConfigurationProperties(BriefingProperties.class)
+public class BriefingConfiguration {
+
+    @Bean
+    public BriefingDraftGateway briefingDraftGateway(SpringDataBriefingDraftRepository repository) {
+        return new MongoBriefingDraftGateway(repository);
+    }
+
+    @Bean
+    public BriefingAttachmentGateway briefingAttachmentGateway(
+            SpringDataBriefingAttachmentRepository repository) {
+        return new MongoBriefingAttachmentGateway(repository);
+    }
+
+    @Bean
+    public BriefingAccessGateway briefingAccessGateway(
+            SpringDataBriefingAccessChallengeRepository challenges,
+            SpringDataBriefingAccessSessionRepository sessions,
+            MongoTemplate template) {
+        return new MongoBriefingAccessGateway(challenges, sessions, template);
+    }
+
+    @Bean
+    public BriefingFileStorage briefingFileStorage(BriefingProperties properties) {
+        return new LocalBriefingFileStorage(properties.getStorageDir());
+    }
+
+    /**
+     * The briefing must verify the real WhatsApp sender even when the Hermes
+     * POC switch is off. When Hermes is on, its configuration owns this bean;
+     * the conditional keeps exactly one gateway in either mode.
+     */
+    @Bean
+    @ConditionalOnProperty(name = "hermes.poc.enabled", havingValue = "false", matchIfMissing = true)
+    public ChannelAddressGateway briefingChannelAddressGateway(
+            SpringDataChannelAddressRepository repository) {
+        return new MongoChannelAddressGateway(repository);
+    }
+
+    @Bean
+    public BriefingAccessService briefingAccessService(BriefingPageService locator,
+                                                       BriefingAccessGateway access,
+                                                       ObjectProvider<ChannelAddressGateway> addresses,
+                                                       BriefingProperties properties, Clock clock) {
+        return new BriefingAccessService(locator, access, Optional.ofNullable(addresses.getIfAvailable()),
+                properties, clock);
+    }
+
+    @Bean
+    public BriefingDraftService briefingDraftService(BriefingDraftGateway drafts,
+                                                     BriefingAttachmentGateway attachments,
+                                                     BriefingFileStorage storage,
+                                                     CommercialPolicyService catalog,
+                                                     BriefingProperties properties, Clock clock) {
+        return new BriefingDraftService(drafts, attachments, storage, catalog, properties, clock);
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "urbana.payments.asaas.enabled", havingValue = "true")
+    public BriefingInboundVerifier briefingInboundVerifier(BriefingAccessService access) {
+        return new BriefingInboundVerifier(access);
+    }
+
+    @Bean
+    public BriefingArchitectAuthenticator briefingArchitectAuthenticator(
+            BriefingProperties properties,
+            @Value("${operator.panel.api-token:}") String operatorToken) {
+        BriefingProperties.Architect architect = properties.getArchitect();
+        String mode = architect.getMode() == null ? "deny" : architect.getMode().trim().toLowerCase(Locale.ROOT);
+        if ("deny".equals(mode) || mode.isBlank()) {
+            return new DenyAllBriefingArchitectAuthenticator();
+        }
+        if (!"local-simulated".equals(mode)) {
+            throw new IllegalStateException(
+                    "unsupported urbana.briefing.architect.mode; supported values are deny and local-simulated");
+        }
+        String defaultArchitect = properties.getDefaultArchitectId();
+        if (defaultArchitect == null || defaultArchitect.isBlank()) {
+            throw new IllegalStateException(
+                    "urbana.briefing.default-architect-id is required for local simulated briefing identity");
+        }
+        Map<String, BriefingArchitectPrincipal> byToken = new LinkedHashMap<>();
+        Map<String, String> seenIds = new LinkedHashMap<>();
+        for (BriefingProperties.Principal configured : architect.getPrincipals()) {
+            if (configured == null || configured.getId() == null || configured.getId().isBlank()
+                    || configured.getToken() == null || configured.getToken().isBlank()) {
+                continue;
+            }
+            String id = configured.getId().trim();
+            String token = configured.getToken().trim();
+            if (seenIds.putIfAbsent(id, token) != null) {
+                throw new IllegalStateException("duplicate local briefing architect id: " + id);
+            }
+            if (byToken.putIfAbsent(token, new BriefingArchitectPrincipal(id, id)) != null) {
+                throw new IllegalStateException("duplicate local briefing architect credential");
+            }
+            if (operatorToken != null && !operatorToken.isBlank() && token.equals(operatorToken.trim())) {
+                throw new IllegalStateException(
+                        "briefing architect credentials must not reuse the operator panel token");
+            }
+        }
+        if (!seenIds.containsKey(defaultArchitect.trim())) {
+            throw new IllegalStateException(
+                    "urbana.briefing.default-architect-id must identify a configured local principal");
+        }
+        return new LocalSimulatedBriefingArchitectAuthenticator(byToken);
+    }
+}

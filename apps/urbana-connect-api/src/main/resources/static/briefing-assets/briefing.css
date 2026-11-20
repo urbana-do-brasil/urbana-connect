@@ -1,0 +1,262 @@
+:root {
+  color-scheme: light;
+  --ink: #20211f;
+  --muted: #666a64;
+  --paper: #f6f3ec;
+  --card: #fffdf8;
+  --line: #dcd6c9;
+  --accent: #3e5f4a;
+  --accent-strong: #294536;
+  --danger: #8a2f2f;
+  --focus: #9c6b2f;
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--paper);
+  color: var(--ink);
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  background:
+    radial-gradient(circle at 15% -10%, #e8dfcd 0, transparent 34rem),
+    var(--paper);
+}
+
+.shell {
+  width: min(100% - 2rem, 44rem);
+  margin: 0 auto;
+  padding: 1.25rem 0 max(2rem, env(safe-area-inset-bottom));
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0.25rem 0 1.25rem;
+  color: var(--accent-strong);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.brand-mark {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-family: Georgia, serif;
+}
+
+.card {
+  margin: 0 0 1rem;
+  padding: 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  background: var(--card);
+  box-shadow: 0 0.5rem 1.5rem rgb(53 44 29 / 6%);
+}
+
+h1,
+h2 {
+  margin: 0 0 0.6rem;
+  font-family: Georgia, "Times New Roman", serif;
+  line-height: 1.15;
+}
+
+h1 {
+  font-size: clamp(1.7rem, 7vw, 2.4rem);
+}
+
+h2 {
+  font-size: 1.3rem;
+}
+
+.eyebrow {
+  margin: 0 0 0.5rem;
+  color: var(--accent);
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.lead {
+  margin: 0 0 1.1rem;
+  color: var(--muted);
+  line-height: 1.55;
+}
+
+.hint {
+  color: var(--muted);
+  font-size: 0.92rem;
+  line-height: 1.5;
+}
+
+.field {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0 0 1rem;
+  font-size: 0.92rem;
+  font-weight: 700;
+}
+
+.field input,
+.field textarea {
+  width: 100%;
+  min-height: 2.85rem;
+  padding: 0.8rem 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: 0.7rem;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 400;
+}
+
+.field textarea {
+  resize: vertical;
+}
+
+.field input:focus,
+.field textarea:focus,
+.button:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--focus) 38%, transparent);
+  outline-offset: 2px;
+  border-color: var(--focus);
+}
+
+.measurements {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.65rem;
+}
+
+.button {
+  min-height: 2.9rem;
+  padding: 0.75rem 1.1rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.button:hover {
+  background: var(--accent-strong);
+}
+
+.button:disabled {
+  cursor: progress;
+  opacity: 0.55;
+}
+
+.button-secondary {
+  border: 1px solid var(--accent);
+  background: transparent;
+  color: var(--accent-strong);
+}
+
+.code-panel {
+  display: grid;
+  justify-items: start;
+  gap: 0.65rem;
+  margin: 1rem 0;
+  padding: 1rem;
+  border: 1px dashed var(--accent);
+  border-radius: 0.85rem;
+  background: #f4f8f3;
+}
+
+.code-label {
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.4;
+}
+
+.code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: clamp(1.3rem, 7vw, 1.8rem);
+  letter-spacing: 0.04em;
+  overflow-wrap: anywhere;
+}
+
+.upload-block {
+  display: grid;
+  gap: 0.6rem;
+  margin: 0 0 1rem;
+}
+
+.attachments {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0.8rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.attachments li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 0.65rem;
+  background: #fff;
+}
+
+.attachments a {
+  color: var(--accent-strong);
+  font-weight: 700;
+  text-underline-offset: 0.2em;
+}
+
+.status {
+  min-height: 1.4rem;
+  margin: 0.6rem 0 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.status[data-error="true"] {
+  color: var(--danger);
+}
+
+.footer-note {
+  margin: 1.25rem 0 0;
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+
+@media (max-width: 34rem) {
+  .shell {
+    width: min(100% - 1.25rem, 44rem);
+  }
+
+  .card {
+    padding: 1rem;
+    border-radius: 0.85rem;
+  }
+
+  .measurements {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+
+  .button {
+    width: 100%;
+  }
+}

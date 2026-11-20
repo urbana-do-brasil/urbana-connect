@@ -15,9 +15,19 @@ spring:
           auth: true
           starttls:
             enable: true
+  servlet:
+    multipart:
+      # The briefing endpoint enforces tighter per-kind limits after upload.
+      max-file-size: ${BRIEFING_MULTIPART_MAX_FILE:50MB}
+      max-request-size: ${BRIEFING_MULTIPART_MAX_REQUEST:55MB}
 
 server:
   port: ${SERVER_PORT:8080}
+  servlet:
+    session:
+      cookie:
+        http-only: true
+        same-site: strict
 
 management:
   endpoints:
@@ -77,6 +87,25 @@ urbana:
     poc-api:
       enabled: ${PAYMENTS_POC_API_ENABLED:false}
       token: ${PAYMENTS_POC_API_TOKEN:}
+  briefing:
+    # T04 is safe by default: private storage is off and every architect
+    # request is denied until an explicit local demo identity is configured.
+    # Production architect credential provisioning remains a pending decision.
+    storage-dir: ${BRIEFING_STORAGE_DIR:}
+    challenge-ttl: ${BRIEFING_CHALLENGE_TTL:10m}
+    session-ttl: ${BRIEFING_SESSION_TTL:7d}
+    max-attempts: ${BRIEFING_MAX_ATTEMPTS:5}
+    cookie-secure: ${BRIEFING_COOKIE_SECURE:false}
+    default-architect-id: ${BRIEFING_DEFAULT_ARCHITECT_ID:}
+    max-photo-bytes: ${BRIEFING_MAX_PHOTO_BYTES:8388608}
+    max-video-bytes: ${BRIEFING_MAX_VIDEO_BYTES:52428800}
+    architect:
+      # deny | local-simulated. Never use local-simulated in production; it is
+      # only a demo identity until the production principal is approved.
+      mode: ${BRIEFING_ARCHITECT_MODE:deny}
+      principals:
+        - id: ${BRIEFING_ARCHITECT_ID:}
+          token: ${BRIEFING_ARCHITECT_TOKEN:}
   # OpenRouter account-balance monitoring is default-off. When enabled, use a
   # dedicated management key only for the read-only GET /credits query. This
   # integration never purchases or recharges credits. Alert recipients are the

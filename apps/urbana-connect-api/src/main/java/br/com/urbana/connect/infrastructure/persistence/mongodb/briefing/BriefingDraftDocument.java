@@ -1,0 +1,32 @@
+package br.com.urbana.connect.infrastructure.persistence.mongodb.briefing;
+
+import lombok.Data;
+import org.springframework.data.annotation.Id;
+import org.springframework.data.mongodb.core.index.Indexed;
+import org.springframework.data.mongodb.core.mapping.Document;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+
+@Data
+@Document(collection = "briefing_drafts")
+public class BriefingDraftDocument {
+    @Id
+    private String id;
+    private String chargeId;
+    @Indexed(unique = true)
+    private String contractingUnitId;
+    private String conversationId;
+    private String contactId;
+    private String serviceType;
+    private String architectId;
+    private String environmentName;
+    private BigDecimal widthMeters;
+    private BigDecimal lengthMeters;
+    private BigDecimal ceilingMeters;
+    private String notes;
+    private String status;
+    private Instant createdAt;
+    private Instant updatedAt;
+    private long version;
+}

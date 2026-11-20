@@ -1,0 +1,155 @@
+import { expect, test, type Page, type Route } from '@playwright/test';
+
+const briefingBaseURL = process.env.PLAYWRIGHT_BRIEFING_FIXTURE_URL ?? 'http://127.0.0.1:4174';
+const liveRun = process.env.PLAYWRIGHT_BASE_URL !== undefined;
+
+function emptyState() {
+  return {
+    briefingId: 'briefing-1',
+    serviceType: 'DECOR_INTERIORES',
+    serviceName: 'Decor Interiores',
+    draft: {
+      environmentName: '',
+      widthMeters: null,
+      lengthMeters: null,
+      ceilingMeters: null,
+      notes: '',
+      updatedAt: null,
+    },
+    attachments: [] as Array<Record<string, unknown>>,
+    requirements: {
+      minPhotos: 1,
+      maxPhotos: 5,
+      maxVideos: 1,
+      videoRequired: false,
+      measurementsRequired: true,
+    },
+  };
+}
+
+async function fulfilJson(route: Route, status: number, body: unknown) {
+  await route.fulfill({
+    status,
+    contentType: 'application/json',
+    body: JSON.stringify(body),
+  });
+}
+
+async function mobilePage(page: Page, api: (route: Route) => Promise<void>) {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route('**/briefing/*/api/**', api);
+}
+
+test.describe('briefing privado no celular', () => {
+  test.skip(liveRun, 'fixture local do briefing não roda no modo live');
+
+  test('link encaminhado só oferece a prova pelo WhatsApp e não mostra rascunho', async ({ page }) => {
+    await mobilePage(page, async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.endsWith('/verification')) {
+        await fulfilJson(route, 200, {
+          code: 'BRF-ABC234-XYZ567',
+          maskedPhone: '•••• 9999',
+          expiresAt: '2026-11-19T12:10:00Z',
+        });
+        return;
+      }
+      await fulfilJson(route, 401, { error: 'WHATSAPP_VERIFICATION_REQUIRED' });
+    });
+
+    await page.goto(`${briefingBaseURL}/briefing/forwarded-token`);
+
+    await expect(page.getByRole('heading', { name: 'Confirme seu WhatsApp' })).toBeVisible();
+    await expect(page.getByText('BRF-ABC234-XYZ567')).toBeVisible();
+    await expect(page.getByText('•••• 9999')).toBeVisible();
+    await expect(page.locator('#draft-form')).toBeHidden();
+    await expect(page.getByText('Sobre o ambiente')).toBeHidden();
+
+    const directFile = await page.request.get(
+      `${briefingBaseURL}/briefing/forwarded-token/api/files/not-authorized`,
+    );
+    // The fixture routes only the browser UI. The API guard is proved by the
+    // Spring integration test; here the important observable is that the page
+    // never exposes the draft from a forwarded locator alone.
+    expect([401, 404]).toContain(directFile.status());
+  });
+
+  test('salva respostas, medidas e foto no celular e retoma pelo mesmo link', async ({ page }) => {
+    let state = emptyState();
+
+    await page.setExtraHTTPHeaders({ 'x-briefing-fixture-verified': 'true' });
+    await mobilePage(page, async (route) => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (path.endsWith('/verification')) {
+        await fulfilJson(route, 200, {
+          code: 'BRF-ABC234-XYZ567',
+          maskedPhone: '•••• 9999',
+          expiresAt: '2026-11-19T12:10:00Z',
+        });
+        return;
+      }
+      if (request.method() === 'PUT' && path.endsWith('/draft')) {
+        const body = request.postDataJSON() as {
+          environmentName: string;
+          widthMeters: number;
+          lengthMeters: number;
+          ceilingMeters: number | null;
+          notes: string;
+        };
+        state = {
+          ...state,
+          draft: {
+            ...body,
+            updatedAt: '2026-11-19T12:03:00Z',
+          },
+        };
+        await fulfilJson(route, 200, state);
+        return;
+      }
+      if (request.method() === 'POST' && path.endsWith('/files')) {
+        const attachment = {
+          id: 'file-1',
+          kind: 'PHOTO',
+          contentType: 'image/jpeg',
+          size: 128,
+          url: '/briefing/resume-token/api/files/file-1',
+        };
+        state = { ...state, attachments: [...state.attachments, attachment] };
+        await fulfilJson(route, 201, attachment);
+        return;
+      }
+      await fulfilJson(route, 200, state);
+    });
+
+    await page.goto(`${briefingBaseURL}/briefing/resume-token`);
+
+    await expect(page.getByRole('heading', { name: 'Briefing privado' })).toBeVisible();
+    await page.getByLabel('Ambiente', { exact: true }).fill('Sala');
+    await page.getByLabel('Largura (m)').fill('3.5');
+    await page.getByLabel('Comprimento (m)').fill('4.2');
+    await page.getByLabel('Pé-direito (m)').fill('2.7');
+    await page.getByLabel('Observações').fill('A porta fica à direita da janela.');
+    await page.getByRole('button', { name: 'Salvar rascunho' }).click();
+    await expect(page.getByText(/Rascunho salvo/)).toBeVisible();
+
+    await page.locator('#photo-input').setInputFiles({
+      name: 'sala.jpg',
+      mimeType: 'image/jpeg',
+      buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]),
+    });
+    await page.getByRole('button', { name: 'Enviar fotos' }).click();
+    await expect(page.getByText('Foto 1')).toBeVisible();
+
+    await page.reload();
+    await expect(page.getByLabel('Ambiente', { exact: true })).toHaveValue('Sala');
+    await expect(page.getByLabel('Largura (m)')).toHaveValue('3.5');
+    await expect(page.getByLabel('Comprimento (m)')).toHaveValue('4.2');
+    await expect(page.getByLabel('Observações')).toHaveValue('A porta fica à direita da janela.');
+    await expect(page.getByText('Foto 1')).toBeVisible();
+    await expect(page.getByText('Enviar para revisão')).toHaveCount(0);
+
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
+  });
+});

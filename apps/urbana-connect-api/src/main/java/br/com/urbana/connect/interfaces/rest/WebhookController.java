@@ -1,5 +1,6 @@
 package br.com.urbana.connect.interfaces.rest;
 
+import br.com.urbana.connect.application.briefing.BriefingInboundVerifier;
 import br.com.urbana.connect.application.conversation.ConversationFlowService;
 import br.com.urbana.connect.application.conversation.InboundWhatsAppMessage;
 import br.com.urbana.connect.application.reception.HermesWebhookMessageHandler;
@@ -31,15 +32,18 @@ public class WebhookController {
 
     private final String verifyToken;
     private final MessageHandler messageHandler;
+    private final BriefingInboundVerifier briefingInboundVerifier;
 
     public WebhookController(
             @Value("${whatsapp.webhook.verify-token:}") String verifyToken,
             ConversationFlowService conversationFlowService,
             ObjectProvider<HermesWebhookMessageHandler> hermesWebhookMessageHandler,
             ObjectProvider<WebhookInbox> webhookInbox,
+            ObjectProvider<BriefingInboundVerifier> briefingInboundVerifier,
             @Value("${hermes.poc.enabled:false}") boolean hermesProfileActive,
             @Value("${webhook.inbox.worker.enabled:false}") boolean inboundOnlyEnabled) {
         this.verifyToken = verifyToken;
+        this.briefingInboundVerifier = briefingInboundVerifier.getIfAvailable();
         if (hermesProfileActive && inboundOnlyEnabled) {
             throw new IllegalStateException("Hermes and inbound-only webhook profiles cannot be enabled together");
         }
@@ -125,17 +129,20 @@ public class WebhookController {
             return;
         }
 
-        messageHandler.handle(
-            new InboundWhatsAppMessage(
+        InboundWhatsAppMessage inbound = new InboundWhatsAppMessage(
                 phoneNumber,
                 message.path("text").path("body").asText(""),
                 resolveInteractiveReplyId(message),
                 resolveInteractiveReplyTitle(message),
                 resolveMessageType(message),
                 message.path("id").asText("")
-            ),
-            receivedAt
         );
+        // A verification message is consumed here so it never reaches Hermes,
+        // the AI, or any chat response path.
+        if (briefingInboundVerifier != null && briefingInboundVerifier.handle(inbound)) {
+            return;
+        }
+        messageHandler.handle(inbound, receivedAt);
     }
 
     @FunctionalInterface
