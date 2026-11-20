@@ -6,5 +6,11 @@ public record PixCheckoutStatus(
         String status,
         boolean released,
         boolean requiresHumanReview,
-        long noticeCount) {
+        long noticeCount,
+        String billingType) {
+
+    public PixCheckoutStatus(String chargeId, String status, boolean released,
+                             boolean requiresHumanReview, long noticeCount) {
+        this(chargeId, status, released, requiresHumanReview, noticeCount, null);
+    }
 }

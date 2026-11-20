@@ -1,6 +1,9 @@
 package br.com.urbana.connect.infrastructure.payment.asaas;
 
+import br.com.urbana.connect.domain.payment.model.AsaasHostedCheckout;
 import br.com.urbana.connect.domain.payment.model.AsaasPixCharge;
+import br.com.urbana.connect.domain.payment.model.AsaasProviderPayment;
+import br.com.urbana.connect.domain.payment.model.HostedCardCheckoutRequest;
 import br.com.urbana.connect.domain.payment.model.PaymentProviderUnavailableException;
 import br.com.urbana.connect.domain.payment.model.PixChargeRequest;
 import org.junit.jupiter.api.Test;
@@ -63,6 +66,108 @@ class HttpAsaasPaymentGatewayTest {
         assertThat(charge.pixPayload()).isEqualTo("000201PIX");
         assertThat(charge.pixEncodedImage()).isEqualTo("aW1hZ2U=");
         assertThat(charge.pixExpiresAt()).isNotNull();
+        server.verify();
+    }
+
+    @Test
+    void createsAHostedSinglePaymentCardCheckoutWithoutAcceptingCardData() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        HttpAsaasPaymentGateway gateway = new HttpAsaasPaymentGateway(builder,
+                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test",
+                Duration.ofSeconds(2));
+
+        server.expect(requestTo("https://api-sandbox.asaas.com/v3/checkouts"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header("access_token", "sandbox-key"))
+                .andExpect(jsonPath("$.billingTypes[0]").value("CREDIT_CARD"))
+                .andExpect(jsonPath("$.chargeTypes[0]").value("DETACHED"))
+                .andExpect(jsonPath("$.customer").value("cus_test"))
+                .andExpect(jsonPath("$.externalReference").value("charge-1"))
+                .andExpect(jsonPath("$.callback.successUrl").value("https://app.example/briefing"))
+                .andExpect(jsonPath("$.callback.cancelUrl").value("https://app.example/briefing"))
+                .andExpect(jsonPath("$.callback.expiredUrl").value("https://app.example/briefing"))
+                .andExpect(jsonPath("$.items[0].name").value("Decor Interiores"))
+                .andExpect(jsonPath("$.items[0].description").value("Decor Interiores - sala"))
+                .andExpect(jsonPath("$.items[0].quantity").value(1))
+                .andExpect(jsonPath("$.items[0].value").value(400.00))
+                .andExpect(jsonPath("$.creditCard").doesNotExist())
+                .andExpect(jsonPath("$.creditCardNumber").doesNotExist())
+                .andExpect(jsonPath("$.creditCardCcv").doesNotExist())
+                .andExpect(jsonPath("$.customerData").doesNotExist())
+                .andRespond(withSuccess("""
+                        {"id":"checkout_1","link":"https://sandbox.asaas.com/checkoutSession/show/checkout_1",
+                         "status":"ACTIVE","externalReference":"charge-1",
+                         "billingTypes":["CREDIT_CARD"],"chargeTypes":["DETACHED"]}
+                        """, MediaType.APPLICATION_JSON));
+
+        AsaasHostedCheckout checkout = gateway.createCardCheckout(new HostedCardCheckoutRequest(
+                "cus_test", new BigDecimal("400.00"), "Decor Interiores",
+                "Decor Interiores - sala", "charge-1", "https://app.example/briefing",
+                "https://app.example/briefing", "https://app.example/briefing", 1440));
+
+        assertThat(checkout.checkoutId()).isEqualTo("checkout_1");
+        assertThat(checkout.providerStatus()).isEqualTo("ACTIVE");
+        assertThat(checkout.checkoutUrl())
+                .isEqualTo("https://sandbox.asaas.com/checkoutSession/show/checkout_1");
+        assertThat(checkout.externalReference()).isEqualTo("charge-1");
+        server.verify();
+    }
+
+    @Test
+    void readsTheCardPaymentLinkedToACheckoutForProviderAuthoritativeVerification() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        HttpAsaasPaymentGateway gateway = new HttpAsaasPaymentGateway(builder,
+                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test",
+                Duration.ofSeconds(2));
+
+        server.expect(requestTo("https://api-sandbox.asaas.com/v3/payments"
+                        + "?checkoutSession=checkout_1&limit=100"))
+                .andExpect(method(HttpMethod.GET))
+                .andExpect(header("access_token", "sandbox-key"))
+                .andRespond(withSuccess("""
+                        {"object":"list","hasMore":false,"totalCount":1,"limit":100,"offset":0,
+                         "data":[{"id":"pay_card_1","checkoutSession":"checkout_1",
+                         "status":"CONFIRMED","billingType":"CREDIT_CARD","value":400.00,
+                         "externalReference":"charge-1","deleted":false}]}
+                        """, MediaType.APPLICATION_JSON));
+
+        assertThat(gateway.findCheckoutPayments("checkout_1"))
+                .singleElement()
+                .satisfies(payment -> {
+                    assertThat(payment.paymentId()).isEqualTo("pay_card_1");
+                    assertThat(payment.checkoutSessionId()).isEqualTo("checkout_1");
+                    assertThat(payment.providerStatus()).isEqualTo("CONFIRMED");
+                    assertThat(payment.billingType()).isEqualTo("CREDIT_CARD");
+                    assertThat(payment.value()).isEqualByComparingTo("400.00");
+                    assertThat(payment.externalReference()).isEqualTo("charge-1");
+                    assertThat(payment.deleted()).isFalse();
+                });
+        server.verify();
+    }
+
+    @Test
+    void rejectsACheckoutResponseForADifferentInternalCharge() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        HttpAsaasPaymentGateway gateway = new HttpAsaasPaymentGateway(builder,
+                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test",
+                Duration.ofSeconds(2));
+
+        server.expect(requestTo("https://api-sandbox.asaas.com/v3/checkouts"))
+                .andRespond(withSuccess("""
+                        {"id":"checkout_1","link":"https://sandbox.asaas.com/checkoutSession/show/checkout_1",
+                         "status":"ACTIVE","externalReference":"other-charge",
+                         "billingTypes":["CREDIT_CARD"],"chargeTypes":["DETACHED"]}
+                        """, MediaType.APPLICATION_JSON));
+
+        assertThatThrownBy(() -> gateway.createCardCheckout(new HostedCardCheckoutRequest(
+                "cus_test", new BigDecimal("400.00"), "Decor Interiores",
+                "Decor Interiores - sala", "charge-1", "https://app.example/briefing",
+                "https://app.example/briefing", "https://app.example/briefing", 1440)))
+                .isInstanceOf(PaymentProviderUnavailableException.class)
+                .hasMessageContaining("different external reference");
         server.verify();
     }
 

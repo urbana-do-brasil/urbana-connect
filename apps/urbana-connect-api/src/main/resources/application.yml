@@ -59,8 +59,9 @@ handoff:
   human:
     recipient: ${HANDOFF_EMAIL_RECIPIENT:comunicacao@urbanadobrasil.com}
 
-# Asaas Pix is default-off. Enabling it requires an authorized sandbox account
-# and environment-provided secrets; never commit real credentials.
+# Asaas Pix and hosted single-payment credit card are default-off. Enabling
+# them requires an authorized sandbox account and environment-provided secrets;
+# never commit real credentials. Card data is entered only on the Asaas page.
 urbana:
   payments:
     briefing-base-url: ${BRIEFING_BASE_URL:http://localhost:8080}

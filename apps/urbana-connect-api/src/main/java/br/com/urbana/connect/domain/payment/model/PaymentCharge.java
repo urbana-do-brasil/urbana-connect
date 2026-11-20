@@ -5,8 +5,9 @@ import java.time.Instant;
 import java.util.Objects;
 
 /**
- * One server-owned Pix charge. A charge is current while it is the only
- * charge for a contracting unit; a new terms acceptance supersedes it.
+ * One server-owned unit charge, either Pix or a hosted card checkout. A charge
+ * is current while it is the only charge for a contracting unit; a new terms
+ * acceptance supersedes it.
  */
 public record PaymentCharge(
         String id,
@@ -80,8 +81,19 @@ public record PaymentCharge(
                                                 String termsPresentationId, String termsResource,
                                                 BigDecimal amount, String briefingTokenHash,
                                                 String idempotencyKey, boolean current, Instant now) {
+        return pendingCreation(id, conversationId, contactId, contractingUnitId, serviceType,
+                termsPresentationId, termsResource, amount, PaymentMethod.PIX.providerBillingType(),
+                briefingTokenHash, idempotencyKey, current, now);
+    }
+
+    public static PaymentCharge pendingCreation(String id, String conversationId, String contactId,
+                                                String contractingUnitId, String serviceType,
+                                                String termsPresentationId, String termsResource,
+                                                BigDecimal amount, String billingType,
+                                                String briefingTokenHash, String idempotencyKey,
+                                                boolean current, Instant now) {
         return new PaymentCharge(id, "ASAAS", null, conversationId, contactId, contractingUnitId,
-                serviceType, termsPresentationId, termsResource, amount, "PIX",
+                serviceType, termsPresentationId, termsResource, amount, billingType,
                 PaymentChargeStatus.PENDING_CREATION, current, id, idempotencyKey, null, null,
                 null, null, "PENDING", briefingTokenHash, false, null, null, now, now, null, 0);
     }
@@ -96,6 +108,19 @@ public record PaymentCharge(
                 PaymentChargeStatus.AWAITING_PAYMENT, current, externalReference, idempotencyKey,
                 providerCharge.invoiceUrl(), providerCharge.pixPayload(), providerCharge.pixEncodedImage(),
                 providerCharge.pixExpiresAt(), providerCharge.providerStatus(), briefingTokenHash,
+                requiresHumanReview, reviewReason, supersededByChargeId, createdAt, now, releasedAt, version + 1);
+    }
+
+    /** Activates a provider-hosted card checkout; no card data exists in this record. */
+    public PaymentCharge activate(AsaasHostedCheckout checkout, Instant now) {
+        if (status != PaymentChargeStatus.PENDING_CREATION) {
+            throw new IllegalStateException("only a pending charge can be activated");
+        }
+        Objects.requireNonNull(checkout, "checkout");
+        return new PaymentCharge(id, provider, checkout.checkoutId(), conversationId, contactId,
+                contractingUnitId, serviceType, termsPresentationId, termsResource, expectedAmount, billingType,
+                PaymentChargeStatus.AWAITING_PAYMENT, current, externalReference, idempotencyKey,
+                checkout.checkoutUrl(), null, null, null, checkout.providerStatus(), briefingTokenHash,
                 requiresHumanReview, reviewReason, supersededByChargeId, createdAt, now, releasedAt, version + 1);
     }
 
@@ -183,6 +208,10 @@ public record PaymentCharge(
 
     public boolean awaitingPayment() {
         return status == PaymentChargeStatus.AWAITING_PAYMENT && current;
+    }
+
+    public boolean uses(PaymentMethod method) {
+        return method != null && method.matchesProviderBillingType(billingType);
     }
 
     public boolean sameTerms(String presentationId, String resource) {

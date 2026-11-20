@@ -60,7 +60,9 @@ public class AsaasWebhookController {
             String material = event.id() + "|" + event.event() + "|"
                     + (event.payment() == null ? "" : event.payment().id() + "|"
                     + event.payment().status() + "|" + event.payment().value() + "|"
-                    + event.payment().externalReference());
+                    + event.payment().externalReference())
+                    + (event.checkout() == null ? "" : "|" + event.checkout().id() + "|"
+                    + event.checkout().status() + "|" + event.checkout().externalReference());
             return java.util.HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
                     .digest(material.getBytes(StandardCharsets.UTF_8)));
         } catch (Exception exception) {

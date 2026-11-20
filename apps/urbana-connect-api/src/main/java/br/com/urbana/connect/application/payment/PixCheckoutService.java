@@ -2,9 +2,12 @@ package br.com.urbana.connect.application.payment;
 
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
 import br.com.urbana.connect.application.reception.TermsAcceptanceUseCase;
+import br.com.urbana.connect.domain.payment.model.AsaasHostedCheckout;
 import br.com.urbana.connect.domain.payment.model.AsaasPixCharge;
+import br.com.urbana.connect.domain.payment.model.HostedCardCheckoutRequest;
 import br.com.urbana.connect.domain.payment.model.PaymentCharge;
 import br.com.urbana.connect.domain.payment.model.PaymentChargeStatus;
+import br.com.urbana.connect.domain.payment.model.PaymentMethod;
 import br.com.urbana.connect.domain.payment.model.PaymentProviderUnavailableException;
 import br.com.urbana.connect.domain.payment.model.PixChargeRequest;
 import br.com.urbana.connect.domain.payment.model.TermsNotAcceptedException;
@@ -29,17 +32,17 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Base64;
 import java.util.HexFormat;
-import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
 
 /**
- * Creates the provider charge from the current accepted terms. This class is
- * the only path that can ask Asaas for a Pix charge; it never trusts a
- * client-supplied amount, link or consent.
+ * Creates the provider charge from the current accepted terms for one
+ * contracting unit. Pix uses the server-created Pix charge; credit card uses
+ * an Asaas-hosted single-payment checkout, so card data never reaches this
+ * application. It never trusts a client-supplied amount, link or consent.
  */
 public class PixCheckoutService {
-    private static final String PIX = "PIX";
+    private static final int CHECKOUT_EXPIRY_MINUTES = 1440;
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final PaymentProperties properties;
@@ -70,25 +73,28 @@ public class PixCheckoutService {
     }
 
     public PixCheckoutResult createOrResumeForContact(String contactId) {
+        return createOrResumeForContact(contactId, PaymentMethod.PIX.providerBillingType());
+    }
+
+    public PixCheckoutResult createOrResumeForContact(String contactId, String method) {
         ReceptionConversation conversation = conversations.findByContactId(contactId)
                 .orElseThrow(() -> new IllegalArgumentException("conversation does not exist"));
-        return createOrResume(conversation, PIX, clock.instant());
+        return createOrResume(conversation, method, clock.instant());
     }
 
     public PixCheckoutResult createOrResume(ReceptionConversation conversation, String method, Instant now) {
         Objects.requireNonNull(conversation, "conversation");
         Objects.requireNonNull(now, "now");
         if (!enabled()) {
-            throw new PaymentProviderUnavailableException("Asaas Pix checkout is disabled");
+            throw new PaymentProviderUnavailableException("Asaas unit checkout is disabled");
         }
-        if (!PIX.equals(normalizeMethod(method))) {
-            throw new IllegalArgumentException("only PIX is supported by the Asaas checkout");
-        }
+        PaymentMethod paymentMethod = PaymentMethod.from(method);
         String customerId = requireConfigured(properties.getAsaas().getCustomerId(), "customerId");
         requireConfigured(properties.getAsaas().getApiKey(), "apiKey");
 
         CurrentTerms terms = requireCurrentTerms(conversation);
-        BigDecimal amount = policy.service(conversation.selectedService()).price();
+        CommercialPolicyService.ServiceFixture service = policy.service(conversation.selectedService());
+        BigDecimal amount = service.price();
         if (amount == null || amount.signum() <= 0) {
             throw new IllegalStateException("approved service price is not configured");
         }
@@ -96,10 +102,14 @@ public class PixCheckoutService {
         PaymentCharge current = charges.findCurrentByContractingUnitId(conversation.contractingUnitId())
                 .orElse(null);
         if (current != null && current.sameTerms(terms.presentationId(), terms.resource())) {
+            if (!current.uses(paymentMethod)) {
+                throw new IllegalStateException(
+                        "a charge for another payment method already exists for this contracting unit");
+            }
             return existing(current);
         }
 
-        String idempotencyKey = idempotencyKey(conversation, terms, amount);
+        String idempotencyKey = idempotencyKey(conversation, terms, amount, paymentMethod);
         PaymentCharge byKey = charges.findByIdempotencyKey(idempotencyKey).orElse(null);
         if (byKey != null) {
             return existing(byKey);
@@ -115,7 +125,7 @@ public class PixCheckoutService {
         PaymentCharge pending = PaymentCharge.pendingCreation(newChargeId,
                 conversation.id(), conversation.contactId(), conversation.contractingUnitId(),
                 conversation.selectedService(), terms.presentationId(), terms.resource(), amount,
-                sha256(rawToken), idempotencyKey, !replacing, now);
+                paymentMethod.providerBillingType(), sha256(rawToken), idempotencyKey, !replacing, now);
         try {
             pending = charges.create(pending);
         } catch (DuplicateKeyException race) {
@@ -123,21 +133,23 @@ public class PixCheckoutService {
                     .orElseThrow(() -> race));
         }
 
-        AsaasPixCharge providerCharge;
+        PaymentCharge active;
         try {
-            providerCharge = gateway.createPixCharge(new PixChargeRequest(customerId, amount,
-                    LocalDate.now(clock).plusDays(1),
-                    "Decor " + conversation.selectedService() + " - " + conversation.environmentLabel(),
-                    pending.id()));
+            active = switch (paymentMethod) {
+                case PIX -> charges.save(pending.activate(pixCharge(customerId, amount, conversation,
+                        pending.id()), now));
+                case CREDIT_CARD -> charges.save(pending.activate(hostedCardCheckout(customerId, amount,
+                        service, conversation, pending.id()), now));
+            };
         } catch (RuntimeException failure) {
             charges.save(pending.failCreation("PROVIDER_CREATION_FAILED", now));
             if (failure instanceof PaymentProviderUnavailableException unavailable) {
                 throw unavailable;
             }
-            throw new PaymentProviderUnavailableException("the Pix charge could not be created", failure);
+            throw new PaymentProviderUnavailableException(
+                    "the payment charge could not be created", failure);
         }
 
-        PaymentCharge active = charges.save(pending.activate(providerCharge, now));
         if (replacing) {
             charges.save(current.supersede(newChargeId, now));
             active = charges.save(active.makeCurrent(now));
@@ -149,16 +161,41 @@ public class PixCheckoutService {
         return result(active, rawToken, false);
     }
 
+    private AsaasPixCharge pixCharge(String customerId, BigDecimal amount,
+                                     ReceptionConversation conversation, String internalChargeId) {
+        return gateway.createPixCharge(new PixChargeRequest(customerId, amount,
+                LocalDate.now(clock).plusDays(1),
+                "Decor " + conversation.selectedService() + " - " + conversation.environmentLabel(),
+                internalChargeId));
+    }
+
+    private AsaasHostedCheckout hostedCardCheckout(String customerId, BigDecimal amount,
+                                                   CommercialPolicyService.ServiceFixture service,
+                                                   ReceptionConversation conversation,
+                                                   String internalChargeId) {
+        String callbackUrl = briefingBaseUrl();
+        if (callbackUrl.isBlank()) {
+            callbackUrl = "http://localhost:8080";
+        }
+        String description = service.name() + " - " + conversation.environmentLabel();
+        if (description.length() > 150) {
+            description = description.substring(0, 150);
+        }
+        return gateway.createCardCheckout(new HostedCardCheckoutRequest(customerId, amount,
+                service.name(), description, internalChargeId, callbackUrl, callbackUrl, callbackUrl,
+                CHECKOUT_EXPIRY_MINUTES));
+    }
+
     public PixCheckoutStatus statusForContact(String contactId) {
         ReceptionConversation conversation = conversations.findByContactId(contactId)
                 .orElseThrow(() -> new IllegalArgumentException("conversation does not exist"));
         PaymentCharge charge = charges.findCurrentByContractingUnitId(conversation.contractingUnitId())
-                .orElseThrow(() -> new IllegalStateException("current Pix charge does not exist"));
+                .orElseThrow(() -> new IllegalStateException("current unit charge does not exist"));
         boolean reviewPending = charge.requiresHumanReview() || charges
                 .findByConversationId(conversation.id()).stream()
                 .anyMatch(PaymentCharge::requiresHumanReview);
         return new PixCheckoutStatus(charge.id(), charge.status().name(), charge.released(),
-                reviewPending, notices.countByChargeId(charge.id()));
+                reviewPending, notices.countByChargeId(charge.id()), charge.billingType());
     }
 
     private CurrentTerms requireCurrentTerms(ReceptionConversation conversation) {
@@ -197,10 +234,10 @@ public class PixCheckoutService {
         return switch (charge.status()) {
             case AWAITING_PAYMENT, RELEASED, PAID_REVIEW_REQUIRED, PAID_ON_SUPERSEDED ->
                     result(charge, null, true);
-            case PENDING_CREATION -> throw new IllegalStateException("Pix charge creation is already in progress");
+            case PENDING_CREATION -> throw new IllegalStateException("charge creation is already in progress");
             case CREATION_FAILED -> throw new IllegalStateException(
-                    "the previous Pix charge creation failed and requires review");
-            case SUPERSEDED -> throw new IllegalStateException("the Pix charge was superseded");
+                    "the previous charge creation failed and requires review");
+            case SUPERSEDED -> throw new IllegalStateException("the charge was superseded");
         };
     }
 
@@ -208,7 +245,7 @@ public class PixCheckoutService {
         String briefingUrl = rawToken == null ? null : briefingBaseUrl() + "/briefing/" + rawToken;
         return new PixCheckoutResult(charge.id(), charge.providerChargeId(), charge.status().name(),
                 charge.expectedAmount(), charge.invoiceUrl(), charge.pixPayload(), charge.pixExpiresAt(),
-                briefingUrl, duplicate, charge.requiresHumanReview());
+                briefingUrl, duplicate, charge.requiresHumanReview(), charge.billingType());
     }
 
     private String briefingBaseUrl() {
@@ -220,16 +257,10 @@ public class PixCheckoutService {
     }
 
     private static String idempotencyKey(ReceptionConversation conversation, CurrentTerms terms,
-                                         BigDecimal amount) {
-        return "asaas-pix:" + conversation.id() + ":" + terms.presentationId() + ":"
+                                         BigDecimal amount, PaymentMethod method) {
+        String prefix = method == PaymentMethod.PIX ? "asaas-pix" : "asaas-card";
+        return prefix + ":" + conversation.id() + ":" + terms.presentationId() + ":"
                 + amount.setScale(2, RoundingMode.HALF_UP).toPlainString();
-    }
-
-    private static String normalizeMethod(String method) {
-        if (method == null || method.isBlank()) {
-            throw new IllegalArgumentException("payment method must not be blank");
-        }
-        return method.trim().toUpperCase(Locale.ROOT);
     }
 
     private static String requireConfigured(String value, String field) {

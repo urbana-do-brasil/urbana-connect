@@ -1,6 +1,9 @@
 package br.com.urbana.connect.infrastructure.payment.asaas;
 
+import br.com.urbana.connect.domain.payment.model.AsaasHostedCheckout;
 import br.com.urbana.connect.domain.payment.model.AsaasPixCharge;
+import br.com.urbana.connect.domain.payment.model.AsaasProviderPayment;
+import br.com.urbana.connect.domain.payment.model.HostedCardCheckoutRequest;
 import br.com.urbana.connect.domain.payment.model.PaymentProviderUnavailableException;
 import br.com.urbana.connect.domain.payment.model.PixChargeRequest;
 import br.com.urbana.connect.domain.payment.port.out.AsaasPaymentGateway;
@@ -18,12 +21,14 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
- * Official Asaas HTTP contract: POST /v3/payments with billingType PIX and
- * GET /v3/payments/{id}/pixQrCode. The API key always comes from environment
- * configuration and is never logged.
+ * Official Asaas HTTP contract: Pix via POST /v3/payments and
+ * GET /v3/payments/{id}/pixQrCode; single-payment credit card via
+ * POST /v3/checkouts and GET /v3/payments?checkoutSession={id}. The API key
+ * always comes from environment configuration and is never logged.
  */
 public final class HttpAsaasPaymentGateway implements AsaasPaymentGateway {
     private static final DateTimeFormatter ASAAS_DATE_TIME =
@@ -35,10 +40,10 @@ public final class HttpAsaasPaymentGateway implements AsaasPaymentGateway {
     public HttpAsaasPaymentGateway(RestClient.Builder builder, String baseUrl, String apiKey,
                                    String userAgent, Duration timeout) {
         if (apiKey == null || apiKey.isBlank()) {
-            throw new IllegalStateException("Asaas apiKey is required when the Pix integration is enabled");
+            throw new IllegalStateException("Asaas apiKey is required when the integration is enabled");
         }
         if (baseUrl == null || baseUrl.isBlank()) {
-            throw new IllegalStateException("Asaas baseUrl is required when the Pix integration is enabled");
+            throw new IllegalStateException("Asaas baseUrl is required when the integration is enabled");
         }
         this.client = builder.clone()
                 .baseUrl(baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl)
@@ -92,6 +97,106 @@ public final class HttpAsaasPaymentGateway implements AsaasPaymentGateway {
             throw new PaymentProviderUnavailableException(
                     "Asaas did not answer the superseded Pix charge removal", failure);
         }
+    }
+
+    /**
+     * Official single-payment credit-card Checkout. The request contains only
+     * amount, description, callback URLs and the internal reference; the payer
+     * enters card data exclusively on the Asaas-hosted page.
+     */
+    @Override
+    public AsaasHostedCheckout createCardCheckout(HostedCardCheckoutRequest request) {
+        Map<String, Object> callback = new LinkedHashMap<>();
+        callback.put("successUrl", request.successUrl());
+        callback.put("cancelUrl", request.cancelUrl());
+        callback.put("expiredUrl", request.expiredUrl());
+
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("name", request.itemName());
+        item.put("description", request.description());
+        item.put("quantity", 1);
+        item.put("value", request.value());
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("billingTypes", List.of("CREDIT_CARD"));
+        body.put("chargeTypes", List.of("DETACHED"));
+        body.put("minutesToExpire", request.minutesToExpire());
+        body.put("customer", request.customerId());
+        body.put("externalReference", request.externalReference());
+        body.put("callback", callback);
+        body.put("items", List.of(item));
+
+        CheckoutResponse checkout;
+        try {
+            checkout = client.post()
+                    .uri("/v3/checkouts")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(body)
+                    .retrieve()
+                    .body(CheckoutResponse.class);
+        } catch (RestClientException failure) {
+            throw new PaymentProviderUnavailableException(
+                    "Asaas rejected the hosted credit-card checkout creation", failure);
+        }
+        if (checkout == null || checkout.id() == null || checkout.id().isBlank()) {
+            throw new PaymentProviderUnavailableException("Asaas returned no checkout id");
+        }
+        if (checkout.link() == null || checkout.link().isBlank()) {
+            throw new PaymentProviderUnavailableException("Asaas returned no checkout link");
+        }
+        if (checkout.externalReference() != null
+                && !request.externalReference().equals(checkout.externalReference())) {
+            throw new PaymentProviderUnavailableException(
+                    "Asaas returned a different external reference for the checkout");
+        }
+        if (checkout.billingTypes() != null
+                && (checkout.billingTypes().size() != 1
+                || !"CREDIT_CARD".equals(checkout.billingTypes().getFirst()))) {
+            throw new PaymentProviderUnavailableException(
+                    "Asaas returned a checkout with an unapproved payment method");
+        }
+        if (checkout.chargeTypes() != null
+                && (checkout.chargeTypes().size() != 1
+                || !"DETACHED".equals(checkout.chargeTypes().getFirst()))) {
+            throw new PaymentProviderUnavailableException(
+                    "Asaas returned a checkout with an unapproved charge type");
+        }
+        return new AsaasHostedCheckout(checkout.id(), checkout.status(), checkout.link(),
+                request.externalReference());
+    }
+
+    /**
+     * Official reconciliation query: the payment created by a checkout carries
+     * its checkoutSession id plus provider status, amount, reference and
+     * billing type. The browser callback is never used as confirmation.
+     */
+    @Override
+    public List<AsaasProviderPayment> findCheckoutPayments(String checkoutId) {
+        if (checkoutId == null || checkoutId.isBlank()) {
+            throw new IllegalArgumentException("checkoutId must not be blank");
+        }
+        PaymentListResponse response;
+        try {
+            response = client.get()
+                    .uri(builder -> builder.path("/v3/payments")
+                            .queryParam("checkoutSession", checkoutId)
+                            .queryParam("limit", 100)
+                            .build())
+                    .retrieve()
+                    .body(PaymentListResponse.class);
+        } catch (RestClientException failure) {
+            throw new PaymentProviderUnavailableException(
+                    "Asaas did not answer the checkout payment lookup", failure);
+        }
+        if (response == null || response.data() == null) {
+            return List.of();
+        }
+        return response.data().stream()
+                .filter(payment -> payment != null && payment.id() != null && !payment.id().isBlank())
+                .map(payment -> new AsaasProviderPayment(payment.id(), payment.checkoutSession(),
+                        payment.status(), payment.billingType(), payment.value(),
+                        payment.externalReference(), Boolean.TRUE.equals(payment.deleted())))
+                .toList();
     }
 
     @Override
@@ -169,5 +274,20 @@ public final class HttpAsaasPaymentGateway implements AsaasPaymentGateway {
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     record QrCodeResponse(String encodedImage, String payload, String expirationDate, String description) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record CheckoutResponse(String id, String link, String status, String externalReference,
+                            List<String> billingTypes, List<String> chargeTypes) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record PaymentListResponse(String object, Boolean hasMore, Integer totalCount, Integer limit,
+                               Integer offset, List<PaymentResponse> data) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record PaymentResponse(String id, String checkoutSession, String status, String billingType,
+                           BigDecimal value, String externalReference, Boolean deleted) {
     }
 }

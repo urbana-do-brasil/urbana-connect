@@ -109,9 +109,10 @@ public class PaymentConfiguration {
                                                    CommercialPolicyService policy,
                                                    BriefingReleaseNoticeGateway notices,
                                                    JointChargeGateway jointCharges,
+                                                   AsaasPaymentGateway asaas,
                                                    Clock paymentClock) {
         return new AsaasWebhookService(events, charges, conversations, policy, notices, paymentClock,
-                jointCharges);
+                jointCharges, asaas);
     }
 
     @Bean

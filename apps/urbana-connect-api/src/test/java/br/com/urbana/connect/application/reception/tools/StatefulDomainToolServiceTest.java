@@ -962,6 +962,39 @@ class StatefulDomainToolServiceTest {
     }
 
     @Test
+    void delegatesCardPreparationToTheHostedCheckoutAndReturnsOnlyTheProviderLink() {
+        CommercialPolicyService policy = new CommercialPolicyService();
+        MemoryConversation conversations = new MemoryConversation();
+        AuditedAcceptance audited = auditedAccepted(policy, conversations, "contact-1");
+        StatefulDomainToolService tools = new StatefulDomainToolService(policy, conversations,
+                new MemoryFacts(), new MemoryTranscript());
+        tools.setTermsAcceptanceUseCase(audited.useCase());
+        PixCheckoutService checkout = mock(PixCheckoutService.class);
+        when(checkout.enabled()).thenReturn(true);
+        when(checkout.createOrResume(any(ReceptionConversation.class), eq("CARD"), any(Instant.class)))
+                .thenReturn(new PixCheckoutResult("charge-1", "checkout_1", "AWAITING_PAYMENT",
+                        new BigDecimal("400.00"), "https://sandbox.asaas.com/checkoutSession/show/checkout_1",
+                        null, null, null, false, false, "CREDIT_CARD"));
+        tools.setPixCheckoutService(checkout);
+
+        Map<String, Object> result = tools.execute(DomainToolName.PREPARE_PAYMENT, "contact-1",
+                Map.of("serviceType", "DECOR", "method", "CARD"), context("message-card"));
+
+        assertThat(result).containsEntry("status", "AWAITING_PAYMENT")
+                .containsEntry("nextAction", "AWAIT_PAYMENT_CONFIRMATION")
+                .containsEntry("paymentMethod", "CREDIT_CARD")
+                .containsEntry("paymentUrl",
+                        "https://sandbox.asaas.com/checkoutSession/show/checkout_1")
+                .containsEntry("amount", "400.00")
+                .doesNotContainKey("pixPayload")
+                .doesNotContainKey("instruction");
+        assertThat((String) result.get("customerMessage"))
+                .contains("cartão")
+                .doesNotContain("Pix");
+        verify(checkout).createOrResume(any(ReceptionConversation.class), eq("CARD"), any(Instant.class));
+    }
+
+    @Test
     void mapsAnUnavailablePixProviderToASafeCommercialRejection() {
         CommercialPolicyService policy = new CommercialPolicyService();
         MemoryConversation conversations = new MemoryConversation();

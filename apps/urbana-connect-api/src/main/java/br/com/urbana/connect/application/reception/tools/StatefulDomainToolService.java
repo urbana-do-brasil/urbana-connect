@@ -4,6 +4,7 @@ import br.com.urbana.connect.application.reception.CommercialPolicyService;
 import br.com.urbana.connect.application.reception.TermsAcceptanceUseCase;
 import br.com.urbana.connect.application.payment.PixCheckoutResult;
 import br.com.urbana.connect.application.payment.PixCheckoutService;
+import br.com.urbana.connect.domain.payment.model.PaymentMethod;
 import br.com.urbana.connect.domain.payment.model.PaymentProviderUnavailableException;
 import br.com.urbana.connect.domain.reception.model.CustomerFact;
 import br.com.urbana.connect.domain.reception.model.CustomerFactType;
@@ -150,7 +151,7 @@ public final class StatefulDomainToolService implements DomainToolService {
         } catch (PaymentProviderUnavailableException unavailable) {
             throw new DomainToolInvocationUseCase.DomainRejectionException(
                     "PAYMENT_PROVIDER_UNAVAILABLE", "WAIT_OR_HANDOFF", List.of(),
-                    "Não consegui gerar o Pix agora. Posso tentar novamente ou chamar a arquiteta.");
+                    "Não consegui gerar o pagamento agora. Posso tentar novamente ou chamar a arquiteta.");
         } catch (IllegalArgumentException | IllegalStateException rejection) {
             throw safeRejection(toolName, args, currentConversation, rejection);
         }
@@ -372,7 +373,7 @@ public final class StatefulDomainToolService implements DomainToolService {
         }
         termsAcceptance.requireAcceptedEvidence(conversation);
         String method = stringArg(args, "method");
-        if (pixCheckout != null && pixCheckout.enabled() && "PIX".equalsIgnoreCase(method.trim())) {
+        if (pixCheckout != null && pixCheckout.enabled() && isHostedCheckoutMethod(method)) {
             return pixCheckoutResult(conversation, pixCheckout.createOrResume(conversation, method, now));
         }
         ReceptionConversation prepared = policy.preparePayment(conversation, facts.findByContactId(contactId),
@@ -386,6 +387,7 @@ public final class StatefulDomainToolService implements DomainToolService {
     private Map<String, Object> pixCheckoutResult(ReceptionConversation conversation,
                                                   PixCheckoutResult result) {
         Map<String, Object> payload = new LinkedHashMap<>();
+        boolean creditCard = PaymentMethod.CREDIT_CARD.matchesProviderBillingType(result.billingType());
         if ("RELEASED".equals(result.status())) {
             payload.put("status", "CONFIRMED");
             payload.put("nextAction", "NONE");
@@ -397,16 +399,29 @@ public final class StatefulDomainToolService implements DomainToolService {
         } else {
             payload.put("status", "AWAITING_PAYMENT");
             payload.put("nextAction", "AWAIT_PAYMENT_CONFIRMATION");
-            payload.put(CUSTOMER_MESSAGE, "Pix gerado. A confirmação é automática; o briefing será "
+            payload.put(CUSTOMER_MESSAGE, creditCard
+                    ? "Link de pagamento por cartão gerado. A confirmação é automática; o briefing "
+                    + "será liberado após a confirmação integral da cobrança."
+                    : "Pix gerado. A confirmação é automática; o briefing será "
                     + "liberado após o pagamento integral da cobrança.");
         }
         payload.put("serviceType", conversation.selectedService());
         payload.put("amount", result.amount().toPlainString());
+        putIfNotNull(payload, "paymentMethod", result.billingType());
         putIfNotNull(payload, "paymentUrl", result.invoiceUrl());
         putIfNotNull(payload, "pixPayload", result.pixPayload());
         putIfNotNull(payload, "pixExpiresAt", result.pixExpiresAt() == null ? null
                 : result.pixExpiresAt().toString());
         return payload;
+    }
+
+    private static boolean isHostedCheckoutMethod(String method) {
+        try {
+            PaymentMethod.from(method);
+            return true;
+        } catch (IllegalArgumentException invalid) {
+            return false;
+        }
     }
 
     private static void putIfNotNull(Map<String, Object> target, String key, Object value) {

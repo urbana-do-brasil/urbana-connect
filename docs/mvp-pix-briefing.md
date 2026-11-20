@@ -4,6 +4,10 @@ Recorte vertical do MVP 1.0 (#70): uma Decor para um ambiente, aceite individual
 dos termos e cobrança Pix criada pelo servidor. A página inicial do briefing
 continua bloqueada até o Asaas confirmar o valor integral da cobrança atual.
 
+O T03 (#72) estende a mesma unidade para qualquer Decor e acrescenta cartão de
+crédito à vista em página hospedada pelo Asaas, sem alterar este fluxo Pix. Ver
+[`mvp-card-checkout.md`](mvp-card-checkout.md).
+
 ## Fronteiras
 
 - O servidor é o único criador da cobrança. O cliente não envia valor, link,

@@ -1,13 +1,37 @@
 package br.com.urbana.connect.domain.payment.port.out;
 
+import br.com.urbana.connect.domain.payment.model.AsaasHostedCheckout;
 import br.com.urbana.connect.domain.payment.model.AsaasPixCharge;
+import br.com.urbana.connect.domain.payment.model.AsaasProviderPayment;
+import br.com.urbana.connect.domain.payment.model.HostedCardCheckoutRequest;
+import br.com.urbana.connect.domain.payment.model.PaymentProviderUnavailableException;
 import br.com.urbana.connect.domain.payment.model.PixChargeRequest;
 
-/** Boundary for server-owned Asaas Pix charge creation. */
+import java.util.List;
+
+/** Boundary for server-owned Asaas Pix charges and hosted single-payment card checkouts. */
 public interface AsaasPaymentGateway {
     boolean available();
 
     AsaasPixCharge createPixCharge(PixChargeRequest request);
+
+    /**
+     * Creates the provider-hosted single-payment credit-card checkout. The
+     * application never receives or forwards card number, CVV or holder data.
+     */
+    default AsaasHostedCheckout createCardCheckout(HostedCardCheckoutRequest request) {
+        throw new PaymentProviderUnavailableException(
+                "Asaas hosted credit-card checkout is not supported by this adapter");
+    }
+
+    /**
+     * Reads the payment linked to a checkout for provider-authoritative
+     * status, amount, reference and payment-method verification.
+     */
+    default List<AsaasProviderPayment> findCheckoutPayments(String checkoutId) {
+        throw new PaymentProviderUnavailableException(
+                "Asaas checkout payment lookup is not supported by this adapter");
+    }
 
     /**
      * Whether this adapter can remove a still-payable charge before a revised

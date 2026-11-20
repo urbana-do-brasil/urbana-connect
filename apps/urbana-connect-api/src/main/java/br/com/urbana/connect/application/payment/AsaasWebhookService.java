@@ -1,6 +1,7 @@
 package br.com.urbana.connect.application.payment;
 
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
+import br.com.urbana.connect.domain.payment.model.AsaasProviderPayment;
 import br.com.urbana.connect.domain.payment.model.BriefingReleaseNotice;
 import br.com.urbana.connect.domain.payment.model.JointCharge;
 import br.com.urbana.connect.domain.payment.model.JointChargeItem;
@@ -8,6 +9,8 @@ import br.com.urbana.connect.domain.payment.model.JointChargeStatus;
 import br.com.urbana.connect.domain.payment.model.PaymentCharge;
 import br.com.urbana.connect.domain.payment.model.PaymentChargeStatus;
 import br.com.urbana.connect.domain.payment.model.PaymentEventRecord;
+import br.com.urbana.connect.domain.payment.model.PaymentMethod;
+import br.com.urbana.connect.domain.payment.port.out.AsaasPaymentGateway;
 import br.com.urbana.connect.domain.payment.port.out.BriefingReleaseNoticeGateway;
 import br.com.urbana.connect.domain.payment.port.out.JointChargeGateway;
 import br.com.urbana.connect.domain.payment.port.out.PaymentChargeGateway;
@@ -19,19 +22,27 @@ import org.slf4j.LoggerFactory;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
 /**
- * Applies Asaas webhook events. Only a terminal RECEIVED Pix event for the
- * current charge, with the exact expected amount and external reference, can
- * release the briefing. Event ids are persisted before the business rule.
+ * Applies Asaas webhook events. Pix releases only on the terminal RECEIVED
+ * event. Hosted credit-card checkouts release only after the linked payment is
+ * read back from the provider and confirmed as captured or received with the
+ * exact expected amount, reference and billing type. An authorization, a
+ * pending charge, a browser redirect or the checkout-level PAID flag alone
+ * never releases the briefing.
  */
 public class AsaasWebhookService {
     private static final Logger LOGGER = LoggerFactory.getLogger(AsaasWebhookService.class);
     private static final String PAID_EVENT = "PAYMENT_RECEIVED";
+    private static final String CONFIRMED_EVENT = "PAYMENT_CONFIRMED";
     private static final String PAID_STATUS = "RECEIVED";
+    private static final String CONFIRMED_STATUS = "CONFIRMED";
     private static final String PIX = "PIX";
+    private static final String CREDIT_CARD = "CREDIT_CARD";
+    private static final String CHECKOUT_PAID = "CHECKOUT_PAID";
 
     private final PaymentEventGateway events;
     private final PaymentChargeGateway charges;
@@ -39,32 +50,46 @@ public class AsaasWebhookService {
     private final CommercialPolicyService policy;
     private final BriefingReleaseNoticeGateway notices;
     private final JointChargeGateway jointCharges;
+    private final AsaasPaymentGateway asaas;
     private final Clock clock;
 
     public AsaasWebhookService(PaymentEventGateway events, PaymentChargeGateway charges,
                                ReceptionConversationGateway conversations, CommercialPolicyService policy,
                                BriefingReleaseNoticeGateway notices, Clock clock) {
-        this(events, charges, conversations, policy, notices, clock, null);
+        this(events, charges, conversations, policy, notices, clock, null, null);
     }
 
     public AsaasWebhookService(PaymentEventGateway events, PaymentChargeGateway charges,
                                ReceptionConversationGateway conversations, CommercialPolicyService policy,
                                BriefingReleaseNoticeGateway notices, Clock clock,
                                JointChargeGateway jointCharges) {
+        this(events, charges, conversations, policy, notices, clock, jointCharges, null);
+    }
+
+    public AsaasWebhookService(PaymentEventGateway events, PaymentChargeGateway charges,
+                               ReceptionConversationGateway conversations, CommercialPolicyService policy,
+                               BriefingReleaseNoticeGateway notices, Clock clock,
+                               JointChargeGateway jointCharges, AsaasPaymentGateway asaas) {
         this.events = Objects.requireNonNull(events, "events");
         this.charges = Objects.requireNonNull(charges, "charges");
         this.conversations = Objects.requireNonNull(conversations, "conversations");
         this.policy = Objects.requireNonNull(policy, "policy");
         this.notices = Objects.requireNonNull(notices, "notices");
         this.jointCharges = jointCharges;
+        this.asaas = asaas;
         this.clock = Objects.requireNonNull(clock, "clock");
     }
 
     public Result process(AsaasWebhookEvent event, String payloadHash) {
         Objects.requireNonNull(event, "event");
         if (event.id() == null || event.id().isBlank()
-                || event.event() == null || event.event().isBlank()
-                || event.payment() == null || event.payment().id() == null
+                || event.event() == null || event.event().isBlank()) {
+            throw new IllegalArgumentException("provider event is incomplete");
+        }
+        if (event.checkoutEvent()) {
+            return processCheckoutEvent(event, payloadHash);
+        }
+        if (event.payment() == null || event.payment().id() == null
                 || event.payment().id().isBlank()) {
             throw new IllegalArgumentException("provider event is incomplete");
         }
@@ -77,7 +102,7 @@ public class AsaasWebhookService {
             return reconcileDuplicate(payment, now);
         }
 
-        Optional<PaymentCharge> found = charges.findByProviderChargeId(payment.id());
+        Optional<PaymentCharge> found = findSingleCharge(payment);
         if (found.isPresent()) {
             return processSingle(event, payment, found.orElseThrow(), now);
         }
@@ -90,6 +115,111 @@ public class AsaasWebhookService {
         return Result.UNKNOWN_CHARGE;
     }
 
+    private Result processCheckoutEvent(AsaasWebhookEvent event, String payloadHash) {
+        AsaasWebhookEvent.Checkout checkout = event.checkout();
+        if (checkout == null || checkout.id() == null || checkout.id().isBlank()) {
+            throw new IllegalArgumentException("provider checkout event is incomplete");
+        }
+        Instant now = clock.instant();
+        boolean firstDelivery = events.recordIfAbsent(new PaymentEventRecord(event.id(), "ASAAS",
+                checkout.id(), event.event(), checkout.status(), null,
+                checkout.externalReference(), payloadHash, now));
+        if (!firstDelivery) {
+            return reconcileDuplicateCheckout(event, checkout, now);
+        }
+        Optional<PaymentCharge> found = charges.findByProviderChargeId(checkout.id());
+        if (found.isEmpty()) {
+            return Result.UNKNOWN_CHARGE;
+        }
+        return processCheckout(event, checkout, found.orElseThrow(), now);
+    }
+
+    private Result processCheckout(AsaasWebhookEvent event, AsaasWebhookEvent.Checkout checkout,
+                                   PaymentCharge charge, Instant now) {
+        if (charge.status() == PaymentChargeStatus.RELEASED) {
+            return Result.ALREADY_RELEASED;
+        }
+        if (!charge.uses(PaymentMethod.CREDIT_CARD)) {
+            charges.save(charge.markReview("CHECKOUT_EVENT_FOR_NON_CARD_CHARGE",
+                    checkout.status(), now));
+            return Result.REVIEW_REQUIRED;
+        }
+        if (charge.status() == PaymentChargeStatus.PAID_ON_SUPERSEDED
+                || charge.status() == PaymentChargeStatus.PAID_REVIEW_REQUIRED) {
+            return Result.REVIEW_REQUIRED;
+        }
+        if (charge.status() == PaymentChargeStatus.SUPERSEDED) {
+            if (CHECKOUT_PAID.equals(event.event())) {
+                charges.save(charge.markPaidOnSuperseded(checkout.status(), now));
+                return Result.SUPERSEDED_REVIEW;
+            }
+            return Result.NOT_APPROVED;
+        }
+        if (!CHECKOUT_PAID.equals(event.event())) {
+            if (charge.status() == PaymentChargeStatus.AWAITING_PAYMENT) {
+                charges.save(charge.recordProviderStatus(checkout.status(), now));
+            }
+            return Result.NOT_APPROVED;
+        }
+        if (charge.status() != PaymentChargeStatus.AWAITING_PAYMENT || !charge.current()) {
+            charges.save(charge.markReview("CHARGE_NOT_AWAITING_PAYMENT", checkout.status(), now));
+            return Result.REVIEW_REQUIRED;
+        }
+        return releaseVerifiedCard(charge, checkout.id(), now);
+    }
+
+    /**
+     * A checkout-level PAID event is only a trigger. The linked payment must be
+     * read back from Asaas and must be captured/received with the exact amount,
+     * internal reference and card billing type before the page is released.
+     */
+    private Result releaseVerifiedCard(PaymentCharge charge, String checkoutId, Instant now) {
+        if (asaas == null) {
+            charges.save(charge.markReview("CHECKOUT_VERIFICATION_UNAVAILABLE",
+                    "CHECKOUT_PAID", now));
+            return Result.REVIEW_REQUIRED;
+        }
+        List<AsaasProviderPayment> payments = asaas.findCheckoutPayments(checkoutId);
+        if (payments == null || payments.isEmpty()) {
+            charges.save(charge.recordProviderStatus("CHECKOUT_PAID_UNVERIFIED", now));
+            return Result.NOT_APPROVED;
+        }
+        if (payments.size() > 1) {
+            charges.save(charge.markReview("AMBIGUOUS_CHECKOUT_PAYMENTS", "CHECKOUT_PAID", now));
+            return Result.REVIEW_REQUIRED;
+        }
+        AsaasProviderPayment payment = payments.getFirst();
+        if (payment.deleted()) {
+            charges.save(charge.recordProviderStatus(payment.providerStatus(), now));
+            return Result.NOT_APPROVED;
+        }
+        if (!PaymentMethod.CREDIT_CARD.matchesProviderBillingType(payment.billingType())) {
+            charges.save(charge.markReview("PAYMENT_METHOD_MISMATCH",
+                    payment.providerStatus(), now));
+            return Result.REVIEW_REQUIRED;
+        }
+        if (payment.checkoutSessionId() != null && !checkoutId.equals(payment.checkoutSessionId())) {
+            charges.save(charge.markReview("CHECKOUT_SESSION_MISMATCH",
+                    payment.providerStatus(), now));
+            return Result.REVIEW_REQUIRED;
+        }
+        boolean sameReference = charge.externalReference().equals(payment.externalReference());
+        boolean sameAmount = charge.matchesAcceptedAmount(payment.value());
+        if (!sameReference || !sameAmount) {
+            charges.save(charge.markReview(!sameReference
+                    ? "EXTERNAL_REFERENCE_MISMATCH" : "AMOUNT_MISMATCH",
+                    payment.providerStatus(), now));
+            return Result.REVIEW_REQUIRED;
+        }
+        if (!isCapturedCardStatus(payment.providerStatus())) {
+            // PENDING, AWAITING_RISK_ANALYSIS, AUTHORIZED-only and declined
+            // cards stay blocked; the checkout may still be retried.
+            charges.save(charge.recordProviderStatus(payment.providerStatus(), now));
+            return Result.NOT_APPROVED;
+        }
+        return release(charge, payment.providerStatus(), now);
+    }
+
     private Result processSingle(AsaasWebhookEvent event, AsaasWebhookEvent.Payment payment,
                                  PaymentCharge charge, Instant now) {
         if (charge.status() == PaymentChargeStatus.RELEASED) {
@@ -99,6 +229,14 @@ public class AsaasWebhookService {
                 || charge.status() == PaymentChargeStatus.PAID_ON_SUPERSEDED) {
             return Result.REVIEW_REQUIRED;
         }
+        if (charge.uses(PaymentMethod.CREDIT_CARD)) {
+            return processCard(event, payment, charge, now);
+        }
+        return processPix(event, payment, charge, now);
+    }
+
+    private Result processPix(AsaasWebhookEvent event, AsaasWebhookEvent.Payment payment,
+                              PaymentCharge charge, Instant now) {
         if (charge.status() == PaymentChargeStatus.SUPERSEDED) {
             if (isPaidPix(event, payment)) {
                 charges.save(charge.markPaidOnSuperseded(payment.status(), now));
@@ -112,7 +250,7 @@ public class AsaasWebhookService {
         }
 
         if (!isPaidPix(event, payment)) {
-            if (PIX.equals(payment.billingType()) && "CONFIRMED".equals(payment.status())) {
+            if (PIX.equals(payment.billingType()) && CONFIRMED_STATUS.equals(payment.status())) {
                 // Asaas documents CONFIRMED as temporary for Pix on some
                 // accounts. Keep the charge awaiting the terminal RECEIVED
                 // event instead of treating the precautionary state as proof.
@@ -135,12 +273,50 @@ public class AsaasWebhookService {
             return Result.REVIEW_REQUIRED;
         }
 
-        if (!charges.markReleased(charge.id(), payment.status(), now)) {
+        return release(charge, payment.status(), now);
+    }
+
+    private Result processCard(AsaasWebhookEvent event, AsaasWebhookEvent.Payment payment,
+                               PaymentCharge charge, Instant now) {
+        if (charge.status() == PaymentChargeStatus.SUPERSEDED) {
+            if (isPaidCard(event, payment)) {
+                charges.save(charge.markPaidOnSuperseded(payment.status(), now));
+                return Result.SUPERSEDED_REVIEW;
+            }
+            return Result.NOT_APPROVED;
+        }
+        if (charge.status() != PaymentChargeStatus.AWAITING_PAYMENT || !charge.current()) {
+            charges.save(charge.markReview("CHARGE_NOT_AWAITING_PAYMENT", payment.status(), now));
+            return Result.REVIEW_REQUIRED;
+        }
+        if (!isPaidCard(event, payment)) {
+            if (isPaidLike(payment)) {
+                charges.save(charge.markReview("PAYMENT_NOT_APPROVED_CREDIT_CARD",
+                        payment.status(), now));
+                return Result.REVIEW_REQUIRED;
+            }
+            // PAYMENT_AUTHORIZED (authorization only), await-risk, pending and
+            // capture-refused events keep the page blocked.
+            charges.save(charge.recordProviderStatus(payment.status(), now));
+            return Result.NOT_APPROVED;
+        }
+
+        boolean sameReference = charge.externalReference().equals(payment.externalReference());
+        boolean sameAmount = charge.matchesAcceptedAmount(payment.value());
+        if (!sameReference || !sameAmount) {
+            charges.save(charge.markReview(!sameReference
+                    ? "EXTERNAL_REFERENCE_MISMATCH" : "AMOUNT_MISMATCH", payment.status(), now));
+            return Result.REVIEW_REQUIRED;
+        }
+        return release(charge, payment.status(), now);
+    }
+
+    private Result release(PaymentCharge charge, String providerStatus, Instant now) {
+        if (!charges.markReleased(charge.id(), providerStatus, now)) {
             PaymentCharge latest = charges.findById(charge.id()).orElse(charge);
             return latest.status() == PaymentChargeStatus.RELEASED
                     ? Result.ALREADY_RELEASED : Result.REVIEW_REQUIRED;
         }
-
         confirmConversation(charge, now);
         notices.recordIfAbsent(BriefingReleaseNotice.queued(charge, now));
         return Result.RELEASED;
@@ -171,7 +347,7 @@ public class AsaasWebhookService {
             return Result.REVIEW_REQUIRED;
         }
         if (!isPaidPix(event, payment)) {
-            if (PIX.equals(payment.billingType()) && "CONFIRMED".equals(payment.status())) {
+            if (PIX.equals(payment.billingType()) && CONFIRMED_STATUS.equals(payment.status())) {
                 jointCharges.save(charge.recordProviderStatus(payment.status(), now));
                 return Result.NOT_APPROVED;
             }
@@ -210,8 +386,21 @@ public class AsaasWebhookService {
         return Result.SUPERSEDED_REVIEW;
     }
 
-    private Result reconcileDuplicate(AsaasWebhookEvent.Payment payment, Instant now) {
+    /**
+     * A Pix charge is keyed by the payment id. A hosted card charge is keyed by
+     * the checkout id, so payment events also resolve through checkoutSession.
+     */
+    private Optional<PaymentCharge> findSingleCharge(AsaasWebhookEvent.Payment payment) {
         Optional<PaymentCharge> found = charges.findByProviderChargeId(payment.id());
+        if (found.isEmpty() && payment.checkoutSession() != null
+                && !payment.checkoutSession().isBlank()) {
+            found = charges.findByProviderChargeId(payment.checkoutSession());
+        }
+        return found;
+    }
+
+    private Result reconcileDuplicate(AsaasWebhookEvent.Payment payment, Instant now) {
+        Optional<PaymentCharge> found = findSingleCharge(payment);
         if (found.isPresent()) {
             PaymentCharge released = found.orElseThrow();
             if (released.released()) {
@@ -236,6 +425,35 @@ public class AsaasWebhookService {
                     return Result.REVIEW_REQUIRED;
                 }
             }
+        }
+        return Result.DUPLICATE;
+    }
+
+    /**
+     * Retries a checkout verification after an at-least-once redelivery. This
+     * lets a transient provider lookup failure or a still-pending payment
+     * release later without a second charge or a second notice.
+     */
+    private Result reconcileDuplicateCheckout(AsaasWebhookEvent event,
+                                              AsaasWebhookEvent.Checkout checkout, Instant now) {
+        Optional<PaymentCharge> found = charges.findByProviderChargeId(checkout.id());
+        if (found.isEmpty()) {
+            return Result.UNKNOWN_CHARGE;
+        }
+        PaymentCharge charge = found.orElseThrow();
+        if (charge.released()) {
+            return Result.ALREADY_RELEASED;
+        }
+        if (CHECKOUT_PAID.equals(event.event())
+                && charge.status() == PaymentChargeStatus.AWAITING_PAYMENT
+                && charge.current() && charge.uses(PaymentMethod.CREDIT_CARD)) {
+            return releaseVerifiedCard(charge, checkout.id(), now);
+        }
+        if (charge.status() == PaymentChargeStatus.PAID_ON_SUPERSEDED) {
+            return Result.SUPERSEDED_REVIEW;
+        }
+        if (charge.status() == PaymentChargeStatus.PAID_REVIEW_REQUIRED) {
+            return Result.REVIEW_REQUIRED;
         }
         return Result.DUPLICATE;
     }
@@ -310,8 +528,25 @@ public class AsaasWebhookService {
                 && !Boolean.TRUE.equals(payment.deleted());
     }
 
+    /**
+     * Card flow: PAYMENT_CONFIRMED means the amount was captured (the balance
+     * may not be available yet); PAYMENT_RECEIVED means it is settled. Both are
+     * valid full-payment confirmations. PAYMENT_AUTHORIZED is only an
+     * authorization and is never accepted here.
+     */
+    private static boolean isPaidCard(AsaasWebhookEvent event, AsaasWebhookEvent.Payment payment) {
+        boolean paidEvent = CONFIRMED_EVENT.equals(event.event()) || PAID_EVENT.equals(event.event());
+        return paidEvent && isCapturedCardStatus(payment.status())
+                && CREDIT_CARD.equals(payment.billingType())
+                && !Boolean.TRUE.equals(payment.deleted());
+    }
+
+    private static boolean isCapturedCardStatus(String status) {
+        return CONFIRMED_STATUS.equals(status) || PAID_STATUS.equals(status);
+    }
+
     private static boolean isPaidLike(AsaasWebhookEvent.Payment payment) {
-        return PAID_STATUS.equals(payment.status()) || "CONFIRMED".equals(payment.status());
+        return PAID_STATUS.equals(payment.status()) || CONFIRMED_STATUS.equals(payment.status());
     }
 
     public enum Result {
