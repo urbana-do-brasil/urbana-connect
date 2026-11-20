@@ -1,0 +1,64 @@
+export type BriefingStatus = 'DRAFT' | 'AWAITING_REVIEW' | 'APPROVED' | 'CHANGES_REQUESTED';
+
+export interface ArchitectQueueItem {
+  briefingId: string;
+  status: BriefingStatus;
+  serviceType: string;
+  serviceName: string;
+  environmentName: string | null;
+  submittedAt: string;
+  revision: number;
+  photoCount: number;
+}
+
+export interface ArchitectQueue {
+  items: ArchitectQueueItem[];
+  waitingCount: number;
+}
+
+export interface ArchitectAttachment {
+  id: string;
+  kind: 'PHOTO' | 'VIDEO';
+  contentType: string;
+  size: number;
+  url: string;
+}
+
+export interface ArchitectBriefing {
+  briefingId: string;
+  serviceType: string;
+  serviceName: string;
+  status: BriefingStatus;
+  submittedAt: string | null;
+  reviewedAt: string | null;
+  reviewedBy: string | null;
+  missingItems: string[];
+  revision: number;
+  readyForScheduling: boolean;
+  duplicate: boolean;
+  draft: {
+    environmentName: string | null;
+    widthMeters: number | null;
+    lengthMeters: number | null;
+    ceilingMeters: number | null;
+    notes: string | null;
+    updatedAt: string | null;
+  };
+  attachments: ArchitectAttachment[];
+  requirements: {
+    minPhotos: number;
+    maxPhotos: number;
+    maxVideos: number;
+    videoRequired: boolean;
+    measurementsRequired: boolean;
+  };
+}
+
+export type ReviewDecision = 'APPROVED' | 'CHANGES_REQUESTED';
+
+export interface ArchitectApi {
+  queue(): Promise<ArchitectQueue>;
+  view(briefingId: string): Promise<ArchitectBriefing>;
+  review(briefingId: string, decision: ReviewDecision, missingItems?: string[]): Promise<ArchitectBriefing>;
+  file(briefingId: string, fileId: string): Promise<Blob>;
+}

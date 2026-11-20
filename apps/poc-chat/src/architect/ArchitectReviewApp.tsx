@@ -1,0 +1,366 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { ArchitectApiError, ArchitectClient } from './architectClient';
+import type {
+  ArchitectApi,
+  ArchitectBriefing,
+  ArchitectQueue,
+  ArchitectQueueItem,
+  ReviewDecision,
+} from './architectContracts';
+
+const TOKEN_KEY = 'urbana.architect.token';
+
+interface ArchitectReviewAppProps {
+  createApi?: (token: string) => ArchitectApi;
+  initialToken?: string;
+  initialBriefingId?: string;
+}
+
+const defaultCreateApi = (token: string): ArchitectApi => new ArchitectClient(token);
+
+export default function ArchitectReviewApp({
+  createApi = defaultCreateApi,
+  initialToken,
+  initialBriefingId,
+}: ArchitectReviewAppProps) {
+  const [token, setToken] = useState(() => initialToken ?? sessionStorage.getItem(TOKEN_KEY) ?? '');
+  const [draftToken, setDraftToken] = useState('');
+  const [queue, setQueue] = useState<ArchitectQueue | null>(null);
+  const [briefing, setBriefing] = useState<ArchitectBriefing | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [missingText, setMissingText] = useState('');
+  const [busy, setBusy] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const initialId = useRef(initialBriefingId ?? queryBriefingId());
+  const initialOpened = useRef(false);
+  const factoryRef = useRef(createApi);
+  const api = useMemo(() => (token.trim().length === 0 ? null : factoryRef.current(token)), [token]);
+
+  const handleFailure = useCallback((failure: unknown) => {
+    setError(describe(failure));
+    if (failure instanceof ArchitectApiError && failure.status === 401) {
+      sessionStorage.removeItem(TOKEN_KEY);
+      setToken('');
+      setQueue(null);
+      setBriefing(null);
+      setSelectedId(null);
+    }
+  }, []);
+
+  const refreshQueue = useCallback(async () => {
+    if (api === null) return;
+    setBusy('QUEUE');
+    try {
+      setQueue(await api.queue());
+      setError(null);
+    } catch (failure) {
+      handleFailure(failure);
+    } finally {
+      setBusy(null);
+    }
+  }, [api, handleFailure]);
+
+  const open = useCallback(async (briefingId: string) => {
+    if (api === null) return;
+    setSelectedId(briefingId);
+    setBusy('VIEW');
+    setNotice(null);
+    setError(null);
+    try {
+      setBriefing(await api.view(briefingId));
+    } catch (failure) {
+      setBriefing(null);
+      handleFailure(failure);
+    } finally {
+      setBusy(null);
+    }
+  }, [api, handleFailure]);
+
+  useEffect(() => {
+    void refreshQueue();
+  }, [refreshQueue]);
+
+  useEffect(() => {
+    if (api === null || initialOpened.current || !initialId.current) return;
+    initialOpened.current = true;
+    void open(initialId.current);
+  }, [api, open]);
+
+  function signIn(event: FormEvent<HTMLFormElement>): void {
+    event.preventDefault();
+    const value = draftToken.trim();
+    if (value.length === 0) {
+      setError('Informe a credencial da arquiteta.');
+      return;
+    }
+    sessionStorage.setItem(TOKEN_KEY, value);
+    setError(null);
+    setNotice(null);
+    setToken(value);
+  }
+
+  function signOut(): void {
+    sessionStorage.removeItem(TOKEN_KEY);
+    setToken('');
+    setDraftToken('');
+    setQueue(null);
+    setBriefing(null);
+    setSelectedId(null);
+    setNotice(null);
+    setError(null);
+  }
+
+  async function decide(decision: ReviewDecision): Promise<void> {
+    if (api === null || briefing === null) return;
+    let missingItems: string[] = [];
+    if (decision === 'CHANGES_REQUESTED') {
+      missingItems = missingText.split('\n').map((item) => item.trim()).filter((item) => item.length > 0);
+      if (missingItems.length === 0) {
+        setError('Liste ao menos um item pendente antes de registrar.');
+        return;
+      }
+    }
+    setBusy(decision);
+    try {
+      const result = await api.review(briefing.briefingId, decision, missingItems);
+      setBriefing(result);
+      setMissingText('');
+      setNotice(decision === 'APPROVED'
+        ? 'Materiais aprovados. A unidade saiu da fila de revisão.'
+        : 'Pendências registradas. A unidade saiu da fila até a correção.');
+      setError(null);
+      await refreshQueue();
+    } catch (failure) {
+      handleFailure(failure);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function openFile(fileId: string): Promise<void> {
+    if (api === null || briefing === null) return;
+    setBusy('FILE');
+    try {
+      const blob = await api.file(briefing.briefingId, fileId);
+      const url = URL.createObjectURL(blob);
+      window.open(url, '_blank', 'noopener');
+    } catch (failure) {
+      handleFailure(failure);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  if (token.trim().length === 0) {
+    return (
+      <div className="operator-auth-shell">
+        <section className="operator-auth" aria-label="Acesso à revisão">
+          <p className="eyebrow">Urbana Connect</p>
+          <h1>Revisão de briefings</h1>
+          <p>Acesso restrito à arquiteta responsável pela unidade. O link do cliente não abre este painel.</p>
+          <form onSubmit={signIn}>
+            <label htmlFor="architect-token">Credencial da arquiteta</label>
+            <input
+              id="architect-token"
+              type="password"
+              autoComplete="current-password"
+              value={draftToken}
+              onChange={(event) => {
+                setDraftToken(event.target.value);
+                if (error !== null) setError(null);
+              }}
+            />
+            <button type="submit">Entrar no painel</button>
+          </form>
+          {error === null ? null : <p className="operator-error" role="alert">{error}</p>}
+        </section>
+      </div>
+    );
+  }
+
+  return (
+    <div className="operator-shell">
+      <header className="operator-header">
+        <div>
+          <p className="eyebrow">Urbana Connect</p>
+          <h1>Revisão de briefings</h1>
+        </div>
+        <button type="button" className="operator-secondary" onClick={signOut}>Sair</button>
+      </header>
+
+      <div className="operator-body">
+        <aside className="operator-queue" aria-label="Fila Aguardando revisão">
+          <div className="operator-queue__heading">
+            <h2>Aguardando revisão</h2>
+            <button type="button" className="operator-secondary" onClick={() => void refreshQueue()}
+              disabled={busy !== null}>
+              Atualizar fila
+            </button>
+          </div>
+          <p className="operator-queue__count">
+            {queue === null ? 'Carregando fila…' : `${queue.waitingCount} aguardando`}
+          </p>
+          {queue === null || queue.items.length === 0 ? (
+            <p className="operator-empty">Nenhum briefing aguardando revisão.</p>
+          ) : (
+            <ul className="operator-queue__items">
+              {queue.items.map((item) => (
+                <li key={item.briefingId}>
+                  <button
+                    type="button"
+                    className="operator-queue__item"
+                    aria-current={item.briefingId === selectedId ? 'true' : undefined}
+                    onClick={() => void open(item.briefingId)}
+                  >
+                    <span className="operator-queue__contact">{queueLabel(item)}</span>
+                    <span className="operator-status operator-status--waiting">Aguardando revisão</span>
+                    <span className="operator-queue__context">
+                      {item.serviceName} · {item.photoCount} foto(s)
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </aside>
+
+        <main className="operator-conversation">
+          {briefing === null ? (
+            <section className="operator-placeholder" aria-label="Selecione um briefing">
+              <h2>Selecione um briefing</h2>
+              <p>Abra a unidade certa para conferir medidas, respostas e arquivos.</p>
+            </section>
+          ) : (
+            <>
+              <header className="operator-conversation__header">
+                <div>
+                  <h2>Briefing — {briefing.draft.environmentName ?? briefing.serviceName}</h2>
+                  <p role="status">{statusLabel(briefing)}</p>
+                </div>
+                {briefing.status === 'AWAITING_REVIEW' ? (
+                  <button type="button" onClick={() => void decide('APPROVED')}
+                    disabled={busy !== null}>
+                    Aprovar materiais
+                  </button>
+                ) : null}
+              </header>
+
+              <dl className="briefing-details">
+                <div><dt>Serviço</dt><dd>{briefing.serviceName}</dd></div>
+                <div><dt>Enviado em</dt><dd>{formatDateTime(briefing.submittedAt)}</dd></div>
+                <div><dt>Largura</dt><dd>{measure(briefing.draft.widthMeters)}</dd></div>
+                <div><dt>Comprimento</dt><dd>{measure(briefing.draft.lengthMeters)}</dd></div>
+                <div><dt>Pé-direito</dt><dd>{measure(briefing.draft.ceilingMeters)}</dd></div>
+                <div><dt>Observações</dt><dd>{briefing.draft.notes ?? 'Sem observações.'}</dd></div>
+              </dl>
+
+              <section className="briefing-files" aria-label="Arquivos do briefing">
+                <h3>Arquivos privados</h3>
+                {briefing.attachments.length === 0 ? (
+                  <p className="operator-empty">Nenhum arquivo enviado.</p>
+                ) : (
+                  <ul>
+                    {briefing.attachments.map((attachment, index) => (
+                      <li key={attachment.id}>
+                        <button type="button" className="operator-secondary"
+                          onClick={() => void openFile(attachment.id)} disabled={busy !== null}>
+                          Abrir {attachment.kind === 'PHOTO' ? 'foto' : 'vídeo'} {index + 1}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+
+              {briefing.status === 'AWAITING_REVIEW' ? (
+                <section className="briefing-review" aria-label="Decisão da revisão">
+                  <label htmlFor="missing-items">Itens pendentes (um por linha)</label>
+                  <textarea
+                    id="missing-items"
+                    rows={4}
+                    value={missingText}
+                    onChange={(event) => {
+                      setMissingText(event.target.value);
+                      if (error !== null) setError(null);
+                    }}
+                    placeholder="Ex.: Falta uma foto da parede oposta."
+                    disabled={busy !== null}
+                  />
+                  <button type="button" className="operator-secondary"
+                    onClick={() => void decide('CHANGES_REQUESTED')} disabled={busy !== null}>
+                    Registrar pendências
+                  </button>
+                </section>
+              ) : (
+                <section className="briefing-decision" aria-label="Resultado da revisão">
+                  {briefing.status === 'CHANGES_REQUESTED' ? (
+                    <>
+                      <h3>Itens pendentes</h3>
+                      <ul>
+                        {briefing.missingItems.map((item) => <li key={item}>{item}</li>)}
+                      </ul>
+                    </>
+                  ) : (
+                    <p>Materiais aprovados por {briefing.reviewedBy ?? 'arquiteta'}.</p>
+                  )}
+                  <p>Revisado em {formatDateTime(briefing.reviewedAt)}.</p>
+                </section>
+              )}
+            </>
+          )}
+          {notice === null ? null : <p className="operator-notice" role="status">{notice}</p>}
+          {error === null ? null : <p className="operator-error" role="alert">{error}</p>}
+        </main>
+      </div>
+    </div>
+  );
+}
+
+function queueLabel(item: ArchitectQueueItem): string {
+  return item.environmentName === null
+    ? item.serviceName
+    : `${item.environmentName} · ${item.serviceName}`;
+}
+
+function statusLabel(briefing: ArchitectBriefing): string {
+  switch (briefing.status) {
+    case 'AWAITING_REVIEW':
+      return 'Aguardando revisão';
+    case 'APPROVED':
+      return 'Materiais aprovados';
+    case 'CHANGES_REQUESTED':
+      return 'Correções solicitadas';
+    case 'DRAFT':
+      return 'Rascunho';
+    default:
+      return briefing.status;
+  }
+}
+
+function formatDateTime(value: string | null): string {
+  if (value === null) return 'Não informado';
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime())
+    ? 'Não informado'
+    : parsed.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+}
+
+function measure(value: number | null): string {
+  return value === null ? 'Não informado' : `${value} m`;
+}
+
+function queryBriefingId(): string | null {
+  try {
+    return new URLSearchParams(globalThis.location?.search ?? '').get('briefingId');
+  } catch {
+    return null;
+  }
+}
+
+function describe(failure: unknown): string {
+  if (failure instanceof ArchitectApiError) {
+    return failure.message;
+  }
+  return 'Não foi possível concluir a ação. Tente novamente.';
+}

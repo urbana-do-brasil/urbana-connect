@@ -23,9 +23,11 @@ describe("poc-chat container contract", () => {
     expect(template).toMatch(/location\s*=\s*\/health\s*\{/);
     expect(template).toContain("human/messages|ownership/urba|payment-proof/approve");
     expect(template).toContain("location /api/operator/");
+    expect(template).toContain("location /api/briefing/architect/");
     expect(template).toMatch(/location\s+\/api\/\s*\{\s*return\s+404;/s);
     expect(template).toContain("# No other API route is proxied by default.");
     expect(template).toMatch(/try_files\s+\$uri\s*=404;/);
+    expect(template).toMatch(/location\s+~\s+\^\/painel\/revisao\/\?\$\s*\{/);
     expect(template).toMatch(/location\s+~\s+\^\/painel\/\?\$\s*\{/);
   });
 
