@@ -3,6 +3,11 @@
 Implementação do ticket [#73](https://github.com/urbana-do-brasil/urbana-connect/issues/73)
 sob a especificação [#69](https://github.com/urbana-do-brasil/urbana-connect/issues/69).
 
+> Evolução: o [#74](https://github.com/urbana-do-brasil/urbana-connect/issues/74)
+> adiciona o envio para revisão, a fila da arquiteta e o aviso interno. Consulte
+> [`briefing-review-t05.md`](briefing-review-t05.md). O T04 permanece como
+> registro do recorte de preenchimento e retomada.
+
 ## Escopo entregue
 
 - Briefing web responsivo para uma Decor Interiores, sem conta de cliente, aceitando o link de uma cobrança de unidade única ou de um item de cobrança conjunta do #71.
