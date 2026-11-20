@@ -117,7 +117,7 @@ As mesmas variáveis do T01 continuam valendo:
 | `ASAAS_API_KEY` | vazio | Chave fornecida pelo ambiente |
 | `ASAAS_CUSTOMER_ID` | vazio | Cliente Asaas de teste |
 | `ASAAS_WEBHOOK_TOKEN` | vazio | Token do webhook |
-| `BRIEFING_BASE_URL` | `http://localhost:8080` | Base dos links opacos |
+| `BRIEFING_BASE_URL` | `http://localhost:3000` | Ingress público local dos links opacos |
 | `PAYMENTS_POC_API_ENABLED` | `false` | Habilita os endpoints de demonstração |
 | `PAYMENTS_POC_API_TOKEN` | vazio | Bearer do endpoint de demonstração |
 
@@ -138,6 +138,30 @@ evento terminal, deduplicação, revisão com aceite novo, remoção da cobranç
 anterior no provedor, falha de remoção com revisão humana, pagamento tardio da
 cobrança substituída sem liberar a nova e sem estorno, e confirmação financeira
 durante atendimento humano sem mensagem de saída.
+
+## Disponibilidade conversacional e dependências
+
+O backend do T02 está disponível pela API autenticada de demonstração e reutiliza
+a evidência durável de cada aceite. O caminho conversacional do Hermes continua
+no recorte de uma unidade do T01. Isso é uma limitação explícita, não uma
+aceitação implícita de várias unidades:
+
+- `ReceptionConversation` vincula exatamente uma unidade de contratação, um
+  serviço e um ambiente por vez.
+- Não existe regra aprovada para acumular várias unidades na mesma conversa,
+  decidir quando uma confirmação textual cobre mais de um item ou revisar a
+  composição sem perder a evidência individual.
+- O T02 não trata um `Aceito` como aceite de outra unidade. Cada
+  `termsPresentationId` da cobrança conjunta precisa ter sua própria evidência
+  aceita e atual; o servidor rejeita a composição se qualquer unidade faltar.
+- Até que essa conversa multiunidade seja especificada, o cliente que precisa de
+  várias unidades deve ser atendido pelo fluxo operacional/API do T02, sem
+  promessa de que o chat resolverá a composição sozinho.
+
+**Status:** backend, evidência por unidade, cobrança discriminada e histórico
+estão implementados e testados; a disponibilidade pelo chat permanece parcial
+e bloqueada por decisão de produto/especificação. Não considerar o critério de
+aceite do T02 concluído até esse caminho ser especificado e validado.
 
 ## Decisões em aberto e limites
 

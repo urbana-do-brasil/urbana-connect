@@ -135,6 +135,19 @@ O controller só é registrado quando `urbana.payments.asaas.enabled=true`, como
 no recorte do T01. Nenhum provedor é chamado para abrir, salvar ou recuperar o
 briefing.
 
+## Formulários por serviço
+
+O recorte entrega formulário somente para **Decor Interiores**, o primeiro
+serviço com perguntas e materiais mínimos validados pela arquiteta. Decor
+Pintura, Decor Fachada e Decor Reforma permanecem sem formulário e falham
+fechado (`BriefingFormPolicy.requirementsFor` retorna vazio); o cliente não
+recebe um rascunho nem uma lista de requisitos inventada.
+
+O bloqueio é de conteúdo, não de código: faltam as perguntas, medidas e
+materiais mínimos aprovados para cada um dos três serviços. Um template
+configurável só deve ser adicionado depois dessa validação e com o mesmo
+tratamento fail-closed; não criar campos ou obrigatoriedades por inferência.
+
 ## Fronteiras futuras
 
 - **#71 — cobrança/unidade:** a resolução do link usa

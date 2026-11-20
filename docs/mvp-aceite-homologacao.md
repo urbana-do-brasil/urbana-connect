@@ -16,7 +16,16 @@ Testes locais com simuladores não comprovam a operação em homologação. Usar
 
 ## Jornada principal
 
-Repetir com **Decor Interiores, Decor Pintura, Decor Fachada e Decor Reforma**. Distribuir Pix e cartão à vista entre os ensaios, cobrindo os dois meios no sandbox.
+A jornada completa de briefing e revisão está habilitada somente para **Decor
+Interiores**, o primeiro serviço com perguntas e materiais mínimos validados pela
+arquiteta. **Decor Pintura, Decor Fachada e Decor Reforma** ainda não têm
+formulário aprovado e falham fechado; para esses três, o aceite fica bloqueado
+até a arquiteta validar os requisitos. Não preencher requisitos por inferência
+nem considerar a jornada de quatro serviços concluída.
+
+Quando os formulários forem aprovados, repetir a jornada com os quatro serviços.
+Distribuir Pix e cartão à vista entre os ensaios, cobrindo os dois meios no
+sandbox.
 
 1. Iniciar a conversa, identificar serviço e ambiente e conferir o resumo e o aceite dos termos. Registrar a escolha sobre os avisos separadamente; recusar não impede a compra.
 2. Confirmar que o briefing está bloqueado enquanto o pagamento estiver pendente. Após a aprovação integral da cobrança correta no Asaas sandbox, verificar que a unidade certa pode avançar.
@@ -29,7 +38,7 @@ Repetir com **Decor Interiores, Decor Pintura, Decor Fachada e Decor Reforma**. 
 | Cenário | Evidência esperada |
 | --- | --- |
 | Cobrança pendente, rejeitada ou divergente | Nenhuma liberação do briefing. A equipe verifica também eventos duplicados e pagamento por cobrança substituída, sem estorno automático. |
-| Duas unidades em cobrança conjunta | Vínculo de aceite e pagamento preservado; uma unidade aprovada pode avançar enquanto a outra aguarda correção. |
+| Duas unidades em cobrança conjunta | Vínculo de aceite e pagamento preservado; uma unidade aprovada pode avançar enquanto a outra aguarda correção. Usar a API/operação do T02: o caminho conversacional multiunidade ainda não está especificado e não deve ser declarado concluído. |
 | Acesso privado | Um link encaminhado não dá acesso ao conteúdo. Uma identidade não autorizada não consulta briefing ou anexos. Usar apenas as contas e os arquivos fictícios preparados para o ensaio. |
 | Atendimento humano | A arquiteta assume, lê o histórico e responde na mesma conversa; a Urba fica em silêncio. Após devolução explícita, no máximo uma mensagem pertinente, sem replay. |
 | Avisos operacionais | Conferir os três avisos e a unidade correta. Fora da janela, sem autorização ou modelo aprovado e habilitado, nenhum texto livre é enviado. |
