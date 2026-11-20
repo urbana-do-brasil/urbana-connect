@@ -7,6 +7,7 @@ import org.springframework.data.mongodb.core.index.Indexed;
 import org.springframework.data.mongodb.core.mapping.Document;
 
 import java.time.Instant;
+import java.util.List;
 
 @Data
 @Document(collection = "briefing_attachments")
@@ -21,4 +22,10 @@ public class BriefingAttachmentDocument {
     private long sizeBytes;
     private Instant createdAt;
     private long version;
+    /**
+     * Object keys replaced in this attachment slot. They are recorded in the
+     * same conditional update that wins the replacement, so retention can
+     * delete an orphan only when it is safely attributable to this briefing.
+     */
+    private List<String> supersededStorageKeys;
 }

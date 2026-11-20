@@ -29,6 +29,9 @@ public class SecurityConfig {
                 // Architect identity is enforced by the briefing controller; the
                 // operator panel token is deliberately not reused.
                 auth.requestMatchers("/api/briefing/architect/**").permitAll();
+                // The isolated retention operations controller enforces its own
+                // bearer credential and is only present when explicitly enabled.
+                auth.requestMatchers("/api/briefing/retention/**").permitAll();
                 // The controller performs the bearer-token check; only its
                 // intended HTTP method is reachable anonymously.
                 auth.requestMatchers(HttpMethod.POST, "/internal/poc/domain-tools/**").permitAll();

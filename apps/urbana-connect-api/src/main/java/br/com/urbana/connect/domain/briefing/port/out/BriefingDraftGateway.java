@@ -51,4 +51,7 @@ public interface BriefingDraftGateway {
     Optional<BriefingDraft> recordReview(String id, String decision, String reviewerId,
                                          List<String> missingItems, List<String> correctionFields,
                                          Instant now);
+
+    /** Exact removal used only after a matching retention tombstone wins. */
+    void deleteById(String id);
 }

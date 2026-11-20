@@ -93,6 +93,26 @@ describe('cliente de revisão da arquiteta', () => {
     ]);
   });
 
+  it('registra a data efetiva da entrega com o corpo esperado', async () => {
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    const client = new ArchitectClient('arch-token', async (url, init) => {
+      calls.push({ url: String(url), init });
+      return jsonResponse({
+        briefingId: 'briefing-1',
+        deliveryDate: '2026-11-19',
+        supportEndsOn: '2027-02-19',
+        retentionStatus: 'ACTIVE',
+        duplicate: false,
+      });
+    });
+
+    const result = await client.recordDelivery('briefing-1', '2026-11-19');
+
+    expect(result.supportEndsOn).toBe('2027-02-19');
+    expect(calls[0]?.url).toBe('/api/briefing/architect/briefing-1/delivery');
+    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({ deliveryDate: '2026-11-19' });
+  });
+
   it('baixa arquivo privado com a credencial e sem cookie', async () => {
     const calls: Array<{ url: string; init?: RequestInit }> = [];
     const client = new ArchitectClient('arch-token', async (url, init) => {

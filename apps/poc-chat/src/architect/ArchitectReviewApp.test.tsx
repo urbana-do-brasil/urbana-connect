@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -7,6 +7,7 @@ import { ArchitectApiError } from './architectClient';
 import type {
   ArchitectApi,
   ArchitectBriefing,
+  ArchitectDelivery,
   ArchitectQueue,
   CorrectionField,
 } from './architectContracts';
@@ -76,6 +77,7 @@ class FakeApi implements ArchitectApi {
     correctionFields: CorrectionField[];
   }> = [];
   readonly files: Array<{ id: string; fileId: string }> = [];
+  readonly deliveries: Array<{ id: string; deliveryDate: string }> = [];
 
   async queue(): Promise<ArchitectQueue> {
     if (this.failQueue !== null) throw this.failQueue;
@@ -109,6 +111,17 @@ class FakeApi implements ArchitectApi {
   async file(briefingId: string, fileId: string): Promise<Blob> {
     this.files.push({ id: briefingId, fileId });
     return new Blob([new Uint8Array([0xff, 0xd8])]);
+  }
+
+  async recordDelivery(briefingId: string, deliveryDate: string): Promise<ArchitectDelivery> {
+    this.deliveries.push({ id: briefingId, deliveryDate });
+    return {
+      briefingId,
+      deliveryDate,
+      supportEndsOn: '2027-02-19',
+      retentionStatus: 'ACTIVE',
+      duplicate: false,
+    };
   }
 }
 
@@ -215,6 +228,31 @@ describe('painel de revisão de briefings', () => {
     expect(await screen.findByRole('heading', { name: /itens pendentes/i })).toBeVisible();
     expect(screen.getByText(/nenhum campo foi liberado para correção/i)).toBeVisible();
     await user.click(screen.getByRole('button', { name: /atualizar fila/i }));
+  });
+
+  it('registra a data efetiva da entrega na unidade aprovada e mostra o fim da guarda', async () => {
+    const user = userEvent.setup();
+    const api = new FakeApi();
+    api.currentBriefing = {
+      ...briefing(),
+      status: 'APPROVED',
+      reviewedAt: '2026-11-19T12:05:00Z',
+      reviewedBy: 'arch-demo',
+      readyForScheduling: true,
+    };
+    render(<ArchitectReviewApp createApi={() => api} initialToken="arch-token"
+      initialBriefingId="briefing-1" />);
+
+    const input = await screen.findByLabelText(/data efetiva da entrega/i);
+    fireEvent.change(input, { target: { value: '2026-11-19' } });
+    await user.click(screen.getByRole('button', { name: /registrar entrega/i }));
+
+    await waitFor(() => expect(api.deliveries).toEqual([
+      { id: 'briefing-1', deliveryDate: '2026-11-19' },
+    ]));
+    expect(await screen.findByText(/fim da guarda do briefing: 19\/02\/2027/i)).toBeVisible();
+    expect(screen.getByText(/entrega registrada em 19\/11\/2026/i)).toBeVisible();
+    expect(screen.queryByLabelText(/data efetiva da entrega/i)).not.toBeInTheDocument();
   });
 
   it('abre diretamente a unidade do link interno e mantém os demais estados', async () => {

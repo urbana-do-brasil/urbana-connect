@@ -7,16 +7,19 @@ import br.com.urbana.connect.domain.briefing.port.out.BriefingAccessGateway;
 import br.com.urbana.connect.domain.briefing.port.out.BriefingAttachmentGateway;
 import br.com.urbana.connect.domain.briefing.port.out.BriefingDraftGateway;
 import br.com.urbana.connect.domain.briefing.port.out.BriefingFileStorage;
+import br.com.urbana.connect.domain.briefing.port.out.BriefingRetentionGateway;
 import br.com.urbana.connect.domain.reception.port.out.ChannelAddressGateway;
 import br.com.urbana.connect.infrastructure.briefing.LocalBriefingFileStorage;
 import br.com.urbana.connect.infrastructure.mail.SmtpBriefingReviewNotifier;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.briefing.MongoBriefingAccessGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.briefing.MongoBriefingAttachmentGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.briefing.MongoBriefingDraftGateway;
+import br.com.urbana.connect.infrastructure.persistence.mongodb.briefing.MongoBriefingRetentionGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.briefing.SpringDataBriefingAccessChallengeRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.briefing.SpringDataBriefingAccessSessionRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.briefing.SpringDataBriefingAttachmentRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.briefing.SpringDataBriefingDraftRepository;
+import br.com.urbana.connect.infrastructure.persistence.mongodb.briefing.SpringDataBriefingRetentionRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.MongoChannelAddressGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataChannelAddressRepository;
 import br.com.urbana.connect.interfaces.rest.MetaWebhookSignatureFilter;
@@ -61,6 +64,12 @@ public class BriefingConfiguration {
     }
 
     @Bean
+    public BriefingRetentionGateway briefingRetentionGateway(
+            SpringDataBriefingRetentionRepository repository, MongoTemplate template) {
+        return new MongoBriefingRetentionGateway(repository, template);
+    }
+
+    @Bean
     public BriefingAccessGateway briefingAccessGateway(
             SpringDataBriefingAccessChallengeRepository challenges,
             SpringDataBriefingAccessSessionRepository sessions,
@@ -88,24 +97,53 @@ public class BriefingConfiguration {
     @Bean
     public BriefingAccessService briefingAccessService(BriefingPageService locator,
                                                        BriefingAccessGateway access,
+                                                       BriefingRetentionGateway retentions,
                                                        ObjectProvider<ChannelAddressGateway> addresses,
                                                        BriefingProperties properties, Clock clock) {
-        return new BriefingAccessService(locator, access, Optional.ofNullable(addresses.getIfAvailable()),
-                properties, clock);
+        return new BriefingAccessService(locator, access, retentions,
+                Optional.ofNullable(addresses.getIfAvailable()), properties, clock);
     }
 
     @Bean
     public BriefingDraftService briefingDraftService(BriefingDraftGateway drafts,
                                                      BriefingAttachmentGateway attachments,
+                                                     BriefingRetentionGateway retentions,
                                                      BriefingFileStorage storage,
                                                      CommercialPolicyService catalog,
                                                      BriefingProperties properties,
                                                      ObjectProvider<BriefingReviewNotifier> notifier,
                                                      ObjectProvider<BriefingCorrectionNotifier> correctionNotifier,
                                                      Clock clock) {
-        return new BriefingDraftService(drafts, attachments, storage, catalog, properties,
+        return new BriefingDraftService(drafts, attachments, retentions, storage, catalog, properties,
                 Optional.ofNullable(notifier.getIfAvailable()),
                 Optional.ofNullable(correctionNotifier.getIfAvailable()), clock);
+    }
+
+    @Bean
+    public BriefingRetentionService briefingRetentionService(BriefingDraftGateway drafts,
+                                                             BriefingAttachmentGateway attachments,
+                                                             BriefingRetentionGateway retentions,
+                                                             BriefingFileStorage storage,
+                                                             BriefingProperties properties,
+                                                             Clock clock) {
+        return new BriefingRetentionService(drafts, attachments, retentions, storage, properties, clock);
+    }
+
+    /**
+     * Final retention operations are a separate default-off identity. A
+     * missing token denies every approval, and startup fails if the destructive
+     * operations console is enabled without a credential.
+     */
+    @Bean
+    public RetentionOperationsAuthenticator retentionOperationsAuthenticator(
+            BriefingProperties properties) {
+        BriefingProperties.Retention retention = properties.getRetention();
+        if (retention.isOperationsEnabled() && retention.getOperationsToken().isBlank()) {
+            throw new IllegalStateException(
+                    "urbana.briefing.retention.operations-token is required when retention operations are enabled");
+        }
+        return new RetentionOperationsAuthenticator(retention.getOperationsToken(),
+                retention.getOperationsPrincipalId());
     }
 
     /**

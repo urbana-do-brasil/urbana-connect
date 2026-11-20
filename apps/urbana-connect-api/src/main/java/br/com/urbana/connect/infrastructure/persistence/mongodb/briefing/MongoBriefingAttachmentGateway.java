@@ -65,10 +65,17 @@ public final class MongoBriefingAttachmentGateway implements BriefingAttachmentG
                 .set("contentType", replacement.contentType())
                 .set("sizeBytes", replacement.sizeBytes())
                 .set("createdAt", replacement.createdAt())
+                .addToSet("supersededStorageKeys", expectedStorageKey)
                 .inc("version", 1);
         return Optional.ofNullable(template.findAndModify(query, update,
                 FindAndModifyOptions.options().returnNew(true), BriefingAttachmentDocument.class))
                 .map(this::toDomain);
+    }
+
+    @Override
+    public boolean deleteByIdAndBriefingId(String id, String briefingId) {
+        Query query = Query.query(Criteria.where("_id").is(id).and("briefingId").is(briefingId));
+        return template.remove(query, BriefingAttachmentDocument.class).getDeletedCount() > 0;
     }
 
     private BriefingAttachmentDocument toDocument(BriefingAttachment attachment) {
@@ -81,12 +88,15 @@ public final class MongoBriefingAttachmentGateway implements BriefingAttachmentG
         document.setSizeBytes(attachment.sizeBytes());
         document.setCreatedAt(attachment.createdAt());
         document.setVersion(attachment.version());
+        document.setSupersededStorageKeys(attachment.supersededStorageKeys());
         return document;
     }
 
     private BriefingAttachment toDomain(BriefingAttachmentDocument document) {
         return new BriefingAttachment(document.getId(), document.getBriefingId(), document.getKind(),
                 document.getStorageKey(), document.getContentType(), document.getSizeBytes(),
-                document.getCreatedAt(), document.getVersion());
+                document.getCreatedAt(), document.getVersion(),
+                document.getSupersededStorageKeys() == null ? List.of()
+                        : document.getSupersededStorageKeys());
     }
 }

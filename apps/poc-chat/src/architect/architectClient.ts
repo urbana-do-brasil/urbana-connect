@@ -1,6 +1,7 @@
 import type {
   ArchitectApi,
   ArchitectBriefing,
+  ArchitectDelivery,
   ArchitectQueue,
   CorrectionField,
   ReviewDecision,
@@ -57,6 +58,20 @@ export class ArchitectClient implements ArchitectApi {
       throw new ArchitectApiError('A revisão retornou um formato inválido.', 200);
     }
     return value as unknown as ArchitectBriefing;
+  }
+
+  async recordDelivery(briefingId: string, deliveryDate: string): Promise<ArchitectDelivery> {
+    const value = await this.request(
+      `/api/briefing/architect/${encodeURIComponent(briefingId)}/delivery`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ deliveryDate }),
+      },
+    );
+    if (!isRecord(value) || typeof value.supportEndsOn !== 'string') {
+      throw new ArchitectApiError('O registro de entrega retornou um formato inválido.', 200);
+    }
+    return value as unknown as ArchitectDelivery;
   }
 
   async file(briefingId: string, fileId: string): Promise<Blob> {

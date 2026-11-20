@@ -3,11 +3,13 @@ package br.com.urbana.connect.interfaces.rest.briefing;
 import br.com.urbana.connect.application.briefing.BriefingArchitectAuthenticator;
 import br.com.urbana.connect.application.briefing.BriefingDraftService;
 import br.com.urbana.connect.application.briefing.BriefingException;
+import br.com.urbana.connect.application.briefing.BriefingRetentionService;
 import br.com.urbana.connect.domain.briefing.model.BriefingArchitectPrincipal;
 import br.com.urbana.connect.domain.briefing.model.BriefingAttachment;
 import br.com.urbana.connect.domain.briefing.model.BriefingAttachmentKind;
 import br.com.urbana.connect.domain.briefing.model.BriefingDraft;
 import br.com.urbana.connect.domain.briefing.model.BriefingFormRequirements;
+import br.com.urbana.connect.domain.briefing.model.BriefingRetention;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
@@ -36,11 +38,14 @@ import java.util.List;
 public class BriefingArchitectController {
     private final BriefingArchitectAuthenticator authenticator;
     private final BriefingDraftService service;
+    private final BriefingRetentionService retentionService;
 
     public BriefingArchitectController(BriefingArchitectAuthenticator authenticator,
-                                       BriefingDraftService service) {
+                                       BriefingDraftService service,
+                                       BriefingRetentionService retentionService) {
         this.authenticator = authenticator;
         this.service = service;
+        this.retentionService = retentionService;
     }
 
     @GetMapping("/queue")
@@ -61,7 +66,25 @@ public class BriefingArchitectController {
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
         BriefingArchitectPrincipal principal = authenticate(authorization);
         BriefingDraftService.StateView state = service.architectView(principal, briefingId);
-        return ok(StateResponse.from(briefingId, state, false));
+        return ok(StateResponse.from(briefingId, state, false,
+                retentionService.findForBriefing(briefingId).orElse(null)));
+    }
+
+    @PostMapping("/{briefingId}/delivery")
+    public ResponseEntity<DeliveryResponse> delivery(
+            @PathVariable String briefingId,
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @RequestBody(required = false) DeliveryRequest request) {
+        BriefingArchitectPrincipal principal = authenticate(authorization);
+        if (request == null) {
+            throw BriefingException.retentionInvalid("delivery body is required");
+        }
+        BriefingRetentionService.DeliveryResult result = retentionService.recordDelivery(principal,
+                briefingId, request.deliveryDate());
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .header("X-Content-Type-Options", "nosniff")
+                .body(DeliveryResponse.from(result));
     }
 
     @PostMapping("/{briefingId}/review")
@@ -75,7 +98,8 @@ public class BriefingArchitectController {
         }
         BriefingDraftService.ReviewResult result = service.review(principal, briefingId,
                 request.decision(), request.missingItems(), request.correctionFields());
-        return ok(StateResponse.from(briefingId, result.state(), result.duplicate()));
+        return ok(StateResponse.from(briefingId, result.state(), result.duplicate(),
+                retentionService.findForBriefing(briefingId).orElse(null)));
     }
 
     @GetMapping("/{briefingId}/files/{fileId}")
@@ -117,12 +141,28 @@ public class BriefingArchitectController {
                                 List<String> correctionFields) {
     }
 
+    public record DeliveryRequest(String deliveryDate) {
+    }
+
+    public record DeliveryResponse(String briefingId, String deliveryDate, String supportEndsOn,
+                                   String retentionStatus, boolean duplicate) {
+        static DeliveryResponse from(BriefingRetentionService.DeliveryResult result) {
+            BriefingRetention retention = result.retention();
+            return new DeliveryResponse(retention.briefingId(),
+                    retention.deliveryDate() == null ? null : retention.deliveryDate().toString(),
+                    retention.supportEndsOn() == null ? null : retention.supportEndsOn().toString(),
+                    retention.status(), result.duplicate());
+        }
+    }
+
     public record StateResponse(String briefingId, String serviceType, String serviceName, String status,
                                 Instant submittedAt, Instant reviewedAt, String reviewedBy,
                                 List<String> missingItems, List<String> correctionFields, long revision,
                                 boolean readyForScheduling, boolean duplicate, DraftResponse draft,
-                                List<AttachmentResponse> attachments, RequirementsResponse requirements) {
-        static StateResponse from(String briefingId, BriefingDraftService.StateView view, boolean duplicate) {
+                                List<AttachmentResponse> attachments, RequirementsResponse requirements,
+                                String deliveryDate, String supportEndsOn, String retentionStatus) {
+        static StateResponse from(String briefingId, BriefingDraftService.StateView view,
+                                  boolean duplicate, BriefingRetention retention) {
             BriefingDraft draft = view.draft();
             return new StateResponse(briefingId, draft.serviceType(), view.serviceName(), draft.status(),
                     draft.submittedAt(), draft.reviewedAt(), draft.reviewedBy(), draft.missingItems(),
@@ -131,7 +171,12 @@ public class BriefingArchitectController {
                             draft.ceilingMeters(), draft.notes(), draft.updatedAt()),
                     view.attachments().stream().map(attachment -> AttachmentResponse.from(briefingId, attachment))
                             .toList(),
-                    RequirementsResponse.from(view.requirements()));
+                    RequirementsResponse.from(view.requirements()),
+                    retention == null || retention.deliveryDate() == null ? null
+                            : retention.deliveryDate().toString(),
+                    retention == null || retention.supportEndsOn() == null ? null
+                            : retention.supportEndsOn().toString(),
+                    retention == null ? null : retention.status());
         }
     }
 

@@ -172,6 +172,11 @@ h1, h2, p { margin-top: 0; }
 .briefing-review__field input { width: 16px; height: 16px; accent-color: #e4572e; }
 .briefing-decision ul { margin: 0 0 10px; padding-left: 20px; color: #9c3a22; line-height: 1.5; }
 .briefing-decision p { margin: 4px 0; color: #5b453a; font-size: 13px; }
+.briefing-delivery { display: grid; gap: 8px; margin: 10px 0; border: 1px solid #eee5de; border-radius: 10px; padding: 12px; }
+.briefing-delivery label { color: #5b453a; font-size: 12px; font-weight: 800; }
+.briefing-delivery .hint { margin: 0; color: #8a6a5b; font-size: 12px; line-height: 1.4; }
+.briefing-delivery input { border: 1px solid #dfd2c9; border-radius: 10px; padding: 10px 11px; color: inherit; font: inherit; }
+.briefing-delivery button { justify-self: start; }
 
 @media (max-width: 780px) {
   .operator-body { grid-template-columns: 1fr; }

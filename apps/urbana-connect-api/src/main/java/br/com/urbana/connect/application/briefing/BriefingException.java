@@ -23,7 +23,12 @@ public class BriefingException extends RuntimeException {
         BRIEFING_FILE_CHANGED,
         REVIEW_NOT_PENDING,
         REVIEW_ALREADY_DECIDED,
-        INVALID_REVIEW
+        INVALID_REVIEW,
+        RETENTION_PRINCIPAL_REQUIRED,
+        RETENTION_INVALID,
+        RETENTION_DELIVERY_CONFLICT,
+        RETENTION_NOT_ELIGIBLE,
+        RETENTION_INCOMPLETE
     }
 
     private final Code code;
@@ -139,5 +144,28 @@ public class BriefingException extends RuntimeException {
 
     public static BriefingException invalidReview(String message) {
         return new BriefingException(Code.INVALID_REVIEW, message);
+    }
+
+    public static BriefingException retentionPrincipalRequired() {
+        return new BriefingException(Code.RETENTION_PRINCIPAL_REQUIRED,
+                "A retention operations principal is required");
+    }
+
+    public static BriefingException retentionInvalid(String message) {
+        return new BriefingException(Code.RETENTION_INVALID, message);
+    }
+
+    public static BriefingException retentionDeliveryConflict() {
+        return new BriefingException(Code.RETENTION_DELIVERY_CONFLICT,
+                "A different actual delivery date is already recorded");
+    }
+
+    public static BriefingException retentionNotEligible(List<String> reasons) {
+        return new BriefingException(Code.RETENTION_NOT_ELIGIBLE,
+                "The briefing retention operation is not eligible", reasons, null);
+    }
+
+    public static BriefingException retentionIncomplete(String message, Throwable cause) {
+        return new BriefingException(Code.RETENTION_INCOMPLETE, message, cause);
     }
 }

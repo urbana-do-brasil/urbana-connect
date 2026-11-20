@@ -82,6 +82,11 @@ public final class LocalBriefingFileStorage implements BriefingFileStorage {
         }
     }
 
+    @Override
+    public void deleteExact(String storageKey) throws IOException {
+        Files.deleteIfExists(resolve(storageKey));
+    }
+
     private Path resolve(String storageKey) {
         if (root == null) {
             throw new IllegalStateException("private briefing storage is disabled");

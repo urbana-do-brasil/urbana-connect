@@ -3,7 +3,9 @@ package br.com.urbana.connect.application.briefing;
 import br.com.urbana.connect.application.payment.BriefingPageService;
 import br.com.urbana.connect.domain.briefing.model.BriefingAccessChallenge;
 import br.com.urbana.connect.domain.briefing.model.BriefingAccessSession;
+import br.com.urbana.connect.domain.briefing.model.BriefingRetention;
 import br.com.urbana.connect.domain.briefing.port.out.BriefingAccessGateway;
+import br.com.urbana.connect.domain.briefing.port.out.BriefingRetentionGateway;
 import br.com.urbana.connect.domain.reception.port.out.ChannelAddressGateway;
 import org.springframework.dao.DuplicateKeyException;
 
@@ -32,15 +34,18 @@ public final class BriefingAccessService {
 
     private final BriefingPageService locator;
     private final BriefingAccessGateway sessions;
+    private final BriefingRetentionGateway retentions;
     private final Optional<ChannelAddressGateway> addresses;
     private final BriefingProperties properties;
     private final Clock clock;
 
     public BriefingAccessService(BriefingPageService locator, BriefingAccessGateway sessions,
+                                 BriefingRetentionGateway retentions,
                                  Optional<ChannelAddressGateway> addresses, BriefingProperties properties,
                                  Clock clock) {
         this.locator = Objects.requireNonNull(locator, "locator");
         this.sessions = Objects.requireNonNull(sessions, "sessions");
+        this.retentions = Objects.requireNonNull(retentions, "retentions");
         this.addresses = addresses == null ? Optional.empty() : addresses;
         this.properties = Objects.requireNonNull(properties, "properties");
         this.clock = Objects.requireNonNull(clock, "clock");
@@ -48,7 +53,7 @@ public final class BriefingAccessService {
 
     public PageView pageView(String token) {
         BriefingPageService.BriefingAccess access = locator.access(token);
-        if (!access.found()) {
+        if (!access.found() || contentDisposed(access)) {
             return new PageView(PageState.NOT_FOUND, access);
         }
         if (access.released()) {
@@ -59,7 +64,7 @@ public final class BriefingAccessService {
 
     public BriefingPageService.BriefingAccess requireReleased(String token) {
         BriefingPageService.BriefingAccess access = locator.access(token);
-        if (!access.found()) {
+        if (!access.found() || contentDisposed(access)) {
             throw BriefingException.notFound();
         }
         if (!access.released()) {
@@ -179,6 +184,13 @@ public final class BriefingAccessService {
 
     private static String sessionId(String chargeId, String browserHash) {
         return "access:" + chargeId + ":" + browserHash;
+    }
+
+    private boolean contentDisposed(BriefingPageService.BriefingAccess access) {
+        return access.contractingUnitId() != null
+                && retentions.findByContractingUnitId(access.contractingUnitId())
+                .filter(BriefingRetention::blocksContentAccess)
+                .isPresent();
     }
 
     private static boolean samePhone(String expected, String presented) {

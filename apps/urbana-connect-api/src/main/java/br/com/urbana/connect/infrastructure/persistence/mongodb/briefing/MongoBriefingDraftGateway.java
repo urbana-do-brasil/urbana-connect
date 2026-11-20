@@ -149,6 +149,11 @@ public final class MongoBriefingDraftGateway implements BriefingDraftGateway {
                 .map(this::toDomain);
     }
 
+    @Override
+    public void deleteById(String id) {
+        template.remove(Query.query(Criteria.where("_id").is(id)), BriefingDraftDocument.class);
+    }
+
     private BriefingDraftDocument toDocument(BriefingDraft draft) {
         BriefingDraftDocument document = new BriefingDraftDocument();
         document.setId(draft.id());

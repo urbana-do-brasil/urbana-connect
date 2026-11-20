@@ -11,4 +11,11 @@ public interface BriefingFileStorage {
     byte[] load(String storageKey) throws IOException;
 
     void delete(String storageKey);
+
+    /**
+     * Exact, observable removal for retention. Unlike {@link #delete(String)},
+     * an I/O failure is reported so the durable disposition can stay in a
+     * retryable {@code DISPOSING} state instead of claiming success.
+     */
+    void deleteExact(String storageKey) throws IOException;
 }

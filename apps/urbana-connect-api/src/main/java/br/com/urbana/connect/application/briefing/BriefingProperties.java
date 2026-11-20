@@ -24,6 +24,7 @@ public class BriefingProperties {
     private ReviewNotifications reviewNotifications = new ReviewNotifications();
     private CorrectionNotifications correctionNotifications = new CorrectionNotifications();
     private Architect architect = new Architect();
+    private Retention retention = new Retention();
 
     public String getStorageDir() {
         return storageDir;
@@ -123,6 +124,14 @@ public class BriefingProperties {
         this.architect = architect;
     }
 
+    public Retention getRetention() {
+        return retention;
+    }
+
+    public void setRetention(Retention retention) {
+        this.retention = retention == null ? new Retention() : retention;
+    }
+
     /** Internal e-mail notice for one explicit briefing submission. */
     public static class ReviewNotifications {
         private boolean enabled;
@@ -201,6 +210,71 @@ public class BriefingProperties {
 
         public void setToken(String token) {
             this.token = token;
+        }
+    }
+
+    /**
+     * T10 retention operations are a separate, default-off destructive
+     * surface. The scheduler is intentionally independent from the API switch
+     * so enabling a manual operations console cannot start automatic deletion.
+     */
+    public static class Retention {
+        private boolean operationsEnabled;
+        private String operationsToken = "";
+        private String operationsPrincipalId = "retention-operations";
+        private boolean schedulerEnabled;
+        private Duration reconcileInterval = Duration.ofHours(1);
+        private Duration initialDelay = Duration.ofMinutes(1);
+
+        public boolean isOperationsEnabled() {
+            return operationsEnabled;
+        }
+
+        public void setOperationsEnabled(boolean operationsEnabled) {
+            this.operationsEnabled = operationsEnabled;
+        }
+
+        public String getOperationsToken() {
+            return operationsToken;
+        }
+
+        public void setOperationsToken(String operationsToken) {
+            this.operationsToken = operationsToken == null ? "" : operationsToken;
+        }
+
+        public String getOperationsPrincipalId() {
+            return operationsPrincipalId;
+        }
+
+        public void setOperationsPrincipalId(String operationsPrincipalId) {
+            this.operationsPrincipalId = operationsPrincipalId == null
+                    || operationsPrincipalId.isBlank()
+                    ? "retention-operations" : operationsPrincipalId.trim();
+        }
+
+        public boolean isSchedulerEnabled() {
+            return schedulerEnabled;
+        }
+
+        public void setSchedulerEnabled(boolean schedulerEnabled) {
+            this.schedulerEnabled = schedulerEnabled;
+        }
+
+        public Duration getReconcileInterval() {
+            return reconcileInterval;
+        }
+
+        public void setReconcileInterval(Duration reconcileInterval) {
+            this.reconcileInterval = reconcileInterval == null
+                    ? Duration.ofHours(1) : reconcileInterval;
+        }
+
+        public Duration getInitialDelay() {
+            return initialDelay;
+        }
+
+        public void setInitialDelay(Duration initialDelay) {
+            this.initialDelay = initialDelay == null ? Duration.ofMinutes(1) : initialDelay;
         }
     }
 }

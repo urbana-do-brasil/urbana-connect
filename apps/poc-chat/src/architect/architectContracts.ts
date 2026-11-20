@@ -54,6 +54,9 @@ export interface ArchitectBriefing {
   revision: number;
   readyForScheduling: boolean;
   duplicate: boolean;
+  deliveryDate?: string | null;
+  supportEndsOn?: string | null;
+  retentionStatus?: string | null;
   draft: {
     environmentName: string | null;
     widthMeters: number | null;
@@ -72,6 +75,14 @@ export interface ArchitectBriefing {
   };
 }
 
+export interface ArchitectDelivery {
+  briefingId: string;
+  deliveryDate: string;
+  supportEndsOn: string;
+  retentionStatus: string;
+  duplicate: boolean;
+}
+
 export type ReviewDecision = 'APPROVED' | 'CHANGES_REQUESTED';
 
 export interface ArchitectApi {
@@ -79,5 +90,6 @@ export interface ArchitectApi {
   view(briefingId: string): Promise<ArchitectBriefing>;
   review(briefingId: string, decision: ReviewDecision, missingItems?: string[],
          correctionFields?: CorrectionField[]): Promise<ArchitectBriefing>;
+  recordDelivery(briefingId: string, deliveryDate: string): Promise<ArchitectDelivery>;
   file(briefingId: string, fileId: string): Promise<Blob>;
 }

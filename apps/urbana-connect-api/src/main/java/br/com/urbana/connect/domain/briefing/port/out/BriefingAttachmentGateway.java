@@ -24,4 +24,7 @@ public interface BriefingAttachmentGateway {
      */
     Optional<BriefingAttachment> replace(String id, long expectedVersion, String expectedStorageKey,
                                          BriefingAttachment replacement);
+
+    /** Exact removal for retention; never removes an attachment of another briefing. */
+    boolean deleteByIdAndBriefingId(String id, String briefingId);
 }

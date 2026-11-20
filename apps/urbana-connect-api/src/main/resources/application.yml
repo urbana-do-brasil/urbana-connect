@@ -122,6 +122,16 @@ urbana:
       principals:
         - id: ${BRIEFING_ARCHITECT_ID:}
           token: ${BRIEFING_ARCHITECT_TOKEN:}
+    retention:
+      # T10: the destructive operations console and scheduler are both
+      # default-off. Enabling operations requires its own token; it never
+      # activates the scheduler automatically.
+      operations-enabled: ${BRIEFING_RETENTION_OPERATIONS_ENABLED:false}
+      operations-token: ${BRIEFING_RETENTION_OPERATIONS_TOKEN:}
+      operations-principal-id: ${BRIEFING_RETENTION_OPERATIONS_PRINCIPAL_ID:retention-operations}
+      scheduler-enabled: ${BRIEFING_RETENTION_SCHEDULER_ENABLED:false}
+      reconcile-interval: ${BRIEFING_RETENTION_RECONCILE_INTERVAL:1h}
+      initial-delay: ${BRIEFING_RETENTION_INITIAL_DELAY:1m}
   # T08 scheduling handoff is default-off. Enabling it requires an explicit
   # authoritative https Google Agenda booking link; no agenda is inferred.
   # dispatch-enabled exercises only the internal delivery seam. Real WhatsApp

@@ -19,14 +19,17 @@ public class BriefingApiExceptionHandler {
     @ExceptionHandler(BriefingException.class)
     public ResponseEntity<Map<String, Object>> briefing(BriefingException failure) {
         HttpStatus status = switch (failure.code()) {
-            case ACCESS_REQUIRED, PRINCIPAL_REQUIRED -> HttpStatus.UNAUTHORIZED;
+            case ACCESS_REQUIRED, PRINCIPAL_REQUIRED, RETENTION_PRINCIPAL_REQUIRED ->
+                    HttpStatus.UNAUTHORIZED;
             case NOT_FOUND -> HttpStatus.NOT_FOUND;
             case PAYMENT_NOT_RELEASED -> HttpStatus.LOCKED;
-            case VERIFICATION_UNAVAILABLE, STORAGE_UNAVAILABLE -> HttpStatus.SERVICE_UNAVAILABLE;
+            case VERIFICATION_UNAVAILABLE, STORAGE_UNAVAILABLE, RETENTION_INCOMPLETE ->
+                    HttpStatus.SERVICE_UNAVAILABLE;
             case FORM_NOT_AVAILABLE, ATTACHMENT_LIMIT_REACHED, BRIEFING_INCOMPLETE, BRIEFING_LOCKED,
                  BRIEFING_FIELD_NOT_REQUESTED, BRIEFING_CORRECTION_NOT_AVAILABLE,
-                 BRIEFING_FILE_CHANGED, REVIEW_NOT_PENDING, REVIEW_ALREADY_DECIDED -> HttpStatus.CONFLICT;
-            case INVALID, INVALID_REVIEW -> HttpStatus.BAD_REQUEST;
+                 BRIEFING_FILE_CHANGED, REVIEW_NOT_PENDING, REVIEW_ALREADY_DECIDED,
+                 RETENTION_DELIVERY_CONFLICT, RETENTION_NOT_ELIGIBLE -> HttpStatus.CONFLICT;
+            case INVALID, INVALID_REVIEW, RETENTION_INVALID -> HttpStatus.BAD_REQUEST;
             case UNSUPPORTED_FILE_TYPE -> HttpStatus.UNSUPPORTED_MEDIA_TYPE;
             case FILE_TOO_LARGE -> HttpStatus.PAYLOAD_TOO_LARGE;
         };
@@ -40,8 +43,12 @@ public class BriefingApiExceptionHandler {
         body.put("error", failure.code() == BriefingException.Code.ACCESS_REQUIRED
                 ? "WHATSAPP_VERIFICATION_REQUIRED" : failure.code().name());
         if (!failure.details().isEmpty()) {
-            body.put(failure.code() == BriefingException.Code.BRIEFING_FIELD_NOT_REQUESTED
-                    ? "fields" : "missingItems", failure.details());
+            String detailKey = switch (failure.code()) {
+                case BRIEFING_FIELD_NOT_REQUESTED -> "fields";
+                case RETENTION_NOT_ELIGIBLE -> "blockingReasons";
+                default -> "missingItems";
+            };
+            body.put(detailKey, failure.details());
         }
         return response.body(body);
     }

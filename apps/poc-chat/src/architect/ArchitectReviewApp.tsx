@@ -33,6 +33,7 @@ export default function ArchitectReviewApp({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [missingText, setMissingText] = useState('');
   const [correctionFields, setCorrectionFields] = useState<CorrectionField[]>([]);
+  const [deliveryDate, setDeliveryDate] = useState(todayDate);
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -143,6 +144,31 @@ export default function ArchitectReviewApp({
         : 'Pendências registradas. A unidade saiu da fila até a correção.');
       setError(null);
       await refreshQueue();
+    } catch (failure) {
+      handleFailure(failure);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function registerDelivery(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+    if (api === null || briefing === null) return;
+    if (deliveryDate.trim().length === 0) {
+      setError('Informe a data efetiva da entrega.');
+      return;
+    }
+    setBusy('DELIVERY');
+    try {
+      const result = await api.recordDelivery(briefing.briefingId, deliveryDate);
+      setBriefing({
+        ...briefing,
+        deliveryDate: result.deliveryDate,
+        supportEndsOn: result.supportEndsOn,
+        retentionStatus: result.retentionStatus,
+      });
+      setNotice(`Entrega registrada. Fim da guarda do briefing: ${formatDate(result.supportEndsOn)}.`);
+      setError(null);
     } catch (failure) {
       handleFailure(failure);
     } finally {
@@ -344,7 +370,36 @@ export default function ArchitectReviewApp({
                       )}
                     </>
                   ) : (
-                    <p>Materiais aprovados por {briefing.reviewedBy ?? 'arquiteta'}.</p>
+                    <>
+                      <p>Materiais aprovados por {briefing.reviewedBy ?? 'arquiteta'}.</p>
+                      {briefing.deliveryDate ? (
+                        <p>
+                          Entrega registrada em {formatDate(briefing.deliveryDate)}. Guarda do
+                          briefing até {formatDate(briefing.supportEndsOn ?? null)}.
+                        </p>
+                      ) : (
+                        <form className="briefing-delivery" onSubmit={(event) => void registerDelivery(event)}>
+                          <label htmlFor="delivery-date">Data efetiva da entrega</label>
+                          <p className="hint">
+                            A guarda do briefing termina três meses após esta data. Registre apenas
+                            depois de entregar o serviço.
+                          </p>
+                          <input
+                            id="delivery-date"
+                            type="date"
+                            value={deliveryDate}
+                            onChange={(event) => {
+                              setDeliveryDate(event.target.value);
+                              if (error !== null) setError(null);
+                            }}
+                            disabled={busy !== null}
+                          />
+                          <button type="submit" disabled={busy !== null}>
+                            Registrar entrega
+                          </button>
+                        </form>
+                      )}
+                    </>
                   )}
                   <p>Revisado em {formatDateTime(briefing.reviewedAt)}.</p>
                 </section>
@@ -386,6 +441,20 @@ function formatDateTime(value: string | null): string {
   return Number.isNaN(parsed.getTime())
     ? 'Não informado'
     : parsed.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+}
+
+function formatDate(value: string | null): string {
+  if (value === null) return 'Não informado';
+  const parsed = new Date(`${value}T00:00:00`);
+  return Number.isNaN(parsed.getTime())
+    ? 'Não informado'
+    : parsed.toLocaleDateString('pt-BR', { dateStyle: 'short' });
+}
+
+function todayDate(): string {
+  const now = new Date();
+  const local = new Date(now.getTime() - now.getTimezoneOffset() * 60_000);
+  return local.toISOString().slice(0, 10);
 }
 
 function measure(value: number | null): string {

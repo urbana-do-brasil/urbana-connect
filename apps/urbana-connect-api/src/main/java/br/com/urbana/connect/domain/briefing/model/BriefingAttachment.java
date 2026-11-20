@@ -1,6 +1,7 @@
 package br.com.urbana.connect.domain.briefing.model;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 
 /** Private metadata for one customer-uploaded photo or optional video. */
@@ -12,7 +13,15 @@ public record BriefingAttachment(
         String contentType,
         long sizeBytes,
         Instant createdAt,
-        long version) {
+        long version,
+        List<String> supersededStorageKeys) {
+
+    public BriefingAttachment(String id, String briefingId, BriefingAttachmentKind kind,
+                              String storageKey, String contentType, long sizeBytes,
+                              Instant createdAt, long version) {
+        this(id, briefingId, kind, storageKey, contentType, sizeBytes, createdAt, version,
+                List.of());
+    }
 
     public BriefingAttachment {
         id = require(id, "id");
@@ -27,6 +36,13 @@ public record BriefingAttachment(
             throw new IllegalArgumentException("version must be non-negative");
         }
         createdAt = Objects.requireNonNull(createdAt, "createdAt");
+        supersededStorageKeys = supersededStorageKeys == null ? List.of()
+                : List.copyOf(supersededStorageKeys.stream()
+                        .filter(Objects::nonNull)
+                        .map(String::trim)
+                        .filter(value -> !value.isBlank())
+                        .distinct()
+                        .toList());
     }
 
     private static String require(String value, String field) {
