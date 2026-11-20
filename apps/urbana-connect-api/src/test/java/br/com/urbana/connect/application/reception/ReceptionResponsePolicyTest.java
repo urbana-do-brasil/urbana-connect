@@ -259,6 +259,29 @@ class ReceptionResponsePolicyTest {
     }
 
     @Test
+    void providerConfirmationIsTheOnlyAcceptedPaymentPathWhileAProviderChargeIsPending() {
+        CommercialPolicyService commercial = new CommercialPolicyService();
+        ReceptionConversation provider = commercial.selectService(conversation, "DECOR", NOW);
+        provider = commercial.presentTerms(provider, List.of(), NOW);
+        provider = commercial.acceptTerms(provider, NOW);
+        provider = commercial.prepareProviderPayment(provider, NOW);
+
+        AgentOutput proofPrompt = new AgentOutput(
+                "O Pix foi gerado. Depois do pagamento, envie o comprovante por aqui.",
+                AgentNextAction.AWAIT_PAYMENT_PROOF);
+        AgentOutput automatic = new AgentOutput(
+                "O Pix foi gerado. A confirmação é automática; o briefing será liberado "
+                        + "após o pagamento integral da cobrança.",
+                AgentNextAction.AWAIT_PAYMENT_CONFIRMATION);
+
+        assertThat(policy.validate(proofPrompt, provider, List.of(), NOW).accepted()).isFalse();
+        ReceptionResponsePolicy.ValidationResult result = policy.validate(
+                automatic, provider, List.of(), NOW);
+        assertThat(result.accepted()).isTrue();
+        assertThat(result.output()).isEqualTo(automatic);
+    }
+
+    @Test
     void acceptsAClarifyingQuestionThatUsesProjectAsAGenericDescriptor() {
         AgentOutput candidate = new AgentOutput(
                 "Olá! Sou a Urba, assistente virtual da Urbana do Brasil. "

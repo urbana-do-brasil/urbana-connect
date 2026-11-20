@@ -37,8 +37,11 @@ TOOL_DESCRIPTIONS = {
         "As formas aceitas são PIX ou CARD (cartão de crédito). Se a forma não tiver sido "
         "informada, não use a ferramenta: pergunte se a pessoa prefere PIX ou cartão de crédito. "
         "Nunca use `link` como método; o link é a instrução retornada após o preparo. "
-        "Depois do preparo, oriente 1 serviço por ambiente e peça o comprovante; a POC usa uma simulação "
-        "e não confirma que o player real permite escolher quantidade. "
+        "Depois do preparo, siga o `nextAction` e o `paymentMode` retornados: em "
+        "`AWAIT_PAYMENT_CONFIRMATION`/`PROVIDER`, a confirmação é automática; não peça comprovante. "
+        "Em `AWAIT_PAYMENT_PROOF`/`LEGACY_PROOF`, o fluxo legado pede comprovante; a POC usa uma "
+        "simulação e não confirma que o player real permite escolher quantidade. "
+        "Em ambos, oriente 1 serviço por ambiente. "
         "Não repita a chamada com os mesmos argumentos depois de uma rejeição: corrija a informação "
         "ou faça a pergunta necessária ao cliente."
     ),

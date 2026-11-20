@@ -66,6 +66,9 @@ class PluginToolsTest(unittest.TestCase):
         self.assertIn("aceitos", descriptions["prepare_payment"].lower())
         self.assertIn("1 serviço por ambiente", descriptions["prepare_payment"].lower())
         self.assertIn("simulação", descriptions["prepare_payment"].lower())
+        self.assertIn("nextaction", descriptions["prepare_payment"].lower())
+        self.assertIn("confirmação é automática", descriptions["prepare_payment"].lower())
+        self.assertIn("não peça comprovante", descriptions["prepare_payment"].lower())
 
     def test_prepare_payment_schema_enumerates_canonical_methods_with_natural_labels(self):
         registered = []
@@ -97,6 +100,11 @@ class PluginToolsTest(unittest.TestCase):
         self.assertIn("tour virtual", collapsed)
         self.assertIn("suporte", collapsed)
         self.assertIn("uma pergunta de perfil por vez", collapsed)
+        self.assertIn("confirmação é automática", collapsed)
+        self.assertIn("não peça comprovante", collapsed)
+        self.assertNotIn("depois de um preparo bem-sucedido, envie o link recebido e peça o comprovante",
+                         collapsed)
+        self.assertIn("no fluxo legado", collapsed)
         self.assertNotIn("await_payment_approval", normalized)
         self.assertNotIn("terms_not_accepted", normalized)
 

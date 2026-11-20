@@ -50,6 +50,9 @@ public final class StatefulDomainToolService implements DomainToolService {
     private static final String NOT_INFORMED = "NÃO INFORMADO";
     private static final String ENVIRONMENT = "ENVIRONMENT";
     private static final String CUSTOMER_MESSAGE = "customerMessage";
+    private static final String PAYMENT_MODE = "paymentMode";
+    private static final String PAYMENT_MODE_PROVIDER = "PROVIDER";
+    private static final String PAYMENT_MODE_LEGACY_PROOF = "LEGACY_PROOF";
     public static final String HUMAN_HANDOFF_ACK =
             "Vou encaminhar sua conversa para a arquiteta, que continuará com você por aqui.";
     private final CommercialPolicyService policy;
@@ -407,6 +410,7 @@ public final class StatefulDomainToolService implements DomainToolService {
                                                   PixCheckoutResult result) {
         Map<String, Object> payload = new LinkedHashMap<>();
         boolean creditCard = PaymentMethod.CREDIT_CARD.matchesProviderBillingType(result.billingType());
+        payload.put(PAYMENT_MODE, PAYMENT_MODE_PROVIDER);
         if ("RELEASED".equals(result.status())) {
             payload.put("status", "CONFIRMED");
             payload.put("nextAction", "NONE");
@@ -454,26 +458,27 @@ public final class StatefulDomainToolService implements DomainToolService {
         if (previousStatus == PaymentStatus.NOT_STARTED || previousStatus == PaymentStatus.REJECTED) {
             return Map.of("status", "PREPARED", "serviceType", conversation.selectedService(),
                     "instruction", policy.paymentUrl(conversation.selectedService()),
-                    "nextAction", "AWAIT_PAYMENT_PROOF",
+                    "nextAction", "AWAIT_PAYMENT_PROOF", PAYMENT_MODE, PAYMENT_MODE_LEGACY_PROOF,
                     CUSTOMER_MESSAGE, "Pagamento preparado. No link da POC, que é uma simulação, considere 1 serviço para cada ambiente contratado. Depois do pagamento, envie o comprovante por aqui.");
         }
         return switch (conversation.paymentStatus()) {
             case PREPARED -> Map.of("status", "ALREADY_PREPARED", "serviceType", conversation.selectedService(),
-                    "nextAction", "AWAIT_PAYMENT_PROOF",
+                    "nextAction", "AWAIT_PAYMENT_PROOF", PAYMENT_MODE, PAYMENT_MODE_LEGACY_PROOF,
                     CUSTOMER_MESSAGE, "O pagamento já foi preparado. Aguardo o comprovante por aqui.");
             case PROOF_RECEIVED -> Map.of("status", "PROOF_RECEIVED", "serviceType", conversation.selectedService(),
-                    "nextAction", "AWAIT_PAYMENT_APPROVAL",
+                    "nextAction", "AWAIT_PAYMENT_APPROVAL", PAYMENT_MODE, PAYMENT_MODE_LEGACY_PROOF,
                     CUSTOMER_MESSAGE, "O comprovante já foi recebido e aguarda validação humana.");
             case AWAITING_PROVIDER -> Map.of("status", "AWAITING_PAYMENT",
                     "serviceType", conversation.selectedService(),
-                    "nextAction", "AWAIT_PAYMENT_CONFIRMATION",
+                    "nextAction", "AWAIT_PAYMENT_CONFIRMATION", PAYMENT_MODE, PAYMENT_MODE_PROVIDER,
                     CUSTOMER_MESSAGE, "O Pix já foi gerado. A confirmação é automática; o briefing será "
                             + "liberado após o pagamento integral da cobrança.");
             case CONFIRMED -> Map.of("status", "CONFIRMED", "serviceType", conversation.selectedService(),
                     "nextAction", "NONE",
-                    CUSTOMER_MESSAGE, "O pagamento já foi confirmado pela arquiteta.");
+                    CUSTOMER_MESSAGE, "O pagamento já foi confirmado e o briefing está liberado.");
             case NOT_STARTED, REJECTED -> Map.of("status", conversation.paymentStatus().name(),
                     "serviceType", conversation.selectedService(), "nextAction", "NONE",
+                    PAYMENT_MODE, PAYMENT_MODE_LEGACY_PROOF,
                     CUSTOMER_MESSAGE, "Preciso confirmar essa etapa antes de continuar.");
         };
     }

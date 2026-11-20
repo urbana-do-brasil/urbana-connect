@@ -900,14 +900,23 @@ class StatefulDomainToolServiceTest {
 
             Map<String, Object> result = tools.execute(DomainToolName.PREPARE_PAYMENT, "contact-1",
                     Map.of("serviceType", "DECOR", "method", "PIX"), context("message-payment"));
-            if (status == PaymentStatus.PREPARED) {
-                assertThat(result).containsEntry("status", "ALREADY_PREPARED");
-            } else if (status == PaymentStatus.PROOF_RECEIVED) {
-                assertThat(result).containsEntry("status", "PROOF_RECEIVED");
-            } else if (status == PaymentStatus.CONFIRMED) {
-                assertThat(result).containsEntry("status", "CONFIRMED");
+            if (status == PaymentStatus.CONFIRMED) {
+                assertThat(result).doesNotContainKey("paymentMode");
             } else {
-                assertThat(result).containsEntry("status", "PREPARED");
+                assertThat(result).containsEntry("paymentMode", "LEGACY_PROOF");
+            }
+            if (status == PaymentStatus.PREPARED) {
+                assertThat(result).containsEntry("status", "ALREADY_PREPARED")
+                        .containsEntry("nextAction", "AWAIT_PAYMENT_PROOF");
+            } else if (status == PaymentStatus.PROOF_RECEIVED) {
+                assertThat(result).containsEntry("status", "PROOF_RECEIVED")
+                        .containsEntry("nextAction", "AWAIT_PAYMENT_APPROVAL");
+            } else if (status == PaymentStatus.CONFIRMED) {
+                assertThat(result).containsEntry("status", "CONFIRMED")
+                        .containsEntry("nextAction", "NONE");
+            } else {
+                assertThat(result).containsEntry("status", "PREPARED")
+                        .containsEntry("nextAction", "AWAIT_PAYMENT_PROOF");
             }
         }
     }
@@ -980,9 +989,13 @@ class StatefulDomainToolServiceTest {
 
         assertThat(result).containsEntry("status", "AWAITING_PAYMENT")
                 .containsEntry("nextAction", "AWAIT_PAYMENT_CONFIRMATION")
+                .containsEntry("paymentMode", "PROVIDER")
                 .containsEntry("pixPayload", "PIX-COPY-PASTE")
                 .containsEntry("amount", "400.00")
                 .doesNotContainKey("instruction");
+        assertThat((String) result.get("customerMessage"))
+                .contains("confirmação é automática")
+                .doesNotContain("comprovante");
         verify(checkout).createOrResume(any(ReceptionConversation.class), eq("PIX"), any(Instant.class));
     }
 
@@ -1007,6 +1020,7 @@ class StatefulDomainToolServiceTest {
 
         assertThat(result).containsEntry("status", "AWAITING_PAYMENT")
                 .containsEntry("nextAction", "AWAIT_PAYMENT_CONFIRMATION")
+                .containsEntry("paymentMode", "PROVIDER")
                 .containsEntry("paymentMethod", "CREDIT_CARD")
                 .containsEntry("paymentUrl",
                         "https://sandbox.asaas.com/checkoutSession/show/checkout_1")
@@ -1015,6 +1029,8 @@ class StatefulDomainToolServiceTest {
                 .doesNotContainKey("instruction");
         assertThat((String) result.get("customerMessage"))
                 .contains("cartão")
+                .contains("confirmação é automática")
+                .doesNotContain("comprovante")
                 .doesNotContain("Pix");
         verify(checkout).createOrResume(any(ReceptionConversation.class), eq("CARD"), any(Instant.class));
     }
