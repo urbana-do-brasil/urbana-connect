@@ -8,6 +8,7 @@ import type {
   ArchitectApi,
   ArchitectBriefing,
   ArchitectQueue,
+  CorrectionField,
 } from './architectContracts';
 
 const queue = (): ArchitectQueue => ({
@@ -33,6 +34,7 @@ const briefing = (): ArchitectBriefing => ({
   reviewedAt: null,
   reviewedBy: null,
   missingItems: [],
+  correctionFields: [],
   revision: 1,
   readyForScheduling: false,
   duplicate: false,
@@ -67,7 +69,12 @@ class FakeApi implements ArchitectApi {
   failView: Error | null = null;
   failReview: Error | null = null;
   readonly views: string[] = [];
-  readonly reviews: Array<{ id: string; decision: string; missing: string[] }> = [];
+  readonly reviews: Array<{
+    id: string;
+    decision: string;
+    missing: string[];
+    correctionFields: CorrectionField[];
+  }> = [];
   readonly files: Array<{ id: string; fileId: string }> = [];
 
   async queue(): Promise<ArchitectQueue> {
@@ -82,9 +89,10 @@ class FakeApi implements ArchitectApi {
   }
 
   async review(briefingId: string, decision: 'APPROVED' | 'CHANGES_REQUESTED',
-                 missingItems: string[] = []): Promise<ArchitectBriefing> {
+                 missingItems: string[] = [],
+                 correctionFields: CorrectionField[] = []): Promise<ArchitectBriefing> {
     if (this.failReview !== null) throw this.failReview;
-    this.reviews.push({ id: briefingId, decision, missing: missingItems });
+    this.reviews.push({ id: briefingId, decision, missing: missingItems, correctionFields });
     this.currentQueue = { items: [], waitingCount: 0 };
     this.currentBriefing = {
       ...this.currentBriefing,
@@ -92,6 +100,7 @@ class FakeApi implements ArchitectApi {
       reviewedAt: '2026-11-19T12:05:00Z',
       reviewedBy: 'arch-demo',
       missingItems,
+      correctionFields,
       readyForScheduling: decision === 'APPROVED',
     };
     return this.currentBriefing;
@@ -152,7 +161,7 @@ describe('painel de revisão de briefings', () => {
 
     await user.click(screen.getByRole('button', { name: /aprovar materiais/i }));
     await waitFor(() => expect(api.reviews).toEqual([
-      { id: 'briefing-1', decision: 'APPROVED', missing: [] },
+      { id: 'briefing-1', decision: 'APPROVED', missing: [], correctionFields: [] },
     ]));
     expect(await screen.findByText(/saiu da fila de revisão/i)).toBeVisible();
     expect(screen.getByText(/nenhum briefing aguardando/i)).toBeVisible();
@@ -170,15 +179,42 @@ describe('painel de revisão de briefings', () => {
 
     await user.type(screen.getByLabelText(/itens pendentes/i), 'Falta foto da parede oposta.');
     await user.click(screen.getByRole('button', { name: /registrar pendências/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/selecione ao menos um item editável/i);
+    expect(api.reviews).toEqual([]);
+
+    await user.click(screen.getByRole('checkbox', { name: 'Fotos' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Vídeo' }));
+    await user.click(screen.getByRole('button', { name: /registrar pendências/i }));
 
     await waitFor(() => expect(api.reviews).toEqual([{
       id: 'briefing-1',
       decision: 'CHANGES_REQUESTED',
       missing: ['Falta foto da parede oposta.'],
+      correctionFields: ['PHOTOS', 'VIDEO'],
     }]));
     expect(await screen.findByRole('heading', { name: /itens pendentes/i })).toBeVisible();
     expect(screen.getByText('Falta foto da parede oposta.')).toBeVisible();
     expect(screen.getByText(/correções solicitadas/i)).toBeVisible();
+    expect(screen.getByText(/campos liberados: fotos, vídeo/i)).toBeVisible();
+  });
+
+  it('mostra que nenhum campo foi liberado em uma revisão só com texto', async () => {
+    const user = userEvent.setup();
+    const api = new FakeApi();
+    api.currentBriefing = {
+      ...briefing(),
+      status: 'CHANGES_REQUESTED',
+      reviewedAt: '2026-11-19T12:05:00Z',
+      reviewedBy: 'arch-demo',
+      missingItems: ['Falta uma foto da parede oposta.'],
+      correctionFields: [],
+    };
+    render(<ArchitectReviewApp createApi={() => api} initialToken="arch-token"
+      initialBriefingId="briefing-1" />);
+
+    expect(await screen.findByRole('heading', { name: /itens pendentes/i })).toBeVisible();
+    expect(screen.getByText(/nenhum campo foi liberado para correção/i)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: /atualizar fila/i }));
   });
 
   it('abre diretamente a unidade do link interno e mantém os demais estados', async () => {

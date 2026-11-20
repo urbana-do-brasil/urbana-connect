@@ -110,6 +110,11 @@ urbana:
     review-notifications:
       enabled: ${BRIEFING_REVIEW_NOTIFICATIONS_ENABLED:false}
       recipient: ${BRIEFING_REVIEW_RECIPIENT:}
+    # T06: simulated customer correction guidance. disabled by default; the
+    # only implemented mode records the notice in memory for demonstration and
+    # never calls WhatsApp or a paid template.
+    correction-notifications:
+      mode: ${BRIEFING_CORRECTION_NOTIFICATIONS_MODE:disabled}
     architect:
       # deny | local-simulated. Never use local-simulated in production; it is
       # only a demo identity until the production principal is approved.

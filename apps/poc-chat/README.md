@@ -32,9 +32,10 @@ npm run test:e2e
 O cenário `briefing.spec.ts` usa um servidor local de fixtures para servir o
 HTML/CSS/JS reais do briefing privado em `/briefing-assets` e simula as APIs.
 Ele valida o layout móvel, o rascunho retomado pelo mesmo link, o envio
-deliberado para revisão, o bloqueio por material obrigatório ausente e o estado
-de link encaminhado sem formulário. A autorização real de pagamento, WhatsApp,
-sessão, e-mail e arquivos é coberta pelos testes de integração da API.
+deliberado para revisão, o bloqueio por material obrigatório ausente, o estado
+de link encaminhado sem formulário e a correção somente dos itens liberados
+pela arquiteta, incluindo vídeo quando pedido. A autorização real de pagamento,
+WhatsApp, sessão, e-mail e arquivos é coberta pelos testes de integração da API.
 
 ## Painel da arquiteta
 
@@ -62,7 +63,12 @@ A revisão das unidades enviadas fica em `/painel/revisao`. A arquiteta entra co
 a credencial própria configurada no backend (`BRIEFING_ARCHITECT_MODE` e
 `BRIEFING_ARCHITECT_TOKEN`, nunca o token do painel de atendimento), vê a fila
 **Aguardando revisão**, abre a unidade indicada pelo link interno do e-mail sem
-dados do cliente e aprova ou registra os itens pendentes.
+dados do cliente e aprova ou registra os itens pendentes. Ao registrar
+pendências, a arquiteta marca quais campos o cliente pode corrigir; o restante
+do briefing e os arquivos já enviados permanecem bloqueados. O cliente reenvia
+apenas essa correção e a unidade volta para a fila. A orientação ao cliente é
+registrada por um simulador local (`BRIEFING_CORRECTION_NOTIFICATIONS_MODE`);
+este painel não envia WhatsApp nem template pago.
 
 O link privado do e-mail é montado a partir de `BRIEFING_REVIEW_BASE_URL` e
 aponta para `/painel/revisao?briefingId=...`. Ele não carrega credencial,

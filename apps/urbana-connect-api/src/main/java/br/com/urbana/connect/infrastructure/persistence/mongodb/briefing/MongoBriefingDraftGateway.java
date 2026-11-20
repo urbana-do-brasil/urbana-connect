@@ -68,6 +68,28 @@ public final class MongoBriefingDraftGateway implements BriefingDraftGateway {
     }
 
     @Override
+    public Optional<BriefingDraft> updateCorrectionContent(String id, long expectedVersion,
+                                                           String environmentName, BigDecimal widthMeters,
+                                                           BigDecimal lengthMeters,
+                                                           BigDecimal ceilingMeters, String notes,
+                                                           Instant now) {
+        Query query = Query.query(Criteria.where("_id").is(id)
+                .and("status").is(BriefingDraft.CHANGES_REQUESTED)
+                .and("version").is(expectedVersion));
+        Update update = new Update()
+                .set("environmentName", environmentName)
+                .set("widthMeters", widthMeters)
+                .set("lengthMeters", lengthMeters)
+                .set("ceilingMeters", ceilingMeters)
+                .set("notes", notes)
+                .set("updatedAt", now)
+                .inc("version", 1);
+        return Optional.ofNullable(template.findAndModify(query, update,
+                FindAndModifyOptions.options().returnNew(true), BriefingDraftDocument.class))
+                .map(this::toDomain);
+    }
+
+    @Override
     public Optional<BriefingDraft> submitForReview(String id, long expectedVersion, Instant now) {
         Query query = Query.query(Criteria.where("_id").is(id)
                 .and("status").is(BriefingDraft.DRAFT)
@@ -78,6 +100,27 @@ public final class MongoBriefingDraftGateway implements BriefingDraftGateway {
                 .set("reviewedAt", null)
                 .set("reviewedBy", null)
                 .set("missingItems", List.of())
+                .set("correctionFields", List.of())
+                .set("updatedAt", now)
+                .inc("version", 1)
+                .inc("revision", 1);
+        return Optional.ofNullable(template.findAndModify(query, update,
+                FindAndModifyOptions.options().returnNew(true), BriefingDraftDocument.class))
+                .map(this::toDomain);
+    }
+
+    @Override
+    public Optional<BriefingDraft> resubmitForReview(String id, long expectedVersion, Instant now) {
+        Query query = Query.query(Criteria.where("_id").is(id)
+                .and("status").is(BriefingDraft.CHANGES_REQUESTED)
+                .and("version").is(expectedVersion));
+        Update update = new Update()
+                .set("status", BriefingDraft.AWAITING_REVIEW)
+                .set("submittedAt", now)
+                .set("reviewedAt", null)
+                .set("reviewedBy", null)
+                .set("missingItems", List.of())
+                .set("correctionFields", List.of())
                 .set("updatedAt", now)
                 .inc("version", 1)
                 .inc("revision", 1);
@@ -88,7 +131,8 @@ public final class MongoBriefingDraftGateway implements BriefingDraftGateway {
 
     @Override
     public Optional<BriefingDraft> recordReview(String id, String decision, String reviewerId,
-                                                List<String> missingItems, Instant now) {
+                                                List<String> missingItems, List<String> correctionFields,
+                                                Instant now) {
         Query query = Query.query(Criteria.where("_id").is(id)
                 .and("status").is(BriefingDraft.AWAITING_REVIEW));
         Update update = new Update()
@@ -96,6 +140,8 @@ public final class MongoBriefingDraftGateway implements BriefingDraftGateway {
                 .set("reviewedAt", now)
                 .set("reviewedBy", reviewerId)
                 .set("missingItems", missingItems == null ? List.of() : List.copyOf(missingItems))
+                .set("correctionFields",
+                        correctionFields == null ? List.of() : List.copyOf(correctionFields))
                 .set("updatedAt", now)
                 .inc("version", 1);
         return Optional.ofNullable(template.findAndModify(query, update,
@@ -122,6 +168,7 @@ public final class MongoBriefingDraftGateway implements BriefingDraftGateway {
         document.setReviewedAt(draft.reviewedAt());
         document.setReviewedBy(draft.reviewedBy());
         document.setMissingItems(draft.missingItems());
+        document.setCorrectionFields(draft.correctionFields());
         document.setRevision(draft.revision());
         document.setCreatedAt(draft.createdAt());
         document.setUpdatedAt(draft.updatedAt());
@@ -137,6 +184,7 @@ public final class MongoBriefingDraftGateway implements BriefingDraftGateway {
                 document.getStatus(), document.getSubmittedAt(), document.getReviewedAt(),
                 document.getReviewedBy(),
                 document.getMissingItems() == null ? List.of() : document.getMissingItems(),
+                document.getCorrectionFields() == null ? List.of() : document.getCorrectionFields(),
                 document.getRevision(), document.getCreatedAt(), document.getUpdatedAt(),
                 document.getVersion());
     }

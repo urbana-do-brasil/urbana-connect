@@ -15,12 +15,16 @@ const uploadPhoto = document.getElementById('upload-photo');
 const uploadVideo = document.getElementById('upload-video');
 const saveButton = form.querySelector('button[type="submit"]');
 const submitSection = document.getElementById('submit-section');
+const submitTitle = document.getElementById('submit-title');
+const submitHint = document.getElementById('submit-hint');
 const submitButton = document.getElementById('submit-review');
 const submitStatus = document.getElementById('submit-status');
 const reviewBanner = document.getElementById('review-banner');
 const reviewState = document.getElementById('review-state');
 const reviewHint = document.getElementById('review-hint');
 const missingList = document.getElementById('missing-list');
+const mediaHint = document.getElementById('media-hint');
+const videoLabel = document.getElementById('video-label');
 const retryButton = document.getElementById('retry');
 
 const MISSING_LABELS = {
@@ -32,8 +36,22 @@ const MISSING_LABELS = {
 const STATUS_MESSAGES = {
   AWAITING_REVIEW: 'Aguardando revisão da arquiteta.',
   APPROVED: 'Materiais aprovados pela arquiteta.',
-  CHANGES_REQUESTED: 'A arquiteta indicou itens para corrigir.',
+  CHANGES_REQUESTED: 'Correções solicitadas pela arquiteta.',
 };
+
+const CONTENT_FIELDS = {
+  environmentName: 'ENVIRONMENT_NAME',
+  widthMeters: 'MEASUREMENTS',
+  lengthMeters: 'MEASUREMENTS',
+  ceilingMeters: 'MEASUREMENTS',
+  notes: 'NOTES',
+};
+
+const CORRECTION_ONLY_FIELDS = new Set(['PHOTOS', 'VIDEO']);
+const CONTENT_CORRECTION_FIELDS = new Set(['ENVIRONMENT_NAME', 'MEASUREMENTS', 'NOTES']);
+
+let currentState = null;
+let busy = false;
 
 function showError(message) {
   loading.hidden = true;
@@ -55,12 +73,30 @@ function numberOrNull(value) {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+function correctionFields() {
+  const fields = currentState?.correctionFields;
+  return Array.isArray(fields) ? fields : [];
+}
+
+function correctionAvailable() {
+  return currentState?.status === 'CHANGES_REQUESTED' && correctionFields().length > 0;
+}
+
+function allows(field) {
+  if (currentState?.status === 'DRAFT') {
+    return true;
+  }
+  return correctionAvailable() && correctionFields().includes(field);
+}
+
 function renderAttachments(attachments) {
   attachmentList.replaceChildren();
-  attachments.forEach((attachment, index) => {
+  const counts = { PHOTO: 0, VIDEO: 0 };
+  attachments.forEach((attachment) => {
+    counts[attachment.kind] = (counts[attachment.kind] ?? 0) + 1;
     const item = document.createElement('li');
     const label = document.createElement('span');
-    label.textContent = `${attachment.kind === 'PHOTO' ? 'Foto' : 'Vídeo'} ${index + 1}`;
+    label.textContent = `${attachment.kind === 'PHOTO' ? 'Foto' : 'Vídeo'} ${counts[attachment.kind]}`;
     const link = document.createElement('a');
     link.href = attachment.url;
     link.target = '_blank';
@@ -71,17 +107,36 @@ function renderAttachments(attachments) {
   });
 }
 
-function setEditable(editable) {
-  for (const element of form.elements) {
-    element.disabled = !editable;
+function applyEditing() {
+  const status = currentState?.status ?? 'DRAFT';
+  const correction = status === 'CHANGES_REQUESTED';
+  for (const [name, field] of Object.entries(CONTENT_FIELDS)) {
+    const element = form.elements.namedItem(name);
+    if (element) {
+      element.disabled = !allows(field);
+    }
   }
-  photoInput.disabled = !editable;
-  videoInput.disabled = !editable;
-  uploadPhoto.disabled = !editable;
-  uploadVideo.disabled = !editable;
-  saveButton.disabled = !editable;
-  submitButton.disabled = !editable || submitButton.dataset.busy === 'true';
-  submitSection.hidden = !editable;
+  const contentEditable = status === 'DRAFT'
+    || (correctionAvailable()
+      && [...CONTENT_CORRECTION_FIELDS].some((field) => correctionFields().includes(field)));
+
+  photoInput.disabled = !allows('PHOTOS');
+  videoInput.disabled = !allows('VIDEO');
+  uploadPhoto.disabled = !allows('PHOTOS') || busy;
+  uploadVideo.disabled = !allows('VIDEO') || busy;
+  saveButton.disabled = !contentEditable || busy;
+  submitButton.disabled = !(status === 'DRAFT' || correctionAvailable()) || busy;
+  saveButton.textContent = correction ? 'Salvar correção' : 'Salvar rascunho';
+  submitButton.textContent = correction ? 'Reenviar para revisão' : 'Enviar para revisão';
+  submitSection.hidden = !(status === 'DRAFT' || correctionAvailable());
+  submitTitle.textContent = correction ? 'Reenviar para revisão' : 'Enviar para revisão';
+  submitHint.textContent = correction
+    ? 'Atualize somente os itens indicados pela arquiteta e reenvie. A unidade volta para a fila de revisão.'
+    : 'Confira as medidas e as fotos antes de enviar. Depois do envio, o briefing fica bloqueado para edição enquanto a arquiteta revisa.';
+  mediaHint.textContent = correction
+    ? 'Envie apenas os arquivos que a arquiteta pediu. As fotos e vídeos já enviados permanecem guardados.'
+    : 'Envie pelo menos uma foto do ambiente. O vídeo é opcional neste primeiro envio.';
+  videoLabel.textContent = allows('VIDEO') && correction ? 'Vídeo (solicitado pela arquiteta)' : 'Vídeo (opcional)';
 }
 
 function renderReview(state) {
@@ -101,15 +156,20 @@ function renderReview(state) {
     reviewHint.textContent = '';
     return;
   }
-  reviewState.textContent = STATUS_MESSAGES[status] ?? status;
+  reviewState.textContent = status === 'AWAITING_REVIEW' && (state.revision ?? 0) > 1
+    ? 'Aguardando nova revisão da arquiteta.'
+    : STATUS_MESSAGES[status] ?? status;
   reviewHint.textContent = status === 'AWAITING_REVIEW'
     ? 'Você não precisa fazer nada agora. A arquiteta verá suas respostas e arquivos.'
     : status === 'APPROVED'
       ? 'A Urba dará o próximo passo para o agendamento.'
-      : 'A correção dos itens será liberada em uma próxima etapa.';
+      : correctionAvailable()
+        ? 'Atualize somente os itens indicados pela arquiteta e reenvie para revisão.'
+        : 'A Urba precisa orientar quais itens podem ser corrigidos antes do reenvio.';
 }
 
 function render(state) {
+  currentState = state;
   const draft = state.draft ?? {};
   form.elements.environmentName.value = draft.environmentName ?? '';
   form.elements.widthMeters.value = draft.widthMeters ?? '';
@@ -118,15 +178,16 @@ function render(state) {
   form.elements.notes.value = draft.notes ?? '';
   renderAttachments(state.attachments ?? []);
   renderReview(state);
-  setEditable((state.status ?? 'DRAFT') === 'DRAFT');
+  applyEditing();
   loading.hidden = true;
   errorBox.hidden = true;
   content.hidden = false;
   if (draft.updatedAt) {
     const date = new Date(draft.updatedAt);
+    const label = state.status === 'CHANGES_REQUESTED' ? 'Correção salva' : 'Rascunho salvo';
     setStatus(saveStatus, Number.isNaN(date.getTime())
-      ? 'Rascunho salvo.'
-      : `Rascunho salvo às ${date.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}.`);
+      ? `${label}.`
+      : `${label} às ${date.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}.`);
   }
 }
 
@@ -167,7 +228,8 @@ async function refresh() {
 
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
-  saveButton.disabled = true;
+  busy = true;
+  applyEditing();
   setStatus(saveStatus, 'Salvando…');
   try {
     const response = await fetch(`${apiBase}/draft`, {
@@ -189,8 +251,12 @@ form.addEventListener('submit', async (event) => {
     }
     if (response.status === 409) {
       const body = await response.json().catch(() => ({}));
-      if (body.error === 'BRIEFING_LOCKED') {
+      if (body.error === 'BRIEFING_LOCKED' || body.error === 'BRIEFING_CORRECTION_NOT_AVAILABLE'
+        || body.error === 'BRIEFING_FIELD_NOT_REQUESTED') {
         await refresh();
+        setStatus(saveStatus, body.error === 'BRIEFING_FIELD_NOT_REQUESTED'
+          ? 'Só os itens pedidos pela arquiteta podem ser alterados.'
+          : 'Este briefing não está mais disponível para edição.', true);
         return;
       }
     }
@@ -199,11 +265,13 @@ form.addEventListener('submit', async (event) => {
       return;
     }
     render(await response.json());
-    setStatus(saveStatus, 'Rascunho salvo.');
+    setStatus(saveStatus, currentState?.status === 'CHANGES_REQUESTED'
+      ? 'Correção salva.' : 'Rascunho salvo.');
   } catch {
     setStatus(saveStatus, 'Não foi possível salvar agora. Tente novamente.', true);
   } finally {
-    saveButton.disabled = document.body.dataset.briefingStatus !== 'DRAFT';
+    busy = false;
+    applyEditing();
   }
 });
 
@@ -215,7 +283,8 @@ async function upload(kind) {
     setStatus(uploadStatus, kind === 'PHOTO' ? 'Escolha ao menos uma foto.' : 'Escolha um vídeo.', true);
     return;
   }
-  button.disabled = true;
+  busy = true;
+  applyEditing();
   setStatus(uploadStatus, 'Enviando…');
   try {
     for (const file of files) {
@@ -232,7 +301,11 @@ async function upload(kind) {
         return;
       }
       if (response.status === 409) {
+        const error = await response.json().catch(() => ({}));
         await refresh();
+        setStatus(uploadStatus, error.error === 'BRIEFING_FIELD_NOT_REQUESTED'
+          ? 'A arquiteta não pediu esse tipo de arquivo.'
+          : 'Este briefing não está mais disponível para edição.', true);
         return;
       }
       if (!response.ok) {
@@ -246,14 +319,16 @@ async function upload(kind) {
   } catch {
     setStatus(uploadStatus, 'Não foi possível enviar agora. Tente novamente.', true);
   } finally {
-    button.disabled = document.body.dataset.briefingStatus !== 'DRAFT';
+    busy = false;
+    applyEditing();
   }
 }
 
 submitButton.addEventListener('click', async () => {
-  submitButton.dataset.busy = 'true';
-  submitButton.disabled = true;
-  setStatus(submitStatus, 'Enviando para revisão…');
+  busy = true;
+  applyEditing();
+  const resubmission = currentState?.status === 'CHANGES_REQUESTED';
+  setStatus(submitStatus, resubmission ? 'Reenviando para revisão…' : 'Enviando para revisão…');
   try {
     const response = await fetch(`${apiBase}/submission`, {
       method: 'POST',
@@ -270,17 +345,27 @@ submitButton.addEventListener('click', async () => {
       setStatus(submitStatus, missing.map((code) => MISSING_LABELS[code] ?? code).join(' '), true);
       return;
     }
+    if (response.status === 409 && body.error === 'BRIEFING_CORRECTION_NOT_AVAILABLE') {
+      await refresh();
+      setStatus(submitStatus, 'A Urba precisa orientar quais itens podem ser corrigidos.', true);
+      return;
+    }
+    if (response.status === 409 && body.error === 'BRIEFING_LOCKED') {
+      await refresh();
+      return;
+    }
     if (!response.ok) {
       setStatus(submitStatus, 'Não foi possível enviar para revisão agora. Tente novamente.', true);
       return;
     }
     render(body);
-    setStatus(submitStatus, 'Briefing enviado para revisão.');
+    setStatus(submitStatus, resubmission
+      ? 'Correção enviada para nova revisão.' : 'Briefing enviado para revisão.');
   } catch {
     setStatus(submitStatus, 'Não foi possível enviar agora. Tente novamente.', true);
   } finally {
-    submitButton.dataset.busy = 'false';
-    submitButton.disabled = document.body.dataset.briefingStatus !== 'DRAFT';
+    busy = false;
+    applyEditing();
   }
 });
 

@@ -6,6 +6,12 @@ Este recorte começa no fim do T04: o cliente já preencheu e retomou o rascunho
 agora ele envia deliberadamente o material, a unidade entra em **Aguardando
 revisão** e a arquiteta responsável aprova ou registra o que falta.
 
+> Evolução: o [#75](https://github.com/urbana-do-brasil/urbana-connect/issues/75)
+> adiciona a correção apenas dos itens pedidos, o reenvio para uma nova revisão
+> e o aviso simulado de orientação ao cliente. Consulte
+> [`briefing-correcoes-t06.md`](briefing-correcoes-t06.md). O T05 permanece como
+> registro do envio e da primeira decisão humana.
+
 ## Escopo entregue
 
 - Envio explícito do cliente autenticado pelo mesmo link e pela sessão de
@@ -164,7 +170,8 @@ O SMTP usa `spring.mail.*` e o remetente configurado em
 
 ## Fora do escopo e pendências
 
-- Correção e reenvio do cliente: T06 (#75).
+- Correção e reenvio do cliente: implementados no T06 (#75), em
+  [`briefing-correcoes-t06.md`](briefing-correcoes-t06.md).
 - Envio do link de agendamento e reserva no Google Agenda: T08 (#77).
 - Modelos pagos da Meta e WhatsApp de saída: fora deste ticket.
 - Identidade de produção da arquiteta continua não provisionada. O modo

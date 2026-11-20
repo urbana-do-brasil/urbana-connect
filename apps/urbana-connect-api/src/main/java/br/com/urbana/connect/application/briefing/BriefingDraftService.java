@@ -5,6 +5,7 @@ import br.com.urbana.connect.application.reception.CommercialPolicyService;
 import br.com.urbana.connect.domain.briefing.model.BriefingAttachment;
 import br.com.urbana.connect.domain.briefing.model.BriefingAttachmentKind;
 import br.com.urbana.connect.domain.briefing.model.BriefingArchitectPrincipal;
+import br.com.urbana.connect.domain.briefing.model.BriefingCorrectionField;
 import br.com.urbana.connect.domain.briefing.model.BriefingDraft;
 import br.com.urbana.connect.domain.briefing.model.BriefingFormRequirements;
 import br.com.urbana.connect.domain.briefing.port.out.BriefingAttachmentGateway;
@@ -19,6 +20,7 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -47,18 +49,20 @@ public final class BriefingDraftService {
     private final CommercialPolicyService catalog;
     private final BriefingProperties properties;
     private final Optional<BriefingReviewNotifier> notifier;
+    private final Optional<BriefingCorrectionNotifier> correctionNotifier;
     private final Clock clock;
 
     public BriefingDraftService(BriefingDraftGateway drafts, BriefingAttachmentGateway attachments,
                                 BriefingFileStorage storage, CommercialPolicyService catalog,
                                 BriefingProperties properties, Optional<BriefingReviewNotifier> notifier,
-                                Clock clock) {
+                                Optional<BriefingCorrectionNotifier> correctionNotifier, Clock clock) {
         this.drafts = Objects.requireNonNull(drafts, "drafts");
         this.attachments = Objects.requireNonNull(attachments, "attachments");
         this.storage = Objects.requireNonNull(storage, "storage");
         this.catalog = Objects.requireNonNull(catalog, "catalog");
         this.properties = Objects.requireNonNull(properties, "properties");
         this.notifier = notifier == null ? Optional.empty() : notifier;
+        this.correctionNotifier = correctionNotifier == null ? Optional.empty() : correctionNotifier;
         this.clock = Objects.requireNonNull(clock, "clock");
     }
 
@@ -69,14 +73,15 @@ public final class BriefingDraftService {
     public StateView save(BriefingPageService.BriefingAccess access, DraftContent content) {
         Objects.requireNonNull(content, "content");
         BriefingDraft draft = ensureDraft(access);
-        requireEditable(draft);
         Instant now = clock.instant();
+        NormalizedContent normalized = normalizedContent(content);
+        if (draft.isChangesRequested()) {
+            return saveCorrection(draft, normalized, now);
+        }
+        requireEditable(draft);
         Optional<BriefingDraft> updated = drafts.updateContent(draft.id(), draft.version(),
-                blankToNull(cleanText(content.environmentName(), MAX_ENVIRONMENT_LENGTH, "environmentName")),
-                measurement(content.widthMeters(), "widthMeters"),
-                measurement(content.lengthMeters(), "lengthMeters"),
-                measurement(content.ceilingMeters(), "ceilingMeters"),
-                cleanText(content.notes(), MAX_NOTES_LENGTH, "notes"), now);
+                normalized.environmentName(), normalized.widthMeters(), normalized.lengthMeters(),
+                normalized.ceilingMeters(), normalized.notes(), now);
         if (updated.isEmpty()) {
             BriefingDraft current = drafts.findById(draft.id()).orElseThrow(BriefingException::notFound);
             requireEditable(current);
@@ -85,23 +90,116 @@ public final class BriefingDraftService {
         return viewFor(updated.orElseThrow());
     }
 
+    private StateView saveCorrection(BriefingDraft draft, NormalizedContent content, Instant now) {
+        if (!draft.isCorrectionAvailable()) {
+            throw BriefingException.correctionUnavailable();
+        }
+        List<String> changedButNotRequested = new ArrayList<>();
+        if (!Objects.equals(draft.environmentName(), content.environmentName())
+                && !draft.allows(BriefingCorrectionField.ENVIRONMENT_NAME)) {
+            changedButNotRequested.add("environmentName");
+        }
+        if (!Objects.equals(draft.widthMeters(), content.widthMeters())
+                && !draft.allows(BriefingCorrectionField.MEASUREMENTS)) {
+            changedButNotRequested.add("widthMeters");
+        }
+        if (!Objects.equals(draft.lengthMeters(), content.lengthMeters())
+                && !draft.allows(BriefingCorrectionField.MEASUREMENTS)) {
+            changedButNotRequested.add("lengthMeters");
+        }
+        if (!Objects.equals(draft.ceilingMeters(), content.ceilingMeters())
+                && !draft.allows(BriefingCorrectionField.MEASUREMENTS)) {
+            changedButNotRequested.add("ceilingMeters");
+        }
+        if (!Objects.equals(draft.notes(), content.notes())
+                && !draft.allows(BriefingCorrectionField.NOTES)) {
+            changedButNotRequested.add("notes");
+        }
+        if (!changedButNotRequested.isEmpty()) {
+            throw BriefingException.fieldNotRequested(changedButNotRequested);
+        }
+        if (!contentChanges(draft, content)) {
+            return viewFor(draft);
+        }
+        Optional<BriefingDraft> updated = drafts.updateCorrectionContent(draft.id(), draft.version(),
+                content.environmentName(), content.widthMeters(), content.lengthMeters(),
+                content.ceilingMeters(), content.notes(), now);
+        if (updated.isEmpty()) {
+            BriefingDraft current = drafts.findById(draft.id()).orElseThrow(BriefingException::notFound);
+            if (current.isChangesRequested()) {
+                if (!current.isCorrectionAvailable()) {
+                    throw BriefingException.correctionUnavailable();
+                }
+                throw BriefingException.invalid("briefing changed while saving; reload the correction");
+            }
+            throw BriefingException.locked();
+        }
+        return viewFor(updated.orElseThrow());
+    }
+
+    private static boolean contentChanges(BriefingDraft draft, NormalizedContent content) {
+        return !Objects.equals(draft.environmentName(), content.environmentName())
+                || !Objects.equals(draft.widthMeters(), content.widthMeters())
+                || !Objects.equals(draft.lengthMeters(), content.lengthMeters())
+                || !Objects.equals(draft.ceilingMeters(), content.ceilingMeters())
+                || !Objects.equals(draft.notes(), content.notes());
+    }
+
+    private static NormalizedContent normalizedContent(DraftContent content) {
+        return new NormalizedContent(
+                blankToNull(cleanText(content.environmentName(), MAX_ENVIRONMENT_LENGTH, "environmentName")),
+                measurement(content.widthMeters(), "widthMeters"),
+                measurement(content.lengthMeters(), "lengthMeters"),
+                measurement(content.ceilingMeters(), "ceilingMeters"),
+                cleanText(content.notes(), MAX_NOTES_LENGTH, "notes"));
+    }
+
     /**
-     * Explicit customer action. The first call transitions DRAFT to
-     * AWAITING_REVIEW; later calls are idempotent and never notify again.
+     * Explicit customer action. A draft transitions to AWAITING_REVIEW; a
+     * corrected unit starts a new revision. Repeating the same action is
+     * idempotent and never notifies the architect again.
      */
     public StateView submit(BriefingPageService.BriefingAccess access) {
         BriefingDraft draft = ensureDraft(access);
         if (draft.isAwaitingReview()) {
             return viewFor(draft);
         }
+        Instant now = clock.instant();
+        if (draft.isChangesRequested()) {
+            if (!draft.isCorrectionAvailable()) {
+                throw BriefingException.correctionUnavailable();
+            }
+            BriefingFormRequirements requirements = requirements(draft.serviceType());
+            List<String> missing = missingRequirements(draft, requirements,
+                    requirements.videoRequired() || draft.allows(BriefingCorrectionField.VIDEO));
+            if (!missing.isEmpty()) {
+                throw BriefingException.incomplete(missing);
+            }
+            Optional<BriefingDraft> resubmitted = drafts.resubmitForReview(draft.id(),
+                    draft.version(), now);
+            if (resubmitted.isEmpty()) {
+                BriefingDraft current = drafts.findById(draft.id())
+                        .orElseThrow(BriefingException::notFound);
+                if (current.isAwaitingReview()) {
+                    return viewFor(current);
+                }
+                if (current.isChangesRequested()) {
+                    throw BriefingException.invalid(
+                            "briefing changed while submitting; reload and try again");
+                }
+                throw BriefingException.locked();
+            }
+            BriefingDraft accepted = resubmitted.orElseThrow();
+            notifySubmitted(accepted);
+            return viewFor(accepted);
+        }
         requireEditable(draft);
         BriefingFormRequirements requirements = requirements(draft.serviceType());
-        List<String> missing = missingRequirements(draft, requirements);
+        List<String> missing = missingRequirements(draft, requirements, requirements.videoRequired());
         if (!missing.isEmpty()) {
             throw BriefingException.incomplete(missing);
         }
-        Optional<BriefingDraft> submitted = drafts.submitForReview(draft.id(), draft.version(),
-                clock.instant());
+        Optional<BriefingDraft> submitted = drafts.submitForReview(draft.id(), draft.version(), now);
         if (submitted.isEmpty()) {
             BriefingDraft current = drafts.findById(draft.id()).orElseThrow(BriefingException::notFound);
             if (current.isAwaitingReview()) {
@@ -120,7 +218,9 @@ public final class BriefingDraftService {
     public BriefingAttachment upload(BriefingPageService.BriefingAccess access, BriefingAttachmentKind kind, byte[] bytes) {
         Objects.requireNonNull(kind, "kind");
         BriefingDraft draft = ensureDraft(access);
-        requireEditable(draft);
+        BriefingCorrectionField field = kind == BriefingAttachmentKind.PHOTO
+                ? BriefingCorrectionField.PHOTOS : BriefingCorrectionField.VIDEO;
+        requireUploadAllowed(draft, field);
         if (!storage.enabled()) {
             throw BriefingException.storageUnavailable();
         }
@@ -153,8 +253,15 @@ public final class BriefingDraftService {
         // Re-check the lock after the file landed so a concurrent submission
         // cannot accept a late attachment.
         BriefingDraft currentDraft = drafts.findById(draft.id()).orElseThrow(BriefingException::notFound);
-        if (!currentDraft.isEditable()) {
+        if (!currentDraft.isEditable()
+                && !(currentDraft.isChangesRequested() && currentDraft.allows(field))) {
             storage.delete(storageKey);
+            if (currentDraft.isChangesRequested()) {
+                if (!currentDraft.isCorrectionAvailable()) {
+                    throw BriefingException.correctionUnavailable();
+                }
+                throw BriefingException.fieldNotRequested(List.of(field.name()));
+            }
             throw BriefingException.locked();
         }
         BriefingAttachment attachment = new BriefingAttachment(UUID.randomUUID().toString(), draft.id(),
@@ -197,6 +304,12 @@ public final class BriefingDraftService {
 
     public ReviewResult review(BriefingArchitectPrincipal principal, String briefingId,
                                String decision, List<String> missingItems) {
+        return review(principal, briefingId, decision, missingItems, List.of());
+    }
+
+    public ReviewResult review(BriefingArchitectPrincipal principal, String briefingId,
+                               String decision, List<String> missingItems,
+                               List<String> correctionFields) {
         Objects.requireNonNull(principal, "principal");
         BriefingDraft draft = drafts.findById(briefingId).orElseThrow(BriefingException::notFound);
         if (!principal.responsibleFor(draft)) {
@@ -204,15 +317,18 @@ public final class BriefingDraftService {
         }
         String reviewedStatus = reviewStatus(decision);
         List<String> normalizedMissing = normalizedMissingItems(reviewedStatus, missingItems);
-        ReviewResult repeated = repeatedDecision(draft, reviewedStatus, normalizedMissing);
+        List<String> normalizedFields = normalizedCorrectionFields(reviewedStatus, correctionFields);
+        ReviewResult repeated = repeatedDecision(draft, reviewedStatus, normalizedMissing,
+                normalizedFields);
         if (repeated != null) {
             return repeated;
         }
         Optional<BriefingDraft> reviewed = drafts.recordReview(draft.id(), reviewedStatus,
-                principal.id(), normalizedMissing, clock.instant());
+                principal.id(), normalizedMissing, normalizedFields, clock.instant());
         if (reviewed.isEmpty()) {
             BriefingDraft current = drafts.findById(draft.id()).orElseThrow(BriefingException::notFound);
-            ReviewResult concurrent = repeatedDecision(current, reviewedStatus, normalizedMissing);
+            ReviewResult concurrent = repeatedDecision(current, reviewedStatus, normalizedMissing,
+                    normalizedFields);
             if (concurrent != null) {
                 return concurrent;
             }
@@ -221,7 +337,9 @@ public final class BriefingDraftService {
             }
             throw BriefingException.reviewAlreadyDecided();
         }
-        return new ReviewResult(viewFor(reviewed.orElseThrow()), false);
+        BriefingDraft decided = reviewed.orElseThrow();
+        notifyCorrection(decided);
+        return new ReviewResult(viewFor(decided), false);
     }
 
     public StoredFile architectFile(BriefingArchitectPrincipal principal, String briefingId, String fileId) {
@@ -235,9 +353,11 @@ public final class BriefingDraftService {
         return load(attachment);
     }
 
-    private ReviewResult repeatedDecision(BriefingDraft draft, String decision, List<String> missing) {
+    private ReviewResult repeatedDecision(BriefingDraft draft, String decision, List<String> missing,
+                                          List<String> correctionFields) {
         if (draft.status().equals(decision)) {
-            if (draft.missingItems().equals(missing)) {
+            if (draft.missingItems().equals(missing)
+                    && draft.correctionFields().equals(correctionFields)) {
                 return new ReviewResult(viewFor(draft), true);
             }
             throw BriefingException.reviewAlreadyDecided();
@@ -251,7 +371,8 @@ public final class BriefingDraftService {
         throw BriefingException.reviewAlreadyDecided();
     }
 
-    private List<String> missingRequirements(BriefingDraft draft, BriefingFormRequirements requirements) {
+    private List<String> missingRequirements(BriefingDraft draft, BriefingFormRequirements requirements,
+                                             boolean videoRequired) {
         List<String> missing = new ArrayList<>();
         if (requirements.measurementsRequired()
                 && (draft.widthMeters() == null || draft.lengthMeters() == null)) {
@@ -261,7 +382,7 @@ public final class BriefingDraftService {
         if (photos < requirements.minPhotos()) {
             missing.add("PHOTOS");
         }
-        if (requirements.videoRequired()) {
+        if (videoRequired) {
             long videos = attachments.countByBriefingIdAndKind(draft.id(),
                     BriefingAttachmentKind.VIDEO.name());
             if (videos < 1) {
@@ -285,10 +406,41 @@ public final class BriefingDraftService {
         }
     }
 
+    private void notifyCorrection(BriefingDraft draft) {
+        if (correctionNotifier.isEmpty() || !draft.isCorrectionAvailable()) {
+            return;
+        }
+        try {
+            correctionNotifier.orElseThrow().notifyCorrectionRequested(
+                    new BriefingCorrectionNotice(draft.id(), draft.revision(),
+                            draft.correctionFields(), draft.reviewedAt()));
+        } catch (RuntimeException failure) {
+            // The durable review decision is already committed. A failed
+            // simulated/outbound notice must not roll it back or retry here.
+            LOGGER.warn("Correction guidance not delivered for briefing {}", draft.id(), failure);
+        }
+    }
+
     private static void requireEditable(BriefingDraft draft) {
         if (!draft.isEditable()) {
             throw BriefingException.locked();
         }
+    }
+
+    private static void requireUploadAllowed(BriefingDraft draft, BriefingCorrectionField field) {
+        if (draft.isEditable()) {
+            return;
+        }
+        if (draft.isChangesRequested()) {
+            if (!draft.isCorrectionAvailable()) {
+                throw BriefingException.correctionUnavailable();
+            }
+            if (!draft.allows(field)) {
+                throw BriefingException.fieldNotRequested(List.of(field.name()));
+            }
+            return;
+        }
+        throw BriefingException.locked();
     }
 
     private StoredFile load(BriefingAttachment attachment) {
@@ -381,6 +533,30 @@ public final class BriefingDraftService {
         return List.copyOf(normalized);
     }
 
+    private static List<String> normalizedCorrectionFields(String decision,
+                                                           List<String> correctionFields) {
+        if (BriefingDraft.APPROVED.equals(decision)) {
+            if (correctionFields != null && !correctionFields.isEmpty()) {
+                throw BriefingException.invalidReview("an approval cannot release correction fields");
+            }
+            return List.of();
+        }
+        if (correctionFields == null || correctionFields.isEmpty()) {
+            // Compatible with a T05 review that only listed free-text
+            // guidance. It cannot safely constrain a field, so the correction
+            // stays locked instead of guessing.
+            return List.of();
+        }
+        EnumSet<BriefingCorrectionField> normalized = EnumSet.noneOf(BriefingCorrectionField.class);
+        for (String field : correctionFields) {
+            BriefingCorrectionField parsed = BriefingCorrectionField.parse(field)
+                    .orElseThrow(() -> BriefingException.invalidReview(
+                            "unsupported correction field"));
+            normalized.add(parsed);
+        }
+        return normalized.stream().map(Enum::name).toList();
+    }
+
     private static boolean matchesKind(BriefingAttachmentKind kind, String contentType) {
         return kind == BriefingAttachmentKind.PHOTO
                 ? contentType.startsWith("image/")
@@ -458,6 +634,10 @@ public final class BriefingDraftService {
 
     public record DraftContent(String environmentName, BigDecimal widthMeters, BigDecimal lengthMeters,
                                BigDecimal ceilingMeters, String notes) {
+    }
+
+    private record NormalizedContent(String environmentName, BigDecimal widthMeters,
+                                     BigDecimal lengthMeters, BigDecimal ceilingMeters, String notes) {
     }
 
     public record StateView(BriefingDraft draft, String serviceName,

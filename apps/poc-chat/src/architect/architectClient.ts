@@ -2,6 +2,7 @@ import type {
   ArchitectApi,
   ArchitectBriefing,
   ArchitectQueue,
+  CorrectionField,
   ReviewDecision,
 } from './architectContracts';
 
@@ -43,12 +44,13 @@ export class ArchitectClient implements ArchitectApi {
   }
 
   async review(briefingId: string, decision: ReviewDecision,
-               missingItems: string[] = []): Promise<ArchitectBriefing> {
+               missingItems: string[] = [],
+               correctionFields: CorrectionField[] = []): Promise<ArchitectBriefing> {
     const value = await this.request(
       `/api/briefing/architect/${encodeURIComponent(briefingId)}/review`,
       {
         method: 'POST',
-        body: JSON.stringify({ decision, missingItems }),
+        body: JSON.stringify({ decision, missingItems, correctionFields }),
       },
     );
     if (!isRecord(value) || !isRecord(value.draft)) {

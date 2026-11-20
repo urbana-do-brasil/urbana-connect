@@ -165,6 +165,11 @@ h1, h2, p { margin-top: 0; }
 .briefing-review label { color: #5b453a; font-size: 12px; font-weight: 800; }
 .briefing-review textarea { resize: vertical; border: 1px solid #dfd2c9; border-radius: 10px; padding: 11px 12px; color: inherit; line-height: 1.4; outline: none; }
 .briefing-review textarea:focus { border-color: #e4572e; box-shadow: 0 0 0 3px rgb(228 87 46 / 13%); }
+.briefing-review__fields { display: grid; gap: 6px; margin: 4px 0; border: 1px solid #eee5de; border-radius: 10px; padding: 10px 12px; }
+.briefing-review__fields legend { padding: 0 4px; color: #5b453a; font-size: 12px; font-weight: 800; }
+.briefing-review__fields .hint { margin: 0 0 4px; color: #8a6a5b; font-size: 12px; line-height: 1.4; }
+.briefing-review__field { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; }
+.briefing-review__field input { width: 16px; height: 16px; accent-color: #e4572e; }
 .briefing-decision ul { margin: 0 0 10px; padding-left: 20px; color: #9c3a22; line-height: 1.5; }
 .briefing-decision p { margin: 4px 0; color: #5b453a; font-size: 13px; }
 

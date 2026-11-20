@@ -12,6 +12,7 @@ function emptyState() {
     submittedAt: null,
     reviewedAt: null,
     missingItems: [] as string[],
+    correctionFields: [] as string[],
     revision: 0,
     readyForScheduling: false,
     draft: {
@@ -173,6 +174,149 @@ test.describe('briefing privado no celular', () => {
 
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(overflow).toBeLessThanOrEqual(1);
+  });
+
+  test('corrige apenas os itens pedidos e reenvia para uma nova revisão', async ({ page }) => {
+    let state = {
+      ...emptyState(),
+      status: 'CHANGES_REQUESTED',
+      submittedAt: '2026-11-19T12:04:00Z',
+      reviewedAt: '2026-11-19T12:05:00Z',
+      revision: 1,
+      missingItems: ['Confirme a largura da parede.', 'Envie um vídeo curto da janela.'],
+      correctionFields: ['MEASUREMENTS', 'VIDEO'],
+      draft: {
+        environmentName: 'Sala',
+        widthMeters: 3.5,
+        lengthMeters: 4.2,
+        ceilingMeters: 2.7,
+        notes: 'A porta fica à direita da janela.',
+        updatedAt: '2026-11-19T12:04:00Z',
+      },
+      attachments: [{
+        id: 'file-photo',
+        kind: 'PHOTO',
+        contentType: 'image/jpeg',
+        size: 128,
+        url: '/briefing/correction-token/api/files/file-photo',
+      }],
+    };
+
+    await page.setExtraHTTPHeaders({ 'x-briefing-fixture-verified': 'true' });
+    await mobilePage(page, async (route) => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (request.method() === 'PUT' && path.endsWith('/draft')) {
+        const body = request.postDataJSON() as {
+          environmentName: string;
+          widthMeters: number;
+          lengthMeters: number;
+          ceilingMeters: number;
+          notes: string;
+        };
+        expect(body.environmentName).toBe('Sala');
+        expect(body.notes).toBe('A porta fica à direita da janela.');
+        state = {
+          ...state,
+          draft: { ...body, updatedAt: '2026-11-19T12:06:00Z' },
+        };
+        await fulfilJson(route, 200, state);
+        return;
+      }
+      if (request.method() === 'POST' && path.endsWith('/files')) {
+        expect(new URL(request.url()).searchParams.get('kind')).toBe('VIDEO');
+        const video = {
+          id: 'file-video',
+          kind: 'VIDEO',
+          contentType: 'video/mp4',
+          size: 256,
+          url: '/briefing/correction-token/api/files/file-video',
+        };
+        state = { ...state, attachments: [...state.attachments, video] };
+        await fulfilJson(route, 201, video);
+        return;
+      }
+      if (request.method() === 'POST' && path.endsWith('/submission')) {
+        state = {
+          ...state,
+          status: 'AWAITING_REVIEW',
+          submittedAt: '2026-11-19T12:07:00Z',
+          reviewedAt: null,
+          revision: 2,
+          missingItems: [],
+          correctionFields: [],
+        };
+        await fulfilJson(route, 200, state);
+        return;
+      }
+      await fulfilJson(route, 200, state);
+    });
+
+    await page.goto(`${briefingBaseURL}/briefing/correction-token`);
+
+    await expect(page.getByText('Correções solicitadas')).toBeVisible();
+    await expect(page.getByText('Confirme a largura da parede.')).toBeVisible();
+    await expect(page.locator('#review-hint')).toContainText(/Atualize somente os itens indicados/);
+    await expect(page.getByLabel('Ambiente', { exact: true })).toBeDisabled();
+    await expect(page.getByLabel('Observações')).toBeDisabled();
+    await expect(page.getByLabel('Largura (m)')).toBeEnabled();
+    await expect(page.getByLabel(/Vídeo \(solicitado pela arquiteta\)/)).toBeEnabled();
+    await expect(page.locator('#photo-input')).toBeDisabled();
+    await expect(page.getByText('Vídeo (solicitado pela arquiteta)')).toBeVisible();
+
+    await page.getByLabel('Largura (m)').fill('3.7');
+    await page.getByRole('button', { name: 'Salvar correção' }).click();
+    await expect(page.getByText(/Correção salva/)).toBeVisible();
+
+    await page.locator('#video-input').setInputFiles({
+      name: 'sala.mp4',
+      mimeType: 'video/mp4',
+      buffer: Buffer.from([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x70, 0x34, 0x32]),
+    });
+    await page.getByRole('button', { name: 'Enviar vídeo' }).click();
+    await expect(page.getByText('Vídeo 1')).toBeVisible();
+    await expect(page.getByText('Foto 1')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Reenviar para revisão' }).click();
+    await expect(page.getByText('Aguardando nova revisão da arquiteta.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Reenviar para revisão' })).toHaveCount(0);
+    await expect(page.getByLabel('Largura (m)')).toBeDisabled();
+
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
+  });
+
+  test('mantém a correção bloqueada quando a revisão não liberou campos', async ({ page }) => {
+    const state = {
+      ...emptyState(),
+      status: 'CHANGES_REQUESTED',
+      submittedAt: '2026-11-19T12:04:00Z',
+      reviewedAt: '2026-11-19T12:05:00Z',
+      revision: 1,
+      missingItems: ['Falta uma foto da parede oposta.'],
+      correctionFields: [],
+      draft: {
+        environmentName: 'Sala',
+        widthMeters: 3.5,
+        lengthMeters: 4.2,
+        ceilingMeters: null,
+        notes: null,
+        updatedAt: '2026-11-19T12:04:00Z',
+      },
+    };
+
+    await page.setExtraHTTPHeaders({ 'x-briefing-fixture-verified': 'true' });
+    await mobilePage(page, async (route) => {
+      await fulfilJson(route, 200, state);
+    });
+
+    await page.goto(`${briefingBaseURL}/briefing/legacy-correction-token`);
+
+    await expect(page.getByText('Correções solicitadas')).toBeVisible();
+    await expect(page.getByText(/A Urba precisa orientar quais itens podem ser corrigidos/)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Reenviar para revisão' })).toHaveCount(0);
+    await expect(page.getByLabel('Largura (m)')).toBeDisabled();
+    await expect(page.locator('#photo-input')).toBeDisabled();
   });
 
   test('bloqueia o envio sem as medidas e fotos obrigatórias', async ({ page }) => {

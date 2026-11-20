@@ -25,12 +25,30 @@ public interface BriefingDraftGateway {
                                           BigDecimal ceilingMeters, String notes, Instant now);
 
     /**
+     * Conditional edit of a CHANGES_REQUESTED unit. The service has already
+     * checked the explicitly released fields; the update also requires the
+     * status and version read by the caller.
+     */
+    Optional<BriefingDraft> updateCorrectionContent(String id, long expectedVersion,
+                                                    String environmentName, BigDecimal widthMeters,
+                                                    BigDecimal lengthMeters, BigDecimal ceilingMeters,
+                                                    String notes, Instant now);
+
+    /**
      * Atomic DRAFT -> AWAITING_REVIEW transition, once per submission, only
      * when the caller validated the same content version.
      */
     Optional<BriefingDraft> submitForReview(String id, long expectedVersion, Instant now);
 
+    /**
+     * Atomic CHANGES_REQUESTED -> AWAITING_REVIEW transition for one new
+     * revision. Returns empty when the unit was already resubmitted or
+     * changed since the caller read it.
+     */
+    Optional<BriefingDraft> resubmitForReview(String id, long expectedVersion, Instant now);
+
     /** Atomic AWAITING_REVIEW -> APPROVED/CHANGES_REQUESTED transition. */
     Optional<BriefingDraft> recordReview(String id, String decision, String reviewerId,
-                                         List<String> missingItems, Instant now);
+                                         List<String> missingItems, List<String> correctionFields,
+                                         Instant now);
 }

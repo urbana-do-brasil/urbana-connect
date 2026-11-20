@@ -143,13 +143,15 @@ public class BriefingCustomerController {
 
     public record StateResponse(String briefingId, String serviceType, String serviceName,
                                 String status, Instant submittedAt, Instant reviewedAt,
-                                List<String> missingItems, long revision, boolean readyForScheduling,
+                                List<String> missingItems, List<String> correctionFields, long revision,
+                                boolean readyForScheduling,
                                 DraftResponse draft, List<AttachmentResponse> attachments,
                                 RequirementsResponse requirements) {
         static StateResponse from(String token, BriefingDraftService.StateView view) {
             BriefingDraft draft = view.draft();
             return new StateResponse(draft.id(), draft.serviceType(), view.serviceName(), draft.status(),
-                    draft.submittedAt(), draft.reviewedAt(), draft.missingItems(), draft.revision(),
+                    draft.submittedAt(), draft.reviewedAt(), draft.missingItems(),
+                    draft.correctionFields(), draft.revision(),
                     draft.isReadyForScheduling(),
                     new DraftResponse(draft.environmentName(), draft.widthMeters(), draft.lengthMeters(),
                             draft.ceilingMeters(), draft.notes(), draft.updatedAt()),

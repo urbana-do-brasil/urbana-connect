@@ -101,9 +101,23 @@ public class BriefingConfiguration {
                                                      CommercialPolicyService catalog,
                                                      BriefingProperties properties,
                                                      ObjectProvider<BriefingReviewNotifier> notifier,
+                                                     ObjectProvider<BriefingCorrectionNotifier> correctionNotifier,
                                                      Clock clock) {
         return new BriefingDraftService(drafts, attachments, storage, catalog, properties,
-                Optional.ofNullable(notifier.getIfAvailable()), clock);
+                Optional.ofNullable(notifier.getIfAvailable()),
+                Optional.ofNullable(correctionNotifier.getIfAvailable()), clock);
+    }
+
+    /**
+     * Local, non-customer-facing correction notice simulator. The real
+     * WhatsApp template dispatch is owned by the notice-dispatch ticket and
+     * must not be inferred here.
+     */
+    @Bean
+    @ConditionalOnProperty(name = "urbana.briefing.correction-notifications.mode",
+            havingValue = "simulated")
+    public BriefingCorrectionNotifier briefingCorrectionNotifier() {
+        return new LocalSimulatedBriefingCorrectionNotifier();
     }
 
     /**

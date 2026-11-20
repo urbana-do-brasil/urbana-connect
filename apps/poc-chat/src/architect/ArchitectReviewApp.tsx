@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ArchitectApiError, ArchitectClient } from './architectClient';
-import type {
-  ArchitectApi,
-  ArchitectBriefing,
-  ArchitectQueue,
-  ArchitectQueueItem,
-  ReviewDecision,
+import {
+  CORRECTION_FIELD_OPTIONS,
+  correctionFieldLabel,
+  type ArchitectApi,
+  type ArchitectBriefing,
+  type ArchitectQueue,
+  type ArchitectQueueItem,
+  type CorrectionField,
+  type ReviewDecision,
 } from './architectContracts';
 
 const TOKEN_KEY = 'urbana.architect.token';
@@ -29,6 +32,7 @@ export default function ArchitectReviewApp({
   const [briefing, setBriefing] = useState<ArchitectBriefing | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [missingText, setMissingText] = useState('');
+  const [correctionFields, setCorrectionFields] = useState<CorrectionField[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -67,6 +71,7 @@ export default function ArchitectReviewApp({
     setBusy('VIEW');
     setNotice(null);
     setError(null);
+    setCorrectionFields([]);
     try {
       setBriefing(await api.view(briefingId));
     } catch (failure) {
@@ -114,18 +119,25 @@ export default function ArchitectReviewApp({
   async function decide(decision: ReviewDecision): Promise<void> {
     if (api === null || briefing === null) return;
     let missingItems: string[] = [];
+    let releasedFields: CorrectionField[] = [];
     if (decision === 'CHANGES_REQUESTED') {
       missingItems = missingText.split('\n').map((item) => item.trim()).filter((item) => item.length > 0);
       if (missingItems.length === 0) {
         setError('Liste ao menos um item pendente antes de registrar.');
         return;
       }
+      if (correctionFields.length === 0) {
+        setError('Selecione ao menos um item editável para a correção.');
+        return;
+      }
+      releasedFields = correctionFields;
     }
     setBusy(decision);
     try {
-      const result = await api.review(briefing.briefingId, decision, missingItems);
+      const result = await api.review(briefing.briefingId, decision, missingItems, releasedFields);
       setBriefing(result);
       setMissingText('');
+      setCorrectionFields([]);
       setNotice(decision === 'APPROVED'
         ? 'Materiais aprovados. A unidade saiu da fila de revisão.'
         : 'Pendências registradas. A unidade saiu da fila até a correção.');
@@ -287,6 +299,28 @@ export default function ArchitectReviewApp({
                     placeholder="Ex.: Falta uma foto da parede oposta."
                     disabled={busy !== null}
                   />
+                  <fieldset className="briefing-review__fields" disabled={busy !== null}>
+                    <legend>Itens que o cliente pode corrigir</legend>
+                    <p className="hint">
+                      Somente os itens marcados ficam editáveis. O restante do briefing e os
+                      arquivos já enviados permanecem bloqueados.
+                    </p>
+                    {CORRECTION_FIELD_OPTIONS.map((option) => (
+                      <label key={option.value} className="briefing-review__field">
+                        <input
+                          type="checkbox"
+                          checked={correctionFields.includes(option.value)}
+                          onChange={(event) => {
+                            setCorrectionFields((current) => event.target.checked
+                              ? [...current, option.value]
+                              : current.filter((field) => field !== option.value));
+                            if (error !== null) setError(null);
+                          }}
+                        />
+                        {option.label}
+                      </label>
+                    ))}
+                  </fieldset>
                   <button type="button" className="operator-secondary"
                     onClick={() => void decide('CHANGES_REQUESTED')} disabled={busy !== null}>
                     Registrar pendências
@@ -300,6 +334,14 @@ export default function ArchitectReviewApp({
                       <ul>
                         {briefing.missingItems.map((item) => <li key={item}>{item}</li>)}
                       </ul>
+                      {briefing.correctionFields.length === 0 ? (
+                        <p>Nenhum campo foi liberado para correção.</p>
+                      ) : (
+                        <p>
+                          Campos liberados: {briefing.correctionFields
+                            .map((field) => correctionFieldLabel(field)).join(', ')}.
+                        </p>
+                      )}
                     </>
                   ) : (
                     <p>Materiais aprovados por {briefing.reviewedBy ?? 'arquiteta'}.</p>
