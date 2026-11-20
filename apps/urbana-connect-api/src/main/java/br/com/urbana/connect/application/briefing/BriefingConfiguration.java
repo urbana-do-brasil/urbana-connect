@@ -105,6 +105,7 @@ public class BriefingConfiguration {
     }
 
     @Bean
+    @ConditionalOnProperty(name = "urbana.payments.asaas.enabled", havingValue = "true")
     public BriefingInboundVerifier briefingInboundVerifier(BriefingAccessService access) {
         return new BriefingInboundVerifier(access);
     }

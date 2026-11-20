@@ -405,6 +405,17 @@ class BriefingPrivateIntegrationTest {
     }
 
     @Test
+    void missingStoredWhatsAppAddressFailsClosedBeforeAnyChallengeIsIssued() throws Exception {
+        String token = "missing-address-token";
+        releasedCharge("poc:sem-endereco", "unit-missing-address", token, true);
+        Cookie browser = browserCookie(token);
+
+        mvc.perform(post(briefingPath(token) + "/api/verification").cookie(browser))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.error").value("VERIFICATION_UNAVAILABLE"));
+    }
+
+    @Test
     void theVerificationCodeAndBrowserTokenNeverAppearInTelemetry(CapturedOutput output) throws Exception {
         String token = "telemetry-token";
         releasedCharge("poc:ana", "unit-telemetry", token, true);

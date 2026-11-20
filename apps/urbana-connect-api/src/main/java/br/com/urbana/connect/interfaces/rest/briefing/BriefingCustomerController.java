@@ -97,6 +97,11 @@ public class BriefingCustomerController {
         if (file == null) {
             throw br.com.urbana.connect.application.briefing.BriefingException.unsupportedFileType();
         }
+        long limit = kind == BriefingAttachmentKind.PHOTO
+                ? properties.getMaxPhotoBytes() : properties.getMaxVideoBytes();
+        if (file.getSize() > limit) {
+            throw br.com.urbana.connect.application.briefing.BriefingException.fileTooLarge();
+        }
         BriefingAttachment attachment = service.upload(charge, kind, file.getBytes());
         return ResponseEntity.status(HttpStatus.CREATED)
                 .cacheControl(CacheControl.noStore())
