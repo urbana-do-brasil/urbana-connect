@@ -289,6 +289,14 @@ class BriefingPrivateIntegrationTest {
                 .andExpect(header().string("Cache-Control", containsString("no-store")))
                 .andExpect(content().bytes(jpeg()));
 
+        // A new browser can resume the same draft only after proving the same
+        // contracting WhatsApp number.
+        Cookie secondBrowser = verifiedBrowser(token);
+        mvc.perform(get(briefingPath(token) + "/api/session").cookie(secondBrowser))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.draft.environmentName").value("Sala"))
+                .andExpect(jsonPath("$.attachments[0].id").value(fileId));
+
         mvc.perform(get(briefingPath(token) + "/api/files/" + fileId))
                 .andExpect(status().isUnauthorized());
 
