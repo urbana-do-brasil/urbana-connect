@@ -89,6 +89,10 @@ function allows(field) {
   return correctionAvailable() && correctionFields().includes(field);
 }
 
+function canReplace(kind) {
+  return correctionAvailable() && allows(kind === 'PHOTO' ? 'PHOTOS' : 'VIDEO');
+}
+
 function renderAttachments(attachments) {
   attachmentList.replaceChildren();
   const counts = { PHOTO: 0, VIDEO: 0 };
@@ -97,12 +101,38 @@ function renderAttachments(attachments) {
     const item = document.createElement('li');
     const label = document.createElement('span');
     label.textContent = `${attachment.kind === 'PHOTO' ? 'Foto' : 'Vídeo'} ${counts[attachment.kind]}`;
+    const actions = document.createElement('div');
+    actions.className = 'attachment-actions';
     const link = document.createElement('a');
     link.href = attachment.url;
     link.target = '_blank';
     link.rel = 'noopener';
     link.textContent = 'Abrir';
-    item.append(label, link);
+    actions.append(link);
+    if (canReplace(attachment.kind)) {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.hidden = true;
+      input.dataset.replaceFileId = attachment.id;
+      input.accept = attachment.kind === 'PHOTO'
+        ? 'image/jpeg,image/png,image/webp' : 'video/mp4,video/quicktime,video/webm';
+      input.addEventListener('change', () => {
+        const file = input.files?.[0];
+        if (file) {
+          void replaceAttachment(attachment.id, file, input);
+        }
+      });
+      const replaceButton = document.createElement('button');
+      replaceButton.type = 'button';
+      replaceButton.className = 'button button-secondary button-small';
+      replaceButton.dataset.replaceKind = attachment.kind === 'PHOTO' ? 'PHOTOS' : 'VIDEO';
+      replaceButton.textContent = 'Substituir';
+      replaceButton.setAttribute('aria-label',
+        `Substituir ${attachment.kind === 'PHOTO' ? 'foto' : 'vídeo'} ${counts[attachment.kind]}`);
+      replaceButton.addEventListener('click', () => input.click());
+      actions.append(input, replaceButton);
+    }
+    item.append(label, actions);
     attachmentList.append(item);
   });
 }
@@ -124,6 +154,9 @@ function applyEditing() {
   videoInput.disabled = !allows('VIDEO');
   uploadPhoto.disabled = !allows('PHOTOS') || busy;
   uploadVideo.disabled = !allows('VIDEO') || busy;
+  for (const button of attachmentList.querySelectorAll('[data-replace-kind]')) {
+    button.disabled = busy || !allows(button.dataset.replaceKind);
+  }
   saveButton.disabled = !contentEditable || busy;
   submitButton.disabled = !(status === 'DRAFT' || correctionAvailable()) || busy;
   saveButton.textContent = correction ? 'Salvar correção' : 'Salvar rascunho';
@@ -134,7 +167,7 @@ function applyEditing() {
     ? 'Atualize somente os itens indicados pela arquiteta e reenvie. A unidade volta para a fila de revisão.'
     : 'Confira as medidas e as fotos antes de enviar. Depois do envio, o briefing fica bloqueado para edição enquanto a arquiteta revisa.';
   mediaHint.textContent = correction
-    ? 'Envie apenas os arquivos que a arquiteta pediu. As fotos e vídeos já enviados permanecem guardados.'
+    ? 'Envie apenas os arquivos que a arquiteta pediu. Para trocar um arquivo errado, use Substituir no arquivo correspondente; os demais permanecem guardados.'
     : 'Envie pelo menos uma foto do ambiente. O vídeo é opcional neste primeiro envio.';
   videoLabel.textContent = allows('VIDEO') && correction ? 'Vídeo (solicitado pela arquiteta)' : 'Vídeo (opcional)';
 }
@@ -318,6 +351,59 @@ async function upload(kind) {
     setStatus(uploadStatus, kind === 'PHOTO' ? 'Foto enviada.' : 'Vídeo enviado.');
   } catch {
     setStatus(uploadStatus, 'Não foi possível enviar agora. Tente novamente.', true);
+  } finally {
+    busy = false;
+    applyEditing();
+  }
+}
+
+async function replaceAttachment(fileId, file, input) {
+  busy = true;
+  applyEditing();
+  setStatus(uploadStatus, 'Substituindo…');
+  try {
+    const body = new FormData();
+    body.append('file', file);
+    const response = await fetch(`${apiBase}/files/${encodeURIComponent(fileId)}`, {
+      method: 'PUT',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      body,
+    });
+    if (response.status === 401) {
+      window.location.reload();
+      return;
+    }
+    if (response.status === 404) {
+      await refresh();
+      setStatus(uploadStatus, 'Este arquivo não está mais disponível. Recarregue o briefing.', true);
+      return;
+    }
+    if (response.status === 409) {
+      const error = await response.json().catch(() => ({}));
+      await refresh();
+      setStatus(uploadStatus, error.error === 'BRIEFING_FILE_CHANGED'
+        ? 'O arquivo mudou em outra aba. Confira o briefing antes de substituir novamente.'
+        : 'Este arquivo não pode mais ser substituído.', true);
+      return;
+    }
+    if (response.status === 413) {
+      setStatus(uploadStatus, 'O arquivo é maior do que o limite permitido.', true);
+      return;
+    }
+    if (response.status === 415) {
+      setStatus(uploadStatus, 'O tipo do arquivo não corresponde ao item que será substituído.', true);
+      return;
+    }
+    if (!response.ok) {
+      setStatus(uploadStatus, 'Não foi possível substituir o arquivo agora. Tente novamente.', true);
+      return;
+    }
+    input.value = '';
+    await refresh();
+    setStatus(uploadStatus, 'Arquivo substituído.');
+  } catch {
+    setStatus(uploadStatus, 'Não foi possível substituir agora. Tente novamente.', true);
   } finally {
     busy = false;
     applyEditing();

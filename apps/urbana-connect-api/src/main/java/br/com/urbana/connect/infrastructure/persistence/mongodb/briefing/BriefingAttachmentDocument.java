@@ -20,4 +20,5 @@ public class BriefingAttachmentDocument {
     private String contentType;
     private long sizeBytes;
     private Instant createdAt;
+    private long version;
 }

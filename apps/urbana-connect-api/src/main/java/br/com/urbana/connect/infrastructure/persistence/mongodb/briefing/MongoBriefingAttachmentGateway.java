@@ -3,15 +3,23 @@ package br.com.urbana.connect.infrastructure.persistence.mongodb.briefing;
 import br.com.urbana.connect.domain.briefing.model.BriefingAttachment;
 import br.com.urbana.connect.domain.briefing.model.BriefingAttachmentKind;
 import br.com.urbana.connect.domain.briefing.port.out.BriefingAttachmentGateway;
+import org.springframework.data.mongodb.core.FindAndModifyOptions;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 
 import java.util.List;
 import java.util.Optional;
 
 public final class MongoBriefingAttachmentGateway implements BriefingAttachmentGateway {
     private final SpringDataBriefingAttachmentRepository repository;
+    private final MongoTemplate template;
 
-    public MongoBriefingAttachmentGateway(SpringDataBriefingAttachmentRepository repository) {
+    public MongoBriefingAttachmentGateway(SpringDataBriefingAttachmentRepository repository,
+                                          MongoTemplate template) {
         this.repository = repository;
+        this.template = template;
     }
 
     @Override
@@ -39,6 +47,30 @@ public final class MongoBriefingAttachmentGateway implements BriefingAttachmentG
         return repository.countByBriefingIdAndKind(briefingId, BriefingAttachmentKind.valueOf(kind));
     }
 
+    @Override
+    public Optional<BriefingAttachment> replace(String id, long expectedVersion,
+                                                String expectedStorageKey,
+                                                BriefingAttachment replacement) {
+        Criteria version = expectedVersion == 0
+                ? new Criteria().orOperator(Criteria.where("version").is(0),
+                        Criteria.where("version").exists(false))
+                : Criteria.where("version").is(expectedVersion);
+        Query query = Query.query(Criteria.where("_id").is(id)
+                .and("briefingId").is(replacement.briefingId())
+                .and("kind").is(replacement.kind())
+                .and("storageKey").is(expectedStorageKey)
+                .andOperator(version));
+        Update update = new Update()
+                .set("storageKey", replacement.storageKey())
+                .set("contentType", replacement.contentType())
+                .set("sizeBytes", replacement.sizeBytes())
+                .set("createdAt", replacement.createdAt())
+                .inc("version", 1);
+        return Optional.ofNullable(template.findAndModify(query, update,
+                FindAndModifyOptions.options().returnNew(true), BriefingAttachmentDocument.class))
+                .map(this::toDomain);
+    }
+
     private BriefingAttachmentDocument toDocument(BriefingAttachment attachment) {
         BriefingAttachmentDocument document = new BriefingAttachmentDocument();
         document.setId(attachment.id());
@@ -48,12 +80,13 @@ public final class MongoBriefingAttachmentGateway implements BriefingAttachmentG
         document.setContentType(attachment.contentType());
         document.setSizeBytes(attachment.sizeBytes());
         document.setCreatedAt(attachment.createdAt());
+        document.setVersion(attachment.version());
         return document;
     }
 
     private BriefingAttachment toDomain(BriefingAttachmentDocument document) {
         return new BriefingAttachment(document.getId(), document.getBriefingId(), document.getKind(),
                 document.getStorageKey(), document.getContentType(), document.getSizeBytes(),
-                document.getCreatedAt());
+                document.getCreatedAt(), document.getVersion());
     }
 }

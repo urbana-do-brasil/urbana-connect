@@ -116,6 +116,23 @@ public class BriefingCustomerController {
                 .body(AttachmentResponse.from(token, attachment));
     }
 
+    @PutMapping("/briefing/{token}/api/files/{fileId}")
+    public ResponseEntity<AttachmentResponse> replace(
+            @PathVariable String token,
+            @CookieValue(value = BriefingCookies.NAME, required = false) String browser,
+            @PathVariable String fileId,
+            @RequestParam("file") MultipartFile file) throws IOException {
+        BriefingPageService.BriefingAccess subject = access.requireSession(token, browser);
+        if (file == null) {
+            throw br.com.urbana.connect.application.briefing.BriefingException.unsupportedFileType();
+        }
+        BriefingAttachment attachment = service.replace(subject, fileId, file.getBytes());
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .header("X-Content-Type-Options", "nosniff")
+                .body(AttachmentResponse.from(token, attachment));
+    }
+
     @GetMapping("/briefing/{token}/api/files/{fileId}")
     public ResponseEntity<byte[]> file(
             @PathVariable String token,

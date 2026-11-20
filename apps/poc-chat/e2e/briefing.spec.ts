@@ -286,6 +286,95 @@ test.describe('briefing privado no celular', () => {
     expect(overflow).toBeLessThanOrEqual(1);
   });
 
+  test('substitui somente o vídeo liberado quando o limite já está cheio', async ({ page }) => {
+    let state = {
+      ...emptyState(),
+      status: 'CHANGES_REQUESTED',
+      submittedAt: '2026-11-19T12:04:00Z',
+      reviewedAt: '2026-11-19T12:05:00Z',
+      revision: 1,
+      missingItems: ['O vídeo está tremido; envie outro.'],
+      correctionFields: ['VIDEO'],
+      draft: {
+        environmentName: 'Sala',
+        widthMeters: 3.5,
+        lengthMeters: 4.2,
+        ceilingMeters: null,
+        notes: 'A porta fica à direita da janela.',
+        updatedAt: '2026-11-19T12:04:00Z',
+      },
+      attachments: [
+        {
+          id: 'file-photo',
+          kind: 'PHOTO',
+          contentType: 'image/jpeg',
+          size: 128,
+          url: '/briefing/replace-token/api/files/file-photo',
+        },
+        {
+          id: 'file-video',
+          kind: 'VIDEO',
+          contentType: 'video/mp4',
+          size: 256,
+          url: '/briefing/replace-token/api/files/file-video',
+        },
+      ],
+    };
+
+    await page.setExtraHTTPHeaders({ 'x-briefing-fixture-verified': 'true' });
+    await mobilePage(page, async (route) => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (request.method() === 'PUT' && path.endsWith('/files/file-video')) {
+        expect(request.postDataBuffer()?.length ?? 0).toBeGreaterThan(0);
+        state = {
+          ...state,
+          attachments: state.attachments.map((attachment) => attachment.id === 'file-video'
+            ? { ...attachment, size: 512 }
+            : attachment),
+        };
+        await fulfilJson(route, 200, state.attachments[1]);
+        return;
+      }
+      if (request.method() === 'POST' && path.endsWith('/submission')) {
+        state = {
+          ...state,
+          status: 'AWAITING_REVIEW',
+          submittedAt: '2026-11-19T12:07:00Z',
+          reviewedAt: null,
+          revision: 2,
+          missingItems: [],
+          correctionFields: [],
+        };
+        await fulfilJson(route, 200, state);
+        return;
+      }
+      await fulfilJson(route, 200, state);
+    });
+
+    await page.goto(`${briefingBaseURL}/briefing/replace-token`);
+
+    await expect(page.getByRole('button', { name: 'Substituir vídeo 1' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Substituir foto 1' })).toHaveCount(0);
+
+    await page.locator('input[data-replace-file-id="file-video"]').setInputFiles({
+      name: 'sala-corrigido.mp4',
+      mimeType: 'video/mp4',
+      buffer: Buffer.from([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x70, 0x34, 0x32, 1]),
+    });
+
+    await expect(page.getByText('Arquivo substituído.')).toBeVisible();
+    await expect(page.getByText('Vídeo 1')).toBeVisible();
+    await expect(page.getByText('Foto 1')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Reenviar para revisão' }).click();
+    await expect(page.getByText('Aguardando nova revisão da arquiteta.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Substituir vídeo 1' })).toHaveCount(0);
+
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
+  });
+
   test('mantém a correção bloqueada quando a revisão não liberou campos', async ({ page }) => {
     const state = {
       ...emptyState(),
@@ -315,6 +404,7 @@ test.describe('briefing privado no celular', () => {
     await expect(page.getByText('Correções solicitadas')).toBeVisible();
     await expect(page.getByText(/A Urba precisa orientar quais itens podem ser corrigidos/)).toBeVisible();
     await expect(page.getByRole('button', { name: 'Reenviar para revisão' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /Substituir/ })).toHaveCount(0);
     await expect(page.getByLabel('Largura (m)')).toBeDisabled();
     await expect(page.locator('#photo-input')).toBeDisabled();
   });

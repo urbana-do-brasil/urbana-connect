@@ -20,6 +20,7 @@ public class BriefingException extends RuntimeException {
         BRIEFING_LOCKED,
         BRIEFING_FIELD_NOT_REQUESTED,
         BRIEFING_CORRECTION_NOT_AVAILABLE,
+        BRIEFING_FILE_CHANGED,
         REVIEW_NOT_PENDING,
         REVIEW_ALREADY_DECIDED,
         INVALID_REVIEW
@@ -118,6 +119,12 @@ public class BriefingException extends RuntimeException {
     public static BriefingException correctionUnavailable() {
         return new BriefingException(Code.BRIEFING_CORRECTION_NOT_AVAILABLE,
                 "The correction cannot be edited because no field was explicitly released");
+    }
+
+    /** The identified attachment slot changed since the customer read it. */
+    public static BriefingException fileChanged() {
+        return new BriefingException(Code.BRIEFING_FILE_CHANGED,
+                "The attachment changed; reload the briefing before replacing it");
     }
 
     public static BriefingException reviewNotPending() {
