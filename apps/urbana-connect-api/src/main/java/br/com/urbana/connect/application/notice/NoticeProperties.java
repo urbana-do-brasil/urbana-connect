@@ -20,6 +20,7 @@ public class NoticeProperties {
     private boolean enabled;
     private boolean dispatchEnabled;
     private boolean billedTemplateSendEnabled;
+    private TransportMode transport = TransportMode.DISABLED;
     private String locatorKey = "";
     private Duration customerServiceWindow = DEFAULT_WINDOW;
     private Duration claimLease = DEFAULT_CLAIM_LEASE;
@@ -50,6 +51,14 @@ public class NoticeProperties {
 
     public void setBilledTemplateSendEnabled(boolean billedTemplateSendEnabled) {
         this.billedTemplateSendEnabled = billedTemplateSendEnabled;
+    }
+
+    public TransportMode getTransport() {
+        return transport;
+    }
+
+    public void setTransport(TransportMode transport) {
+        this.transport = transport == null ? TransportMode.DISABLED : transport;
     }
 
     public String getLocatorKey() {
@@ -136,6 +145,12 @@ public class NoticeProperties {
             case CORRECTION_REQUESTED -> correctionRequested;
             case BRIEFING_APPROVED -> briefingApproved;
         };
+    }
+
+    /** Disabled by default; an operator must explicitly select the Meta adapter. */
+    public enum TransportMode {
+        DISABLED,
+        META
     }
 
     public static class Template {

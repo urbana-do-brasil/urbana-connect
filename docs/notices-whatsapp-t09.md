@@ -107,6 +107,12 @@ PENDING -> CLAIMED -> SENDING -> SENT
 | `NOTICES_ENABLED` | `false` | Liga o outbox e o consentimento |
 | `NOTICES_DISPATCH_ENABLED` | `false` | Liga a tentativa automática |
 | `NOTICES_BILLED_TEMPLATE_SEND_ENABLED` | `false` | Único interruptor global de modelo cobrado |
+| `NOTICES_TRANSPORT` | `disabled` | `meta` seleciona o adaptador HTTP da Meta; qualquer outro valor falha |
+| `NOTICES_META_API_VERSION` | `v25.0` | Versão oficial do Graph usada no path |
+| `NOTICES_META_CONNECT_TIMEOUT` | `5s` | Timeout de conexão do adaptador |
+| `NOTICES_META_REQUEST_TIMEOUT` | `10s` | Timeout de leitura do adaptador |
+| `WHATSAPP_PHONE_NUMBER_ID` | vazio | ID do número de negócio reutilizado por `NOTICES_TRANSPORT=meta` |
+| `WHATSAPP_ACCESS_TOKEN` | vazio | Token do número de negócio; nunca é logado |
 | `NOTICES_LOCATOR_KEY` | vazio | Chave AES-256 em base64; obrigatória quando ligado |
 | `NOTICES_CUSTOMER_SERVICE_WINDOW` | `24h` | Janela usada no gate |
 | `NOTICES_CLAIM_LEASE` | `30s` | Lease da claim antes do provedor |
@@ -117,10 +123,50 @@ PENDING -> CLAIMED -> SENDING -> SENT
 | `NOTICES_TEMPLATE_*_VERIFIED_COST` | `0` | Custo positivo conferido |
 | `NOTICES_TEMPLATE_*_COST_CURRENCY` | `USD` | Moeda do custo conferido |
 
-O transporte de produção deste recorte é `DisabledNoticeTransport`, que rejeita
-com `DELIVERY_NOT_CONFIGURED` e nunca chama a Meta. Testes usam um transporte
-gravador. Nenhuma credencial real, chamada à Meta/Google, criação de modelo,
-cobrança ou mensagem externa é exercitada.
+O transporte de produção é `MetaNoticeTransport`, mas ele só é montado quando
+`NOTICES_TRANSPORT=meta`. Sem essa escolha explícita, o bean continua sendo
+`DisabledNoticeTransport`, que rejeita com `DELIVERY_NOT_CONFIGURED` e nunca
+chama a Meta. Selecionar `meta` sem `WHATSAPP_PHONE_NUMBER_ID` válido,
+`WHATSAPP_ACCESS_TOKEN` válido, versão oficial do Graph e timeouts positivos
+falha a inicialização; não existe fallback silencioso para envio. O host é fixo
+em `https://graph.facebook.com` no código, sem chave de configuração que o
+redirecione. Testes usam um servidor HTTP local ou um transporte gravador.
+Nenhuma credencial real, chamada à Meta/Google, criação de modelo, cobrança ou
+mensagem externa é exercitada.
+
+## Contrato HTTP do adaptador Meta
+
+O adaptador usa somente a Messages API oficial
+(`POST /{Version}/{Phone-Number-ID}/messages`) documentada em
+<https://developers.facebook.com/docs/whatsapp/cloud-api/reference/messages> e
+<https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/overview>.
+A versão padrão é `v25.0`, a mais recente exposta pela referência da WhatsApp
+Cloud API na implementação; ela é validada por formato e pode ser trocada por
+outra versão oficial sem alterar o host.
+
+- **Texto livre:** só recebe `FREE_TEXT` depois que o gate durável confirmou a
+  janela. O payload é `text.body` com `preview_url=false`; o adaptador nunca
+  transforma texto em modelo nem modelo em texto.
+- **Modelo:** só recebe `TEMPLATE` depois do gate de janela, autorização,
+  categoria, custo e interruptor cobrado. Antes de chamar a Meta, o adaptador
+  reconfere nome e idioma contra `NoticeTemplateCatalog.approved`, que exige
+  `billed-template-send-enabled`, aprovação local, custo positivo e moeda. Uma
+  divergência vira rejeição conhecida sem chamada de rede.
+- **Aceite não é entrega:** `2xx` significa que a Meta aceitou a requisição para
+  processamento; o outbox registra `SENT` nesse limite. Entrega e leitura só
+  seriam conhecidas por webhooks de status, fora deste recorte.
+- **Rejeição conhecida:** `400`, `401`, `403`, `404`, `422`, `429` e demais
+  `4xx` retornam `REJECTED` com código limitado (`META_REQUEST_REJECTED`,
+  `META_AUTH_REJECTED`, `META_RATE_LIMITED`, `META_HTTP_<status>`). O
+  reconciliador aplica o intervalo de `send-timeout` antes de nova tentativa.
+- **Resultado incerto:** `5xx`, `408`, timeout, falha de I/O e redirecionamento
+  retornam `UNKNOWN` (`META_SERVER_ERROR`, `META_TIMEOUT`, `META_IO_ERROR`,
+  `META_UNEXPECTED_REDIRECT`). O adaptador não repete a chamada; a resolução é
+  manual pelo seam `resolveUnknown`.
+- **Privacidade:** nenhum log contém token, destinatário, corpo, localizador,
+  parâmetros de modelo ou payload de erro do provedor. A resposta é usada
+  apenas para extrair o id da mensagem; corpo ilegível em `2xx` vira aceite sem
+  id, nunca reenvio.
 
 ## Evidências automatizadas
 
@@ -142,6 +188,16 @@ JAVA_HOME=/tmp/opencode/urba-mvp69/toolchain/jdk21 ./gradlew test \
   conhecida pode ser retentada; aprovado usa o link da agenda.
 - `LocatorCipherTest`: ida e volta AES-GCM, ciphertext sem URL e rejeição de
   adulteração/chave inválida.
+- `MetaNoticeTransportTest` (servidor HTTP local, credenciais fictícias):
+  payload oficial de texto e de modelo; modelo não autorizado, sem aprovação,
+  sem custo verificado, sem interruptor cobrado ou com nome/idioma divergente
+  é rejeitado sem chamada; configuração ausente/inválida falha fechada; `4xx`
+  é rejeição conhecida; `5xx`, `408`, timeout e redirecionamento são `UNKNOWN`
+  sem retry; `2xx` sem id continua aceite, não entrega; logs não contêm token,
+  destinatário, corpo, localizador, parâmetros ou payload do provedor.
+- `NoticeConfigurationTest`: o padrão continua `DisabledNoticeTransport`;
+  `META` sem credenciais válidas falha na inicialização; `META` válido monta o
+  adaptador de produção.
 - `OperationalNoticeIntegrationTest` (API, MongoDB isolado, Asaas fake,
   transporte fake): Pix pago envia o localizador da unidade correta e o banco
   não contém a URL em claro; correção reutiliza o link da mesma unidade sem
@@ -159,9 +215,11 @@ JAVA_HOME=/tmp/opencode/urba-mvp69/toolchain/jdk21 ./gradlew test \
   precisam ser validados com a Meta; nenhum valor real está configurado.
 - Provisionar a chave `NOTICES_LOCATOR_KEY` em homologação e proteger o segredo
   no cofre do ambiente.
-- Implementar o adaptador real de transporte (texto e modelo) e exercitar o
-  envio em homologação com números autorizados; o adaptador deste recorte é
-  deliberadamente desabilitado.
+- Provisionar `WHATSAPP_PHONE_NUMBER_ID`/`WHATSAPP_ACCESS_TOKEN` do número de
+  homologação e exercitar `NOTICES_TRANSPORT=meta` com números autorizados; o
+  adaptador está implementado, mas permanece desligado em todos os ambientes.
+- Validar em homologação o aceite da Meta e o comportamento real de `4xx`
+  versus `5xx`/timeout; a suíte local usa apenas servidor HTTP falso.
 - Definir a identidade/rota do operador para consultar e resolver `UNKNOWN` no
   painel. O seam de aplicação existe, mas não há endpoint HTTP novo neste
   ticket.

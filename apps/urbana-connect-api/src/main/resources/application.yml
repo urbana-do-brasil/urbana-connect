@@ -133,14 +133,23 @@ urbana:
       reconcile-interval: ${BRIEFING_RETENTION_RECONCILE_INTERVAL:1h}
       initial-delay: ${BRIEFING_RETENTION_INITIAL_DELAY:1m}
   # T09 transactional WhatsApp notices are default-off. Enabling the outbox
-  # requires an explicit AES-256 locator key. A paid template is sent only when
-  # the global billed switch and every local template gate are also enabled;
-  # names, costs and approvals below are intentionally empty until operations
-  # have validated them with Meta.
+  # requires an explicit AES-256 locator key. The transport is a rejecting fake
+  # unless NOTICES_TRANSPORT=meta is explicitly selected. The Meta adapter uses
+  # the fixed HTTPS Graph host and the existing WhatsApp business credentials;
+  # a paid template is sent only when the global billed switch and every local
+  # template gate are also enabled. Names, costs and approvals below are
+  # intentionally empty until operations have validated them with Meta.
   notices:
     enabled: ${NOTICES_ENABLED:false}
     dispatch-enabled: ${NOTICES_DISPATCH_ENABLED:false}
     billed-template-send-enabled: ${NOTICES_BILLED_TEMPLATE_SEND_ENABLED:false}
+    transport: ${NOTICES_TRANSPORT:disabled}
+    meta:
+      api-version: ${NOTICES_META_API_VERSION:v25.0}
+      phone-number-id: ${WHATSAPP_PHONE_NUMBER_ID:}
+      access-token: ${WHATSAPP_ACCESS_TOKEN:}
+      connect-timeout: ${NOTICES_META_CONNECT_TIMEOUT:5s}
+      request-timeout: ${NOTICES_META_REQUEST_TIMEOUT:10s}
     locator-key: ${NOTICES_LOCATOR_KEY:}
     customer-service-window: ${NOTICES_CUSTOMER_SERVICE_WINDOW:24h}
     claim-lease: ${NOTICES_CLAIM_LEASE:30s}
