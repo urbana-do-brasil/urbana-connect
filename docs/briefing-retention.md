@@ -37,8 +37,18 @@ Enquanto o tombstone estiver em `DISPOSING` ou `DISPOSED`:
 - o painel da arquiteta não lê, lista, revisa ou baixa arquivos;
 - uma tentativa de criar um novo rascunho é recusada e o registro criado por
   corrida é removido pelo identificador exato;
+- o reenvio reativo do localizador também consulta o tombstone da unidade antes
+  e depois da gravação. Em `DISPOSING`/`DISPOSED` não há rotação de hash nem
+  recriação do localizador cifrado; se o expurgo começar durante o reenvio, o
+  hash anterior é restaurado e a cópia cifrada daquela unidade é apagada;
 - uma restauração de documentos antigos continua inacessível e pode ser
   expurgada novamente pela mesma operação isolada.
+
+A checagem pós-gravação é uma reconciliação local, não uma transação
+distribuída entre o tombstone, a cobrança e o cofre de localizadores. Se uma
+falha de armazenamento impedir tanto a restauração do hash quanto a remoção da
+cópia cifrada, o tombstone ainda bloqueia todo acesso ao conteúdo; a cópia
+residual não autoriza leitura e deve ser tratada pela operação de expurgo.
 
 ## Superfície operacional
 

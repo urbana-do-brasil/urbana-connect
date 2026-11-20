@@ -1,5 +1,8 @@
 package br.com.urbana.connect.application.payment;
 
+import br.com.urbana.connect.domain.briefing.model.BriefingRetention;
+import br.com.urbana.connect.domain.briefing.port.out.BriefingRetentionGateway;
+import br.com.urbana.connect.domain.notice.port.out.BriefingLocatorVault;
 import br.com.urbana.connect.domain.payment.model.AsaasPixCharge;
 import br.com.urbana.connect.domain.payment.model.JointCharge;
 import br.com.urbana.connect.domain.payment.model.JointChargeItemDraft;
@@ -9,6 +12,8 @@ import br.com.urbana.connect.domain.payment.port.out.PaymentChargeGateway;
 import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigDecimal;
 import java.net.URI;
@@ -30,8 +35,8 @@ class BriefingLinkDeliveryServiceTest {
         MemoryConversations conversations = new MemoryConversations(conversation());
         MemoryCharges charges = new MemoryCharges();
         charges.current = releasedCharge("old-hash");
-        BriefingLinkDeliveryService service = new BriefingLinkDeliveryService(conversations, charges,
-                new MemoryJointCharges(), properties(BASE));
+        BriefingLinkDeliveryService service = service(conversations, charges,
+                new MemoryJointCharges(), BASE, new MemoryRetentions());
 
         Optional<String> url = service.reissueCurrentLink(CONTACT, NOW);
 
@@ -49,8 +54,8 @@ class BriefingLinkDeliveryServiceTest {
         MemoryConversations conversations = new MemoryConversations(conversation());
         MemoryCharges charges = new MemoryCharges();
         MemoryJointCharges jointCharges = new MemoryJointCharges(releasedJointCharge());
-        BriefingLinkDeliveryService service = new BriefingLinkDeliveryService(conversations, charges,
-                jointCharges, properties(BASE));
+        BriefingLinkDeliveryService service = service(conversations, charges,
+                jointCharges, BASE, new MemoryRetentions());
 
         Optional<String> url = service.reissueCurrentLink(CONTACT, NOW);
 
@@ -61,13 +66,123 @@ class BriefingLinkDeliveryServiceTest {
                 .briefingTokenHash()).isEqualTo("hash-quarto");
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {BriefingRetention.DISPOSING, BriefingRetention.DISPOSED})
+    void refusesToReissueASingleUnitWhileDispositionBlocksContent(String status) {
+        MemoryConversations conversations = new MemoryConversations(conversation());
+        MemoryCharges charges = new MemoryCharges();
+        charges.current = releasedCharge("old-hash");
+        MemoryVault vault = new MemoryVault();
+        BriefingLinkDeliveryService service = service(conversations, charges,
+                new MemoryJointCharges(), BASE, new MemoryRetentions(retention(UNIT, status)));
+        service.setBriefingLocatorVault(vault);
+
+        assertThat(service.reissueCurrentLink(CONTACT, NOW)).isEmpty();
+        assertThat(charges.current.briefingTokenHash()).isEqualTo("old-hash");
+        assertThat(charges.saves).isEmpty();
+        assertThat(vault.values).isEmpty();
+    }
+
+    @Test
+    void refusesToReissueAJointUnitWhileDispositionBlocksThatUnit() {
+        MemoryConversations conversations = new MemoryConversations(conversation());
+        MemoryCharges charges = new MemoryCharges();
+        MemoryJointCharges jointCharges = new MemoryJointCharges(releasedJointCharge());
+        BriefingLinkDeliveryService service = service(conversations, charges,
+                jointCharges, BASE, new MemoryRetentions(retention(UNIT, BriefingRetention.DISPOSING)));
+
+        assertThat(service.reissueCurrentLink(CONTACT, NOW)).isEmpty();
+        assertThat(jointCharges.current.itemByContractingUnitId(UNIT).orElseThrow()
+                .briefingTokenHash()).isEqualTo("hash-sala");
+        assertThat(jointCharges.current.itemByContractingUnitId("unit-quarto").orElseThrow()
+                .briefingTokenHash()).isEqualTo("hash-quarto");
+        assertThat(jointCharges.saves).isEmpty();
+    }
+
+    @Test
+    void restoresTheHashAndErasesTheNewLocatorWhenDispositionStartsDuringReissue() {
+        MemoryConversations conversations = new MemoryConversations(conversation());
+        MemoryCharges charges = new MemoryCharges();
+        charges.current = releasedCharge("old-hash");
+        MemoryRetentions retentions = new MemoryRetentions()
+                .then(Optional.empty())
+                .then(Optional.of(retention(UNIT, BriefingRetention.DISPOSING)));
+        MemoryVault vault = new MemoryVault();
+        BriefingLinkDeliveryService service = service(conversations, charges,
+                new MemoryJointCharges(), BASE, retentions);
+        service.setBriefingLocatorVault(vault);
+
+        assertThat(service.reissueCurrentLink(CONTACT, NOW)).isEmpty();
+        assertThat(charges.current.briefingTokenHash()).isEqualTo("old-hash");
+        assertThat(charges.saves).hasSize(2);
+        assertThat(vault.values).isEmpty();
+        assertThat(vault.erased).contains(UNIT);
+    }
+
+    @Test
+    void restoresTheJointHashAndErasesTheNewLocatorWhenDispositionStartsDuringReissue() {
+        MemoryConversations conversations = new MemoryConversations(conversation());
+        MemoryCharges charges = new MemoryCharges();
+        MemoryJointCharges jointCharges = new MemoryJointCharges(releasedJointCharge());
+        MemoryRetentions retentions = new MemoryRetentions()
+                .then(Optional.empty())
+                .then(Optional.of(retention(UNIT, BriefingRetention.DISPOSING)));
+        MemoryVault vault = new MemoryVault();
+        BriefingLinkDeliveryService service = service(conversations, charges,
+                jointCharges, BASE, retentions);
+        service.setBriefingLocatorVault(vault);
+
+        assertThat(service.reissueCurrentLink(CONTACT, NOW)).isEmpty();
+        assertThat(jointCharges.current.itemByContractingUnitId(UNIT).orElseThrow()
+                .briefingTokenHash()).isEqualTo("hash-sala");
+        assertThat(jointCharges.current.itemByContractingUnitId("unit-quarto").orElseThrow()
+                .briefingTokenHash()).isEqualTo("hash-quarto");
+        assertThat(jointCharges.saves).hasSize(2);
+        assertThat(vault.values).isEmpty();
+        assertThat(vault.erased).contains(UNIT);
+    }
+
+    @Test
+    void erasesAnExistingLocatorAndDoesNotReturnItWhenDispositionStartsAfterResolution() {
+        MemoryConversations conversations = new MemoryConversations(conversation());
+        MemoryCharges charges = new MemoryCharges();
+        charges.current = releasedCharge("old-hash");
+        MemoryRetentions retentions = new MemoryRetentions()
+                .then(Optional.empty())
+                .then(Optional.of(retention(UNIT, BriefingRetention.DISPOSING)));
+        MemoryVault vault = new MemoryVault();
+        vault.record("charge-1", UNIT, BASE + "/briefing/existing", NOW.minusSeconds(5));
+        BriefingLinkDeliveryService service = service(conversations, charges,
+                new MemoryJointCharges(), BASE, retentions);
+        service.setBriefingLocatorVault(vault);
+
+        assertThat(service.reissueCurrentLink(CONTACT, NOW)).isEmpty();
+        assertThat(charges.current.briefingTokenHash()).isEqualTo("old-hash");
+        assertThat(charges.saves).isEmpty();
+        assertThat(vault.values).isEmpty();
+        assertThat(vault.erased).contains(UNIT);
+    }
+
+    @Test
+    void failsClosedWhenTheDispositionAuthorityIsUnavailable() {
+        MemoryConversations conversations = new MemoryConversations(conversation());
+        MemoryCharges charges = new MemoryCharges();
+        charges.current = releasedCharge("old-hash");
+        BriefingLinkDeliveryService service = new BriefingLinkDeliveryService(
+                conversations, charges, new MemoryJointCharges(), properties(BASE));
+
+        assertThat(service.reissueCurrentLink(CONTACT, NOW)).isEmpty();
+        assertThat(charges.current.briefingTokenHash()).isEqualTo("old-hash");
+        assertThat(charges.saves).isEmpty();
+    }
+
     @Test
     void refusesToReissueBeforeReleaseWithoutTouchingTheHash() {
         MemoryCharges charges = new MemoryCharges();
         charges.current = pendingCharge();
-        BriefingLinkDeliveryService service = new BriefingLinkDeliveryService(
+        BriefingLinkDeliveryService service = service(
                 new MemoryConversations(conversation()), charges, new MemoryJointCharges(),
-                properties(BASE));
+                BASE, new MemoryRetentions());
 
         assertThat(service.reissueCurrentLink(CONTACT, NOW)).isEmpty();
         assertThat(charges.current.briefingTokenHash()).isEqualTo("old-hash");
@@ -77,12 +192,35 @@ class BriefingLinkDeliveryServiceTest {
     void refusesToGuessWithoutAConversationOrAValidPublicBase() {
         MemoryCharges charges = new MemoryCharges();
         charges.current = releasedCharge("old-hash");
-        assertThat(new BriefingLinkDeliveryService(new MemoryConversations(null), charges,
-                new MemoryJointCharges(), properties(BASE)).reissueCurrentLink(CONTACT, NOW)).isEmpty();
-        assertThat(new BriefingLinkDeliveryService(new MemoryConversations(conversation()), charges,
-                new MemoryJointCharges(), properties("not-a-url")).reissueCurrentLink(CONTACT, NOW))
-                .isEmpty();
+        assertThat(service(new MemoryConversations(null), charges,
+                new MemoryJointCharges(), BASE, new MemoryRetentions())
+                .reissueCurrentLink(CONTACT, NOW)).isEmpty();
+        assertThat(service(new MemoryConversations(conversation()), charges,
+                new MemoryJointCharges(), "not-a-url", new MemoryRetentions())
+                .reissueCurrentLink(CONTACT, NOW)).isEmpty();
         assertThat(charges.current.briefingTokenHash()).isEqualTo("old-hash");
+    }
+
+    private static BriefingLinkDeliveryService service(MemoryConversations conversations,
+                                                       PaymentChargeGateway charges,
+                                                       JointChargeGateway jointCharges,
+                                                       String baseUrl,
+                                                       BriefingRetentionGateway retentions) {
+        BriefingLinkDeliveryService service = new BriefingLinkDeliveryService(
+                conversations, charges, jointCharges, properties(baseUrl));
+        service.setBriefingRetentionGateway(retentions);
+        return service;
+    }
+
+    private static BriefingRetention retention(String unitId, String status) {
+        BriefingRetention.Disposal disposal = BriefingRetention.DISPOSED.equals(status)
+                ? BriefingRetention.Disposal.started("ops", NOW, "support ended")
+                        .disposed("ops", NOW.plusSeconds(1), 0, 0)
+                : BriefingRetention.Disposal.started("ops", NOW, "support ended");
+        return new BriefingRetention("retention:" + unitId, "briefing-1", "charge-1", unitId,
+                status, BriefingRetention.BASIS_NONE, null, null, null, null,
+                BriefingRetention.Cancellation.none(), BriefingRetention.Hold.none(),
+                disposal, NOW, NOW.plusSeconds(1), 1);
     }
 
     private static ReceptionConversation conversation() {
@@ -141,6 +279,81 @@ class BriefingLinkDeliveryServiceTest {
         }
     }
 
+    private static final class MemoryRetentions implements BriefingRetentionGateway {
+        private final List<Optional<BriefingRetention>> sequence = new ArrayList<>();
+        private Optional<BriefingRetention> value = Optional.empty();
+
+        private MemoryRetentions() {
+        }
+
+        private MemoryRetentions(BriefingRetention value) {
+            this.value = Optional.of(value);
+        }
+
+        private MemoryRetentions then(Optional<BriefingRetention> next) {
+            sequence.add(next);
+            return this;
+        }
+
+        @Override
+        public Optional<BriefingRetention> findById(String id) {
+            return value;
+        }
+
+        @Override
+        public Optional<BriefingRetention> findByBriefingId(String briefingId) {
+            return value;
+        }
+
+        @Override
+        public Optional<BriefingRetention> findByContractingUnitId(String contractingUnitId) {
+            return sequence.isEmpty() ? value : sequence.remove(0);
+        }
+
+        @Override
+        public List<BriefingRetention> findAll() {
+            return value.map(List::of).orElse(List.of());
+        }
+
+        @Override
+        public BriefingRetention create(BriefingRetention retention) {
+            value = Optional.of(retention);
+            return retention;
+        }
+
+        @Override
+        public Optional<BriefingRetention> update(BriefingRetention retention, long expectedVersion) {
+            value = Optional.of(retention);
+            return value;
+        }
+    }
+
+    private static final class MemoryVault implements BriefingLocatorVault {
+        private final java.util.Map<String, String> values = new java.util.LinkedHashMap<>();
+        private final List<String> erased = new ArrayList<>();
+
+        @Override
+        public void record(String chargeId, String contractingUnitId, String briefingUrl, Instant now) {
+            values.put(chargeId + ":" + contractingUnitId, briefingUrl);
+        }
+
+        @Override
+        public void replace(String chargeId, String contractingUnitId, String briefingUrl, Instant now) {
+            record(chargeId, contractingUnitId, briefingUrl, now);
+        }
+
+        @Override
+        public Optional<String> resolve(String chargeId, String contractingUnitId) {
+            return Optional.ofNullable(values.get(chargeId + ":" + contractingUnitId));
+        }
+
+        @Override
+        public void erase(String chargeId, String contractingUnitId) {
+            values.remove(chargeId + ":" + contractingUnitId);
+            erased.add(contractingUnitId);
+        }
+    }
+
     private static final class MemoryConversations implements ReceptionConversationGateway {
         private final ReceptionConversation conversation;
 
@@ -162,6 +375,7 @@ class BriefingLinkDeliveryServiceTest {
     private static final class MemoryCharges implements PaymentChargeGateway {
         private PaymentCharge current;
         private final List<String> hashes = new ArrayList<>();
+        private final List<PaymentCharge> saves = new ArrayList<>();
 
         @Override
         public Optional<PaymentCharge> findById(String id) {
@@ -204,6 +418,7 @@ class BriefingLinkDeliveryServiceTest {
         public PaymentCharge save(PaymentCharge charge) {
             current = charge;
             hashes.add(charge.briefingTokenHash());
+            saves.add(charge);
             return charge;
         }
 
@@ -215,6 +430,7 @@ class BriefingLinkDeliveryServiceTest {
 
     private static final class MemoryJointCharges implements JointChargeGateway {
         private JointCharge current;
+        private final List<JointCharge> saves = new ArrayList<>();
 
         private MemoryJointCharges() {
         }
@@ -234,7 +450,11 @@ class BriefingLinkDeliveryServiceTest {
             return current == null ? List.of() : List.of(current);
         }
         @Override public JointCharge create(JointCharge charge) { return current = charge; }
-        @Override public JointCharge save(JointCharge charge) { return current = charge; }
+        @Override public JointCharge save(JointCharge charge) {
+            current = charge;
+            saves.add(charge);
+            return charge;
+        }
         @Override public boolean markReleased(String chargeId, String providerStatus, Instant now) { return false; }
     }
 }

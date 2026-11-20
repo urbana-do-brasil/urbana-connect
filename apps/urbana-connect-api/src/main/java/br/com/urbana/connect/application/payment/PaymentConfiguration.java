@@ -3,6 +3,7 @@ package br.com.urbana.connect.application.payment;
 import br.com.urbana.connect.application.notice.OperationalNoticeService;
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
 import br.com.urbana.connect.application.reception.TermsAcceptanceUseCase;
+import br.com.urbana.connect.domain.briefing.port.out.BriefingRetentionGateway;
 import br.com.urbana.connect.domain.notice.port.out.BriefingLocatorVault;
 import br.com.urbana.connect.domain.payment.port.out.AsaasPaymentGateway;
 import br.com.urbana.connect.domain.payment.port.out.BriefingReleaseNoticeGateway;
@@ -139,10 +140,12 @@ public class PaymentConfiguration {
             PaymentChargeGateway charges,
             JointChargeGateway jointCharges,
             PaymentProperties properties,
-            ObjectProvider<BriefingLocatorVault> locatorVault) {
+            ObjectProvider<BriefingLocatorVault> locatorVault,
+            ObjectProvider<BriefingRetentionGateway> retentions) {
         BriefingLinkDeliveryService service = new BriefingLinkDeliveryService(
                 conversations, charges, jointCharges, properties);
         locatorVault.ifAvailable(service::setBriefingLocatorVault);
+        retentions.ifAvailable(service::setBriefingRetentionGateway);
         return service;
     }
 }

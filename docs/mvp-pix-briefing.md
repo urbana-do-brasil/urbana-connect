@@ -87,9 +87,11 @@ pago e sem chamar a IA.
   continua consistente. Sem essa cópia, um novo token é gerado, gravado apenas
   como hash na cobrança e o token anterior deixa de resolver. O acesso continua
   exigindo o desafio pelo WhatsApp da contratação.
-- Unidade não liberada, conversa sob atendimento humano ou saldo de inferência
-  esgotado não geram link nem resposta automática; o fluxo normal de bloqueio
-  continua valendo.
+- Unidade não liberada, conversa sob atendimento humano, saldo de inferência
+  esgotado ou unidade com tombstone de expurgo `DISPOSING`/`DISPOSED` não geram
+  link nem resposta automática. O tombstone é consultado antes e depois da
+  gravação; uma corrida restaura o hash anterior e apaga o localizador daquela
+  unidade, sem tocar nas demais.
 - No canal WhatsApp real, o link é enviado na resposta ao inbound. No ingresso
   sintético da POC, a projeção mostra apenas o registro redigido; o link bruto
   não é persistido no transcript para não entrar no contexto do modelo. O

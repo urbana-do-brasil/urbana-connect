@@ -36,6 +36,7 @@ import br.com.urbana.connect.domain.reception.port.out.TermsConsentAuditGateway;
 import br.com.urbana.connect.application.notice.NoticePreferenceService;
 import br.com.urbana.connect.application.payment.BriefingLinkDeliveryService;
 import br.com.urbana.connect.application.payment.PaymentProperties;
+import br.com.urbana.connect.domain.briefing.port.out.BriefingRetentionGateway;
 import br.com.urbana.connect.domain.payment.model.AsaasPixCharge;
 import br.com.urbana.connect.domain.payment.model.JointCharge;
 import br.com.urbana.connect.domain.payment.model.PaymentCharge;
@@ -1333,8 +1334,12 @@ class ReceptionOrchestratorTest {
                 new HermesSessionService(sessions, new MemoryLinks()), conversations, new MemoryFacts(),
                 transcript, new MemoryTurns(), new CommercialPolicyService(), new ReceptionTurnCoordinator(),
                 Clock.fixed(NOW, ZoneOffset.UTC));
-        orchestrator.setBriefingLinkDeliveryService(new BriefingLinkDeliveryService(
-                conversations, charges, new EmptyJointCharges(), properties));
+        BriefingLinkDeliveryService linkDelivery = new BriefingLinkDeliveryService(
+                conversations, charges, new EmptyJointCharges(), properties);
+        BriefingRetentionGateway retentions = mock(BriefingRetentionGateway.class);
+        when(retentions.findByContractingUnitId("unit-1")).thenReturn(Optional.empty());
+        linkDelivery.setBriefingRetentionGateway(retentions);
+        orchestrator.setBriefingLinkDeliveryService(linkDelivery);
 
         ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(new InboundConversationEvent(
                 "briefing-link-1", "poc:ana", ReceptionMessageType.TEXT,
