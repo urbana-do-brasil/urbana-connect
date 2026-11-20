@@ -38,6 +38,15 @@ public final class MongoBriefingLocatorVault implements BriefingLocatorVault {
     }
 
     @Override
+    public void erase(String chargeId, String contractingUnitId) {
+        if (chargeId == null || chargeId.isBlank() || contractingUnitId == null
+                || contractingUnitId.isBlank()) {
+            return;
+        }
+        repository.deleteById(idFor(chargeId, contractingUnitId));
+    }
+
+    @Override
     public Optional<String> resolve(String chargeId, String contractingUnitId) {
         if (chargeId == null || chargeId.isBlank() || contractingUnitId == null
                 || contractingUnitId.isBlank()) {

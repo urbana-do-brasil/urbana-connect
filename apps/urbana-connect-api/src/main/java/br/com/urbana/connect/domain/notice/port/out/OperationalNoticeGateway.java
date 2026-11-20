@@ -18,6 +18,16 @@ public interface OperationalNoticeGateway {
 
     List<OperationalNotice> findPending();
 
+    /**
+     * Open notices for one exact charge and unit. SENDING/UNKNOWN are
+     * intentionally excluded because their provider outcome cannot be
+     * cancelled locally.
+     */
+    default List<OperationalNotice> findOpenByChargeAndUnit(String chargeId,
+                                                            String contractingUnitId) {
+        return List.of();
+    }
+
     List<OperationalNotice> findClaimedExpired(Instant now);
 
     List<OperationalNotice> findSendingOlderThan(Instant cutoff);

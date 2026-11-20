@@ -142,6 +142,10 @@ urbana:
     dispatch-enabled: ${NOTICES_DISPATCH_ENABLED:false}
     billed-template-send-enabled: ${NOTICES_BILLED_TEMPLATE_SEND_ENABLED:false}
     locator-key: ${NOTICES_LOCATOR_KEY:}
+    # The only supported ownership boundary is the JVM-local
+    # ReceptionTurnCoordinator shared with human takeover. A clustered value is
+    # refused at dispatch instead of pretending the local lock is distributed.
+    ownership-topology: ${NOTICES_OWNERSHIP_TOPOLOGY:jvm-local}
     customer-service-window: ${NOTICES_CUSTOMER_SERVICE_WINDOW:24h}
     claim-lease: ${NOTICES_CLAIM_LEASE:30s}
     send-timeout: ${NOTICES_SEND_TIMEOUT:2m}

@@ -1,6 +1,7 @@
 package br.com.urbana.connect.application.notice;
 
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
+import br.com.urbana.connect.application.reception.ReceptionTurnCoordinator;
 import br.com.urbana.connect.domain.briefing.model.BriefingDraft;
 import br.com.urbana.connect.domain.notice.model.NoticeDeliveryMode;
 import br.com.urbana.connect.domain.notice.model.NoticeDeliveryOutcome;
@@ -63,6 +64,16 @@ public final class OperationalNoticeService {
     public static final String DELIVERY_UNKNOWN = "DELIVERY_UNKNOWN";
     public static final String DELIVERY_REJECTED = "DELIVERY_REJECTED";
     public static final String DELIVERY_UNCERTAIN = "DELIVERY_UNCERTAIN";
+    public static final String BRIEFING_DISPOSING = "BRIEFING_DISPOSING";
+    public static final String BRIEFING_DISPOSED = "BRIEFING_DISPOSED";
+    public static final String STALE_CORRECTION_MISSING = "STALE_CORRECTION_MISSING";
+    public static final String STALE_CORRECTION_REVISION = "STALE_CORRECTION_REVISION";
+    public static final String STALE_CORRECTION_STATUS = "STALE_CORRECTION_STATUS";
+    public static final String STALE_CORRECTION_UNIT = "STALE_CORRECTION_UNIT";
+    public static final String STALE_BRIEFING_APPROVAL = "STALE_BRIEFING_APPROVAL";
+    public static final String ELIGIBILITY_CHECK_UNAVAILABLE = "ELIGIBILITY_CHECK_UNAVAILABLE";
+    public static final String OWNERSHIP_COORDINATOR_UNAVAILABLE = "OWNERSHIP_COORDINATOR_UNAVAILABLE";
+    public static final String OWNERSHIP_TOPOLOGY_UNSUPPORTED = "OWNERSHIP_TOPOLOGY_UNSUPPORTED";
 
     private final OperationalNoticeGateway notices;
     private final NoticePreferenceGateway preferences;
@@ -77,6 +88,8 @@ public final class OperationalNoticeService {
     private final BooleanSupplier fundsAllowed;
     private final Clock clock;
     private TermsConsentAuditGateway termsAudits;
+    private NoticeEligibilityGate eligibilityGate;
+    private ReceptionTurnCoordinator ownershipCoordinator;
 
     public OperationalNoticeService(OperationalNoticeGateway notices,
                                     NoticePreferenceGateway preferences,
@@ -111,6 +124,41 @@ public final class OperationalNoticeService {
      */
     public void setTermsConsentAuditGateway(TermsConsentAuditGateway termsAudits) {
         this.termsAudits = termsAudits;
+    }
+
+    /** Retention and revision eligibility are checked before any decrypt. */
+    public void setEligibilityGate(NoticeEligibilityGate eligibilityGate) {
+        this.eligibilityGate = eligibilityGate;
+    }
+
+    /**
+     * Same per-contact boundary used by human takeover and operator writes.
+     * Without it dispatch fails closed; a JVM-local coordinator is not claimed
+     * to be cross-process safe.
+     */
+    public void setOwnershipCoordinator(ReceptionTurnCoordinator ownershipCoordinator) {
+        this.ownershipCoordinator = ownershipCoordinator;
+    }
+
+    /**
+     * Cancels exact PENDING/CLAIMED notices for a unit after its disposal
+     * tombstone wins. SENDING/UNKNOWN are never cancelled locally because the
+     * provider outcome may already exist. It never touches another unit.
+     */
+    public int cancelOpenForUnit(String chargeId, String contractingUnitId, String reason) {
+        if (chargeId == null || unitMissing(contractingUnitId)) {
+            return 0;
+        }
+        int cancelled = 0;
+        for (OperationalNotice notice : notices.findOpenByChargeAndUnit(chargeId,
+                contractingUnitId)) {
+            Optional<OperationalNotice> result = notices.cancel(notice.id(), notice.version(),
+                    reason, clock.instant());
+            if (result.isPresent()) {
+                cancelled++;
+            }
+        }
+        return cancelled;
     }
 
     public Optional<OperationalNotice> paymentApproved(PaymentCharge charge) {
@@ -211,6 +259,14 @@ public final class OperationalNoticeService {
         if (!properties.isEnabled() || !properties.isDispatchEnabled()) {
             return NoticeDispatchResult.waiting(noticeId, NoticeStatus.PENDING, DISPATCH_DISABLED);
         }
+        if (!properties.supportsJvmLocalOwnership()) {
+            return NoticeDispatchResult.waiting(noticeId, NoticeStatus.PENDING,
+                    OWNERSHIP_TOPOLOGY_UNSUPPORTED);
+        }
+        if (ownershipCoordinator == null) {
+            return NoticeDispatchResult.waiting(noticeId, NoticeStatus.PENDING,
+                    OWNERSHIP_COORDINATOR_UNAVAILABLE);
+        }
         for (int attempt = 0; attempt < 3; attempt++) {
             OperationalNotice notice = notices.findById(noticeId).orElse(null);
             if (notice == null) {
@@ -252,58 +308,72 @@ public final class OperationalNoticeService {
                 continue;
             }
             OperationalNotice owned = claimed.orElseThrow();
-            Gate confirmed = gate(owned, now);
-            if (confirmed.reason() != null) {
-                return abandonOrCancel(owned, claimId, confirmed.reason(), now);
+            NoticeDispatchResult result = ownershipCoordinator.serialize(owned.contactId(),
+                    () -> dispatchClaimed(owned, claimId));
+            if (result != null) {
+                return result;
             }
-            Optional<OperationalNotice> sending = notices.markSending(owned.id(), claimId,
-                    confirmed.mode().name(), now);
-            if (sending.isEmpty()) {
-                continue;
-            }
-            OperationalNotice sendingNotice = sending.orElseThrow();
-            String finalBlock = finalGate(sendingNotice);
-            if (finalBlock != null) {
-                return abandonOrCancel(sendingNotice, claimId, finalBlock, now);
-            }
-            OutboundNotice outbound;
-            try {
-                outbound = build(sendingNotice, confirmed.mode(), confirmed.locator());
-            } catch (RuntimeException unavailable) {
-                return abandonOrCancel(sendingNotice, claimId, LOCATOR_UNAVAILABLE, clock.instant());
-            }
-            NoticeDeliveryReceipt receipt;
-            try {
-                receipt = transport.send(outbound);
-            } catch (RuntimeException uncertain) {
-                receipt = NoticeDeliveryReceipt.unknown("TRANSPORT_EXCEPTION");
-            }
-            if (receipt == null || receipt.outcome() == null) {
-                receipt = NoticeDeliveryReceipt.unknown("TRANSPORT_RESPONSE_MISSING");
-            }
-            Instant completedAt = clock.instant();
-            if (receipt.outcome() == NoticeDeliveryOutcome.ACCEPTED) {
-                Optional<OperationalNotice> delivered = notices.markSent(sendingNotice.id(),
-                        claimId, receipt.providerMessageId(), completedAt);
-                if (delivered.isPresent()) {
-                    return NoticeDispatchResult.sent(delivered.orElseThrow().id());
-                }
-                // The provider may have accepted the message while the local
-                // claim was lost. Never resend; surface the uncertainty.
-                notices.markUnknown(sendingNotice.id(), claimId, "LOCAL_ACK_UNCONFIRMED", completedAt);
-                return NoticeDispatchResult.waiting(sendingNotice.id(), NoticeStatus.UNKNOWN,
-                        DELIVERY_UNKNOWN);
-            }
-            if (receipt.outcome() == NoticeDeliveryOutcome.UNKNOWN) {
-                notices.markUnknown(sendingNotice.id(), claimId, receipt.failureCode(), completedAt);
-                return NoticeDispatchResult.waiting(sendingNotice.id(), NoticeStatus.UNKNOWN,
-                        DELIVERY_UNKNOWN);
-            }
-            notices.markRejected(sendingNotice.id(), claimId, receipt.failureCode(), completedAt);
-            return NoticeDispatchResult.waiting(sendingNotice.id(), NoticeStatus.PENDING,
-                    DELIVERY_REJECTED);
         }
         return NoticeDispatchResult.waiting(noticeId, NoticeStatus.PENDING, BUSY);
+    }
+
+    /**
+     * Runs entirely inside the same per-contact lock used by human takeover.
+     * The ownership, retention and current-revision checks therefore happen
+     * immediately before the only provider call.
+     */
+    private NoticeDispatchResult dispatchClaimed(OperationalNotice owned, String claimId) {
+        Instant now = clock.instant();
+        Gate confirmed = gate(owned, now);
+        if (confirmed.reason() != null) {
+            return abandonOrCancel(owned, claimId, confirmed.reason(), now);
+        }
+        Optional<OperationalNotice> sending = notices.markSending(owned.id(), claimId,
+                confirmed.mode().name(), now);
+        if (sending.isEmpty()) {
+            return null;
+        }
+        OperationalNotice sendingNotice = sending.orElseThrow();
+        String finalBlock = finalGate(sendingNotice);
+        if (finalBlock != null) {
+            return abandonOrCancel(sendingNotice, claimId, finalBlock, clock.instant());
+        }
+        OutboundNotice outbound;
+        try {
+            outbound = build(sendingNotice, confirmed.mode(), confirmed.locator());
+        } catch (RuntimeException unavailable) {
+            return abandonOrCancel(sendingNotice, claimId, LOCATOR_UNAVAILABLE, clock.instant());
+        }
+        NoticeDeliveryReceipt receipt;
+        try {
+            receipt = transport.send(outbound);
+        } catch (RuntimeException uncertain) {
+            receipt = NoticeDeliveryReceipt.unknown("TRANSPORT_EXCEPTION");
+        }
+        if (receipt == null || receipt.outcome() == null) {
+            receipt = NoticeDeliveryReceipt.unknown("TRANSPORT_RESPONSE_MISSING");
+        }
+        Instant completedAt = clock.instant();
+        if (receipt.outcome() == NoticeDeliveryOutcome.ACCEPTED) {
+            Optional<OperationalNotice> delivered = notices.markSent(sendingNotice.id(),
+                    claimId, receipt.providerMessageId(), completedAt);
+            if (delivered.isPresent()) {
+                return NoticeDispatchResult.sent(delivered.orElseThrow().id());
+            }
+            // The provider may have accepted the message while the local
+            // claim was lost. Never resend; surface the uncertainty.
+            notices.markUnknown(sendingNotice.id(), claimId, "LOCAL_ACK_UNCONFIRMED", completedAt);
+            return NoticeDispatchResult.waiting(sendingNotice.id(), NoticeStatus.UNKNOWN,
+                    DELIVERY_UNKNOWN);
+        }
+        if (receipt.outcome() == NoticeDeliveryOutcome.UNKNOWN) {
+            notices.markUnknown(sendingNotice.id(), claimId, receipt.failureCode(), completedAt);
+            return NoticeDispatchResult.waiting(sendingNotice.id(), NoticeStatus.UNKNOWN,
+                    DELIVERY_UNKNOWN);
+        }
+        notices.markRejected(sendingNotice.id(), claimId, receipt.failureCode(), completedAt);
+        return NoticeDispatchResult.waiting(sendingNotice.id(), NoticeStatus.PENDING,
+                DELIVERY_REJECTED);
     }
 
     /**
@@ -317,7 +387,7 @@ public final class OperationalNoticeService {
     }
 
     private NoticeDispatchResult waitOrCancel(OperationalNotice notice, String reason, Instant now) {
-        if (CONSENT_WITHDRAWN.equals(reason)) {
+        if (terminal(reason)) {
             Optional<OperationalNotice> cancelled = notices.cancel(notice.id(), notice.version(),
                     reason, now);
             OperationalNotice current = cancelled.orElseGet(() -> notices.findById(notice.id())
@@ -330,7 +400,7 @@ public final class OperationalNoticeService {
 
     private NoticeDispatchResult abandonOrCancel(OperationalNotice notice, String claimId,
                                                   String reason, Instant now) {
-        if (CONSENT_WITHDRAWN.equals(reason)) {
+        if (terminal(reason)) {
             Optional<OperationalNotice> cancelled = notices.cancel(notice.id(), notice.version(),
                     reason, now);
             OperationalNotice current = cancelled.orElseGet(() -> notices.findById(notice.id())
@@ -343,6 +413,17 @@ public final class OperationalNoticeService {
         return new NoticeDispatchResult(current.id(), current.status(), reason, false);
     }
 
+    private static boolean terminal(String reason) {
+        return CONSENT_WITHDRAWN.equals(reason)
+                || BRIEFING_DISPOSING.equals(reason)
+                || BRIEFING_DISPOSED.equals(reason)
+                || STALE_CORRECTION_MISSING.equals(reason)
+                || STALE_CORRECTION_REVISION.equals(reason)
+                || STALE_CORRECTION_STATUS.equals(reason)
+                || STALE_CORRECTION_UNIT.equals(reason)
+                || STALE_BRIEFING_APPROVAL.equals(reason);
+    }
+
     private AuditResult audit(OperationalNotice notice, long expectedVersion, String reason, Instant now) {
         Optional<OperationalNotice> suppressed = notices.suppress(notice.id(), expectedVersion,
                 reason, now);
@@ -352,6 +433,10 @@ public final class OperationalNoticeService {
     }
 
     private Gate gate(OperationalNotice notice, Instant now) {
+        String safety = safetyReason(notice);
+        if (safety != null) {
+            return Gate.wait(safety);
+        }
         NoticePreference preference = preferences.find(notice.contactId(),
                 notice.contractingUnitId()).orElse(null);
         if (preference == null || preference.status() == br.com.urbana.connect.domain.notice.model.NoticePreferenceStatus.OFFERED) {
@@ -396,6 +481,10 @@ public final class OperationalNoticeService {
     }
 
     private String finalGate(OperationalNotice notice) {
+        String safety = safetyReason(notice);
+        if (safety != null) {
+            return safety;
+        }
         NoticePreference preference = preferences.find(notice.contactId(),
                 notice.contractingUnitId()).orElse(null);
         if (preference == null
@@ -417,6 +506,13 @@ public final class OperationalNoticeService {
             return WAITING_FUNDS;
         }
         return null;
+    }
+
+    private String safetyReason(OperationalNotice notice) {
+        if (eligibilityGate == null) {
+            return null;
+        }
+        return eligibilityGate.suppressionReason(notice).orElse(null);
     }
 
     private String resolveLocator(OperationalNotice notice) {
@@ -494,6 +590,10 @@ public final class OperationalNoticeService {
             }
         }
         return serviceType;
+    }
+
+    private static boolean unitMissing(String value) {
+        return value == null || value.isBlank();
     }
 
     private static void require(String value, String field) {

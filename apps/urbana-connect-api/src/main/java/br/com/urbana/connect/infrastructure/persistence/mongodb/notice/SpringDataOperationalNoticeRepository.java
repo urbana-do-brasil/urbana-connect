@@ -10,6 +10,9 @@ public interface SpringDataOperationalNoticeRepository
 
     List<OperationalNoticeDocument> findByStatusOrderByCreatedAtAscIdAsc(String status);
 
+    List<OperationalNoticeDocument> findByChargeIdAndContractingUnitIdAndStatusInOrderByCreatedAtAscIdAsc(
+            String chargeId, String contractingUnitId, List<String> statuses);
+
     List<OperationalNoticeDocument> findByStatusAndClaimExpiresAtLessThanEqualOrderByCreatedAtAscIdAsc(
             String status, Instant now);
 

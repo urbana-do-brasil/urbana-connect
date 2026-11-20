@@ -55,6 +55,20 @@ public final class MongoOperationalNoticeGateway implements OperationalNoticeGat
     }
 
     @Override
+    public List<OperationalNotice> findOpenByChargeAndUnit(String chargeId,
+                                                           String contractingUnitId) {
+        if (chargeId == null || chargeId.isBlank() || contractingUnitId == null
+                || contractingUnitId.isBlank()) {
+            return List.of();
+        }
+        return repository
+                .findByChargeIdAndContractingUnitIdAndStatusInOrderByCreatedAtAscIdAsc(
+                        chargeId, contractingUnitId,
+                        List.of(NoticeStatus.PENDING.name(), NoticeStatus.CLAIMED.name()))
+                .stream().map(this::toDomain).toList();
+    }
+
+    @Override
     public List<OperationalNotice> findClaimedExpired(Instant now) {
         return repository
                 .findByStatusAndClaimExpiresAtLessThanEqualOrderByCreatedAtAscIdAsc(

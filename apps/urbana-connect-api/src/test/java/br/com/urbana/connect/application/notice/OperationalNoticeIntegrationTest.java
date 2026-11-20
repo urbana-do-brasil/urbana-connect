@@ -2,6 +2,7 @@ package br.com.urbana.connect.application.notice;
 
 import br.com.urbana.connect.application.briefing.BriefingDraftService;
 import br.com.urbana.connect.application.funds.AiFundsGate;
+import br.com.urbana.connect.application.reception.ReceptionTurnCoordinator;
 import br.com.urbana.connect.application.scheduling.SchedulingHandoffService;
 import br.com.urbana.connect.domain.briefing.model.BriefingArchitectPrincipal;
 import br.com.urbana.connect.domain.briefing.model.BriefingDraft;
@@ -548,6 +549,11 @@ class OperationalNoticeIntegrationTest {
         @Bean
         ReceptionTranscriptGateway noticeTestTranscript(SpringDataReceptionMessageRepository repository) {
             return new MongoReceptionTranscriptGateway(repository);
+        }
+
+        @Bean
+        ReceptionTurnCoordinator noticeTestCoordinator() {
+            return new ReceptionTurnCoordinator();
         }
     }
 }

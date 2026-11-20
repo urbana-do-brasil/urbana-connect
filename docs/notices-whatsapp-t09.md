@@ -52,13 +52,19 @@ real de modelo, custo ou categoria é inventado neste repositório: os valores s
 vazios e `false` por padrão. Este ticket não cria, submete ou aprova modelos e
 não ativa envio cobrado.
 
-## Silêncio e privacidade
+## Silêncio, posse humana e topologia
 
-- Atendimento humano (`ReceptionMode.HUMAN`) suprime qualquer aviso. A posse é
-  verificada antes da claim e novamente depois dela, imediatamente antes do
-  transporte. Uma corrida residual entre essa última checagem e a chamada do
-  provedor não pode ser eliminada sem um coordenador transacional com o painel;
-  está declarada como gate residual.
+- Atendimento humano (`ReceptionMode.HUMAN`) suprime qualquer aviso. A
+  rechecagem final roda **dentro do mesmo `ReceptionTurnCoordinator` por
+  contato** usado pelo takeover humano, pelo painel do operador e pelas demais
+  escritas de posse. O envio não começa enquanto o lock do contato estiver com
+  uma escrita concorrente.
+- Esse coordenador é **JVM-local**. A topologia suportada é
+  `NOTICES_OWNERSHIP_TOPOLOGY=jvm-local`; `clustered` é recusado no dispatch
+  (`OWNERSHIP_TOPOLOGY_UNSUPPORTED`) e a ausência do coordenador falha fechada
+  (`OWNERSHIP_COORDINATOR_UNAVAILABLE`). Não há alegação de segurança entre
+  processos; uma implantação com múltiplas instâncias precisa de um
+  coordenador distribuído real antes de habilitar o envio.
 - Saldo de inferência esgotado (`AiFundsGate.paidInferenceAllowed=false`)
   suprime o aviso. Não existe aviso de saldo para o cliente; o alerta continua
   sendo interno e por e-mail.
@@ -71,6 +77,27 @@ não ativa envio cobrado.
 - O link é guardado cifrado (AES-256-GCM) em `briefing_locators` e só é
   decifrado no momento do envio. O token bruto não é gravado no outbox, no
   log nem no documento do aviso. Sem chave configurada, a feature não inicia.
+
+## Retenção e expurgo (#79)
+
+- Antes de qualquer decifração de localizador ou uso do link da agenda, o gate
+  consulta o tombstone durável de retenção da unidade. `DISPOSING` e `DISPOSED`
+  cancelam o aviso pendente (`BRIEFING_DISPOSING`/`BRIEFING_DISPOSED`) sem
+  enviar e sem decifrar o link.
+- Avisos de correção são cancelados quando a revisão atual difere da revisão do
+  aviso, quando o briefing sumiu ou quando o estado não é mais
+  `CHANGES_REQUESTED` (`STALE_CORRECTION_*`).
+- Avisos de aprovação são cancelados quando a revisão não está mais
+  `APPROVED` no leitor durável (`STALE_BRIEFING_APPROVAL`); o link da agenda
+  armazenado no aviso não é usado.
+- Quando o tombstone `DISPOSING` vence, o listener estreito do #79 cancela
+  somente avisos `PENDING`/`CLAIMED` daquela cobrança/unidade e apaga **somente**
+  o localizador cifrado exato (`briefing_locators`). Outra unidade, termos,
+  pagamentos e o restante do briefing não são tocados. `SENDING`/`UNKNOWN` não
+  são cancelados localmente porque o provedor pode já ter aceitado; o gate
+  final continua sendo a autoridade.
+- A falha do listener é registrada e não converte o expurgo em sucesso falso:
+  o tombstone continua bloqueando leitura e o gate de aviso continua fechado.
 
 ## Outbox e recuperação
 
@@ -108,6 +135,7 @@ PENDING -> CLAIMED -> SENDING -> SENT
 | `NOTICES_DISPATCH_ENABLED` | `false` | Liga a tentativa automática |
 | `NOTICES_BILLED_TEMPLATE_SEND_ENABLED` | `false` | Único interruptor global de modelo cobrado |
 | `NOTICES_LOCATOR_KEY` | vazio | Chave AES-256 em base64; obrigatória quando ligado |
+| `NOTICES_OWNERSHIP_TOPOLOGY` | `jvm-local` | Única topologia suportada; `clustered` falha fechado |
 | `NOTICES_CUSTOMER_SERVICE_WINDOW` | `24h` | Janela usada no gate |
 | `NOTICES_CLAIM_LEASE` | `30s` | Lease da claim antes do provedor |
 | `NOTICES_SEND_TIMEOUT` | `2m` | Recuperação de `SENDING` e espera após rejeição |
@@ -152,6 +180,15 @@ JAVA_HOME=/tmp/opencode/urba-mvp69/toolchain/jdk21 ./gradlew test \
 - `SchedulingHandoffIntegrationTest`: o fluxo T08 foi adaptado ao outbox e
   continua cobrindo unidade pendente, pausa humana, saldo, janela, dedupe,
   recuperação e autorização da arquiteta.
+- `OperationalNoticeSafetyIntegrationTest` (Mongo isolado, transporte fake,
+  relógio simulado): tombstone `DISPOSING` bloqueia sem expurgo físico;
+  `DISPOSED` cancela aviso pendente; localizador cifrado exato é apagado e o de
+  outra unidade permanece; aviso de pagamento/correção/aprovação não envia após
+  descarte, inclusive com link de agenda; revisões antigas de correção e
+  aprovação são canceladas.
+- `OperationalNoticeServiceTest` cobre ainda o gate antes do decrypt, topologia
+  não suportada, ausência do coordenador e takeover concorrente sob o lock do
+  contato.
 
 ## Gates de lançamento ainda abertos
 
@@ -165,9 +202,14 @@ JAVA_HOME=/tmp/opencode/urba-mvp69/toolchain/jdk21 ./gradlew test \
 - Definir a identidade/rota do operador para consultar e resolver `UNKNOWN` no
   painel. O seam de aplicação existe, mas não há endpoint HTTP novo neste
   ticket.
-- Validar a corrida residual entre a última checagem de posse humana e a
-  chamada do provedor; a claim e a rechecagem reduzem a janela, mas não criam
-  um lock distribuído com o painel.
+- Se a operação evoluir para múltiplas instâncias, substituir o coordenador
+  JVM-local por um lock distribuído real. Até lá, manter
+  `NOTICES_OWNERSHIP_TOPOLOGY=jvm-local` e uma única instância de envio.
+- A retenção não compartilha o lock por contato: o gate lê o tombstone antes da
+  decifração e novamente imediatamente antes do envio, mas uma corrida entre o
+  commit do tombstone e a chamada do provedor não tem ordenação distribuída.
+  O estado `SENDING` continua sendo tratado como incerto e nunca é reenviado
+  cegamente.
 - Confirmar em homologação que o link do briefing continua exigindo o desafio
   do WhatsApp e que uma cópia do link não autoriza conteúdo.
 - A autenticação do briefing permanece fora deste ticket; nenhuma regra de

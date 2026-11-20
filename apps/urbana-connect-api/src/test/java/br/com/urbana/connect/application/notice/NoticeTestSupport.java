@@ -85,6 +85,18 @@ final class NoticeTestSupport {
         }
 
         @Override
+        public List<OperationalNotice> findOpenByChargeAndUnit(String chargeId,
+                                                               String contractingUnitId) {
+            return values.values().stream()
+                    .filter(value -> value.chargeId() != null
+                            && value.chargeId().equals(chargeId))
+                    .filter(value -> value.contractingUnitId().equals(contractingUnitId))
+                    .filter(value -> value.status() == NoticeStatus.PENDING
+                            || value.status() == NoticeStatus.CLAIMED)
+                    .toList();
+        }
+
+        @Override
         public List<OperationalNotice> findClaimedExpired(Instant now) {
             return values.values().stream()
                     .filter(value -> value.status() == NoticeStatus.CLAIMED)
@@ -299,6 +311,7 @@ final class NoticeTestSupport {
 
     static final class InMemoryLocatorVault implements BriefingLocatorVault {
         private final Map<String, String> values = new HashMap<>();
+        int resolves;
 
         @Override
         public void record(String chargeId, String contractingUnitId, String briefingUrl, Instant now) {
@@ -307,7 +320,13 @@ final class NoticeTestSupport {
 
         @Override
         public Optional<String> resolve(String chargeId, String contractingUnitId) {
+            resolves++;
             return Optional.ofNullable(values.get(chargeId + ":" + contractingUnitId));
+        }
+
+        @Override
+        public void erase(String chargeId, String contractingUnitId) {
+            values.remove(chargeId + ":" + contractingUnitId);
         }
     }
 

@@ -5,6 +5,7 @@ import br.com.urbana.connect.domain.briefing.model.BriefingAttachment;
 import br.com.urbana.connect.domain.briefing.model.BriefingDraft;
 import br.com.urbana.connect.domain.briefing.model.BriefingRetention;
 import br.com.urbana.connect.domain.briefing.port.out.BriefingAttachmentGateway;
+import br.com.urbana.connect.domain.briefing.port.out.BriefingContentDisposalListener;
 import br.com.urbana.connect.domain.briefing.port.out.BriefingDraftGateway;
 import br.com.urbana.connect.domain.briefing.port.out.BriefingFileStorage;
 import br.com.urbana.connect.domain.briefing.port.out.BriefingRetentionGateway;
@@ -48,6 +49,7 @@ public final class BriefingRetentionService {
     private final BriefingFileStorage storage;
     private final BriefingProperties properties;
     private final Clock clock;
+    private BriefingContentDisposalListener disposalListener;
 
     public BriefingRetentionService(BriefingDraftGateway drafts,
                                     BriefingAttachmentGateway attachments,
@@ -61,6 +63,15 @@ public final class BriefingRetentionService {
         this.storage = Objects.requireNonNull(storage, "storage");
         this.properties = Objects.requireNonNull(properties, "properties");
         this.clock = Objects.requireNonNull(clock, "clock");
+    }
+
+    /**
+     * Optional cross-slice hook for content that is not owned by the briefing
+     * aggregate, such as the encrypted notice locator. It runs after the
+     * durable DISPOSING tombstone wins and before object deletion.
+     */
+    public void setDisposalListener(BriefingContentDisposalListener disposalListener) {
+        this.disposalListener = disposalListener;
     }
 
     public DeliveryResult recordDelivery(BriefingArchitectPrincipal principal, String briefingId,
@@ -222,6 +233,9 @@ public final class BriefingRetentionService {
         BriefingRetention current = requireRecord(briefingId);
         for (int attempt = 0; attempt < MAX_UPDATE_ATTEMPTS; attempt++) {
             if (current.isDisposed()) {
+                // Post-restore reconciliation may legitimately repeat the exact
+                // cleanup; erase only the same unit's locator again.
+                notifyDisposing(current);
                 purgeContent(current);
                 return current;
             }
@@ -298,6 +312,7 @@ public final class BriefingRetentionService {
     }
 
     private BriefingRetention completeDisposal(BriefingRetention current, String actor) {
+        notifyDisposing(current);
         PurgeStats stats;
         try {
             stats = purgeContent(current);
@@ -370,6 +385,22 @@ public final class BriefingRetentionService {
         keys.add(attachment.storageKey());
         keys.addAll(attachment.supersededStorageKeys());
         return List.copyOf(keys);
+    }
+
+    private void notifyDisposing(BriefingRetention retention) {
+        if (disposalListener == null) {
+            return;
+        }
+        try {
+            disposalListener.onDisposing(retention.briefingId(), retention.chargeId(),
+                    retention.contractingUnitId(), clock.instant());
+        } catch (RuntimeException failure) {
+            // The tombstone is already durable and blocks every content read.
+            // The notice gate must remain the fail-closed authority if this
+            // best-effort locator/cancellation hook fails.
+            LOGGER.warn("briefing_disposal_side_effect_failed briefing={} reason={}",
+                    retention.briefingId(), failure.getClass().getSimpleName());
+        }
     }
 
     private void persistFailure(BriefingRetention retention, String failure) {

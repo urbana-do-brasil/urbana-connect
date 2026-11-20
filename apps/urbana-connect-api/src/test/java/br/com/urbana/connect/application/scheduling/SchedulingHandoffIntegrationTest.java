@@ -14,6 +14,7 @@ import br.com.urbana.connect.domain.reception.port.out.ChannelAddressGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionTranscriptGateway;
 import br.com.urbana.connect.application.notice.NoticePreferenceService;
+import br.com.urbana.connect.application.reception.ReceptionTurnCoordinator;
 import br.com.urbana.connect.domain.notice.model.NoticeDeliveryReceipt;
 import br.com.urbana.connect.domain.notice.model.NoticePreferenceStatus;
 import br.com.urbana.connect.domain.notice.model.OutboundNotice;
@@ -484,6 +485,11 @@ class SchedulingHandoffIntegrationTest {
         @Primary
         AiFundsGate schedulingTestFundsGate() {
             return new AiFundsGate(FUNDS);
+        }
+
+        @Bean
+        ReceptionTurnCoordinator schedulingTestCoordinator() {
+            return new ReceptionTurnCoordinator();
         }
     }
 }

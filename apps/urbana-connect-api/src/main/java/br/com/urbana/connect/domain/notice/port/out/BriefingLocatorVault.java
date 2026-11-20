@@ -12,4 +12,14 @@ public interface BriefingLocatorVault {
     void record(String chargeId, String contractingUnitId, String briefingUrl, Instant now);
 
     Optional<String> resolve(String chargeId, String contractingUnitId);
+
+    /**
+     * Exact, idempotent removal for one unit's encrypted locator. It is used
+     * only after a matching retention tombstone wins; it never purges another
+     * charge or unit.
+     */
+    default void erase(String chargeId, String contractingUnitId) {
+        // Existing adapters stay source-compatible; the production vault
+        // overrides this with an exact delete.
+    }
 }

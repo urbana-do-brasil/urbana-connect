@@ -1,6 +1,7 @@
 package br.com.urbana.connect.application.notice;
 
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
+import br.com.urbana.connect.application.reception.ReceptionTurnCoordinator;
 import br.com.urbana.connect.domain.notice.model.NoticeDeliveryMode;
 import br.com.urbana.connect.domain.notice.model.NoticeDeliveryReceipt;
 import br.com.urbana.connect.domain.notice.model.NoticeKind;
@@ -20,6 +21,7 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -46,6 +48,7 @@ class OperationalNoticeServiceTest {
     private NoticeTestSupport.MutableClock clock;
     private NoticeTestSupport.MutableFunds funds;
     private NoticeProperties properties;
+    private ReceptionTurnCoordinator coordinator;
     private OperationalNoticeService service;
 
     @BeforeEach
@@ -60,6 +63,7 @@ class OperationalNoticeServiceTest {
         clock = new NoticeTestSupport.MutableClock(NOW);
         funds = new NoticeTestSupport.MutableFunds();
         properties = enabledProperties();
+        coordinator = new ReceptionTurnCoordinator();
         conversations.put(conversation());
         addresses.remember(CONTACT, "5511999999999");
         locators.record(CHARGE, UNIT, BRIEFING_URL, NOW);
@@ -179,6 +183,148 @@ class OperationalNoticeServiceTest {
     }
 
     @Test
+    void disposedUnitIsCancelledBeforeTheEncryptedLocatorIsDecrypted() {
+        grantConsent();
+        inboundAt(NOW.minus(Duration.ofMinutes(5)));
+        service.setEligibilityGate(notice -> Optional.of(OperationalNoticeService.BRIEFING_DISPOSED));
+        OperationalNotice notice = service.paymentApproved(charge()).orElseThrow();
+
+        NoticeDispatchResult result = service.dispatch(notice.id());
+
+        assertThat(result.reason()).isEqualTo(OperationalNoticeService.BRIEFING_DISPOSED);
+        assertThat(result.status()).isEqualTo(NoticeStatus.CANCELLED);
+        assertThat(locators.resolves).isZero();
+        assertThat(transport.sent).isEmpty();
+    }
+
+    @Test
+    void disposingUnitIsCancelledBeforeTheEncryptedLocatorIsDecrypted() {
+        grantConsent();
+        inboundAt(NOW.minus(Duration.ofMinutes(5)));
+        service.setEligibilityGate(notice -> Optional.of(OperationalNoticeService.BRIEFING_DISPOSING));
+        OperationalNotice notice = service.paymentApproved(charge()).orElseThrow();
+
+        assertThat(service.dispatch(notice.id()).reason())
+                .isEqualTo(OperationalNoticeService.BRIEFING_DISPOSING);
+        assertThat(locators.resolves).isZero();
+        assertThat(transport.sent).isEmpty();
+    }
+
+    @Test
+    void staleCorrectionIsCancelledWithoutSending() {
+        grantConsent();
+        inboundAt(NOW.minus(Duration.ofMinutes(5)));
+        service.setEligibilityGate(notice -> Optional.of(
+                OperationalNoticeService.STALE_CORRECTION_REVISION));
+        OperationalNotice notice = OperationalNotice.correctionRequested("briefing-1", 1, CHARGE,
+                UNIT, "conv", CONTACT, "DECOR_INTERIORES", "Decor Interiores", "Sala", NOW);
+        notices.insertIfAbsent(notice);
+
+        NoticeDispatchResult result = service.dispatch(notice.id());
+
+        assertThat(result.reason()).isEqualTo(OperationalNoticeService.STALE_CORRECTION_REVISION);
+        assertThat(result.status()).isEqualTo(NoticeStatus.CANCELLED);
+        assertThat(transport.sent).isEmpty();
+    }
+
+    @Test
+    void staleApprovalIsCancelledBeforeUsingTheBookingUrl() {
+        grantConsent();
+        inboundAt(NOW.minus(Duration.ofMinutes(5)));
+        service.setEligibilityGate(notice -> Optional.of(
+                OperationalNoticeService.STALE_BRIEFING_APPROVAL));
+        OperationalNotice notice = OperationalNotice.briefingApproved("handoff-1", "briefing-1",
+                2, CHARGE, UNIT, "conv", CONTACT, "DECOR_INTERIORES", "Decor Interiores", "Sala",
+                "https://calendar.app.google/stale-booking", NOW);
+        notices.insertIfAbsent(notice);
+
+        NoticeDispatchResult result = service.dispatch(notice.id());
+
+        assertThat(result.reason()).isEqualTo(OperationalNoticeService.STALE_BRIEFING_APPROVAL);
+        assertThat(result.status()).isEqualTo(NoticeStatus.CANCELLED);
+        assertThat(transport.sent).isEmpty();
+    }
+
+    @Test
+    void unavailableEligibilityCheckWaitsWithoutDecryptingOrSending() {
+        grantConsent();
+        inboundAt(NOW.minus(Duration.ofMinutes(5)));
+        service.setEligibilityGate(notice -> Optional.of(
+                OperationalNoticeService.ELIGIBILITY_CHECK_UNAVAILABLE));
+        OperationalNotice notice = service.paymentApproved(charge()).orElseThrow();
+
+        NoticeDispatchResult result = service.dispatch(notice.id());
+
+        assertThat(result.reason()).isEqualTo(OperationalNoticeService.ELIGIBILITY_CHECK_UNAVAILABLE);
+        assertThat(result.status()).isEqualTo(NoticeStatus.PENDING);
+        assertThat(locators.resolves).isZero();
+        assertThat(transport.sent).isEmpty();
+    }
+
+    @Test
+    void unsupportedOwnershipTopologyFailsClosed() {
+        properties.setOwnershipTopology("clustered");
+        grantConsent();
+        inboundAt(NOW.minus(Duration.ofMinutes(5)));
+        OperationalNotice notice = service.paymentApproved(charge()).orElseThrow();
+
+        NoticeDispatchResult result = service.dispatch(notice.id());
+
+        assertThat(result.reason()).isEqualTo(OperationalNoticeService.OWNERSHIP_TOPOLOGY_UNSUPPORTED);
+        assertThat(transport.sent).isEmpty();
+    }
+
+    @Test
+    void missingOwnershipCoordinatorFailsClosed() {
+        OperationalNoticeService uncoordinated = new OperationalNoticeService(notices, preferences,
+                conversations, transcript, addresses, locators, transport,
+                new NoticeTemplateCatalog(properties), new CommercialPolicyService(), properties,
+                () -> !funds.exhausted, clock);
+        grantConsent();
+        inboundAt(NOW.minus(Duration.ofMinutes(5)));
+        OperationalNotice notice = uncoordinated.paymentApproved(charge()).orElseThrow();
+
+        NoticeDispatchResult result = uncoordinated.dispatch(notice.id());
+
+        assertThat(result.reason())
+                .isEqualTo(OperationalNoticeService.OWNERSHIP_COORDINATOR_UNAVAILABLE);
+        assertThat(transport.sent).isEmpty();
+    }
+
+    @Test
+    void humanTakeoverUnderTheSharedContactLockWinsBeforeDispatch() throws Exception {
+        grantConsent();
+        inboundAt(NOW.minus(Duration.ofMinutes(5)));
+        OperationalNotice notice = service.paymentApproved(charge()).orElseThrow();
+        CountDownLatch lockHeld = new CountDownLatch(1);
+        CountDownLatch releaseLock = new CountDownLatch(1);
+
+        Future<NoticeDispatchResult> dispatched;
+        try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
+            Thread takeover = new Thread(() -> coordinator.serialize(CONTACT, () -> {
+                lockHeld.countDown();
+                try {
+                    releaseLock.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+                conversations.put(conversation().requestHumanHandoff("tomou a conversa", NOW));
+                return null;
+            }));
+            takeover.start();
+            assertThat(lockHeld.await(5, TimeUnit.SECONDS)).isTrue();
+            dispatched = pool.submit(() -> service.dispatch(notice.id()));
+            Thread.sleep(100);
+            assertThat(dispatched.isDone()).isFalse();
+            releaseLock.countDown();
+            takeover.join(5000);
+            NoticeDispatchResult result = dispatched.get(5, TimeUnit.SECONDS);
+            assertThat(result.reason()).isEqualTo(OperationalNoticeService.WAITING_HUMAN);
+            assertThat(transport.sent).isEmpty();
+        }
+    }
+
+    @Test
     void humanOwnershipSuppressesEvenWithoutAnyAiGeneratedText() {
         grantConsent();
         inboundAt(NOW.minus(Duration.ofMinutes(5)));
@@ -203,6 +349,7 @@ class OperationalNoticeServiceTest {
                 takeover, transcript, addresses, locators, transport,
                 new NoticeTemplateCatalog(properties), new CommercialPolicyService(), properties,
                 () -> !funds.exhausted, clock);
+        guarded.setOwnershipCoordinator(coordinator);
         OperationalNotice notice = notices.insertIfAbsent(OperationalNotice.paymentApproved(
                 CHARGE, UNIT, "conv", CONTACT, "DECOR_INTERIORES", "Decor Interiores", "Sala",
                 NOW)).notice();
@@ -321,9 +468,12 @@ class OperationalNoticeServiceTest {
     }
 
     private OperationalNoticeService service(NoticeProperties configured) {
-        return new OperationalNoticeService(notices, preferences, conversations, transcript,
-                addresses, locators, transport, new NoticeTemplateCatalog(configured),
-                new CommercialPolicyService(), configured, () -> !funds.exhausted, clock);
+        OperationalNoticeService value = new OperationalNoticeService(notices, preferences,
+                conversations, transcript, addresses, locators, transport,
+                new NoticeTemplateCatalog(configured), new CommercialPolicyService(), configured,
+                () -> !funds.exhausted, clock);
+        value.setOwnershipCoordinator(coordinator);
+        return value;
     }
 
     private NoticeProperties enabledProperties() {

@@ -21,6 +21,7 @@ public class NoticeProperties {
     private boolean dispatchEnabled;
     private boolean billedTemplateSendEnabled;
     private String locatorKey = "";
+    private String ownershipTopology = "jvm-local";
     private Duration customerServiceWindow = DEFAULT_WINDOW;
     private Duration claimLease = DEFAULT_CLAIM_LEASE;
     private Duration sendTimeout = DEFAULT_SEND_TIMEOUT;
@@ -58,6 +59,23 @@ public class NoticeProperties {
 
     public void setLocatorKey(String locatorKey) {
         this.locatorKey = locatorKey == null ? "" : locatorKey.trim();
+    }
+
+    public String getOwnershipTopology() {
+        return ownershipTopology;
+    }
+
+    public void setOwnershipTopology(String ownershipTopology) {
+        this.ownershipTopology = ownershipTopology == null ? "" : ownershipTopology.trim();
+    }
+
+    /**
+     * The only supported topology is a single process that shares the
+     * ReceptionTurnCoordinator with human takeover. A clustered claim is
+     * refused rather than pretending a JVM-local lock is cross-process safe.
+     */
+    public boolean supportsJvmLocalOwnership() {
+        return "jvm-local".equalsIgnoreCase(ownershipTopology);
     }
 
     public Duration getCustomerServiceWindow() {
