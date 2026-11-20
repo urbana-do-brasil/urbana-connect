@@ -18,6 +18,7 @@ import br.com.urbana.connect.infrastructure.persistence.mongodb.briefing.SpringD
 import br.com.urbana.connect.infrastructure.persistence.mongodb.briefing.SpringDataBriefingDraftRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.MongoChannelAddressGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataChannelAddressRepository;
+import br.com.urbana.connect.interfaces.rest.MetaWebhookSignatureFilter;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -101,6 +102,19 @@ public class BriefingConfiguration {
     @ConditionalOnProperty(name = "urbana.payments.asaas.enabled", havingValue = "true")
     public BriefingInboundVerifier briefingInboundVerifier(BriefingAccessService access) {
         return new BriefingInboundVerifier(access);
+    }
+
+    /**
+     * Private briefing authentication means the WhatsApp webhook can create a
+     * browser session, so its payload must be signed by Meta. The secret is a
+     * separate Meta App Secret; the GET challenge verify token is not reused.
+     * When the secret is absent the filter rejects before any side effect.
+     */
+    @Bean
+    @ConditionalOnProperty(name = "urbana.payments.asaas.enabled", havingValue = "true")
+    public MetaWebhookSignatureFilter metaWebhookSignatureFilter(
+            @Value("${whatsapp.webhook.app-secret:}") String appSecret) {
+        return new MetaWebhookSignatureFilter(true, appSecret);
     }
 
     @Bean

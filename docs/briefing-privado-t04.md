@@ -77,6 +77,26 @@ arquivo ao briefing. O cookie do cliente não autoriza as rotas da arquiteta.
 - Toda resposta de arquivo usa `Cache-Control: no-store`, `nosniff` e CSP
   restritiva.
 
+## Origem do webhook da Meta
+
+Quando a autenticação privada do briefing está habilitada
+(`urbana.payments.asaas.enabled=true`), `POST /api/webhook` exige
+`X-Hub-Signature-256` calculado com o **Meta App Secret** separado, configurado
+em `whatsapp.webhook.app-secret` (`WHATSAPP_APP_SECRET`). O token de challenge
+do GET (`whatsapp.webhook.verify-token`) não é aceito como assinatura.
+
+- A validação HMAC-SHA256 usa os bytes brutos exatos do corpo, antes de
+  parsing, persistência, mapeamento de endereço ou consumo do código de
+  briefing.
+- O corpo validado é replicado para o parser JSON; eventos legítimos seguem o
+  fluxo normal.
+- Assinatura ausente, malformada, incorreta ou calculada sobre outro corpo
+  retorna `403` sem efeitos colaterais.
+- Se o App Secret estiver vazio, todo `POST /api/webhook` é rejeitado antes de
+  qualquer efeito; o challenge GET continua disponível. O modo legado com
+  briefing desligado continua aceitando webhook sem assinatura, como antes.
+- Segredo, assinatura, corpo, telefone e código nunca são registrados em log.
+
 ## Privacidade e IA
 
 - Respostas, medidas, fotos e vídeos nunca são incluídos em prompts, no
@@ -98,6 +118,7 @@ Variáveis principais:
 | `BRIEFING_SESSION_TTL` | `7d` | validade da sessão do navegador |
 | `BRIEFING_MAX_ATTEMPTS` | `5` | tentativas por desafio |
 | `BRIEFING_COOKIE_SECURE` | `false` | usar `true` com HTTPS |
+| `WHATSAPP_APP_SECRET` | vazio | Meta App Secret para `X-Hub-Signature-256`; separado de `WHATSAPP_VERIFY_TOKEN` |
 | `BRIEFING_DEFAULT_ARCHITECT_ID` | vazio | principal atribuído ao rascunho |
 | `BRIEFING_ARCHITECT_MODE` | `deny` | `deny` ou `local-simulated` |
 | `BRIEFING_ARCHITECT_ID` | vazio | id do principal local |
@@ -127,8 +148,12 @@ briefing.
 ## Pendências e riscos conhecidos
 
 - Identidade de produção da arquiteta não foi aprovada/provisionada.
-- A validação de assinatura do webhook da Meta é anterior a este ticket e
-  continua necessária para provar a origem do payload em produção.
+- O Meta App Secret é um segredo operacional ainda não provisionado neste
+  ambiente. Quando a autenticação privada do briefing está ligada e ele está
+  vazio, o webhook falha fechado; o modo legado sem briefing continua sem
+  assinatura por compatibilidade.
+- A validação depende de o proxy/ingress preservar os bytes brutos do corpo do
+  webhook. Nenhum componente deve reserializar o JSON antes desse filtro.
 - O telefone do contato precisa existir em `reception_channel_addresses`. Se
   não existir, a confirmação falha fechada com `VERIFICATION_UNAVAILABLE`.
   O gateway de endereço é registrado mesmo sem o switch do POC Hermes; quando
