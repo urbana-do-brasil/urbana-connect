@@ -11,7 +11,8 @@ public record BriefingAttachment(
         String storageKey,
         String contentType,
         long sizeBytes,
-        Instant createdAt) {
+        Instant createdAt,
+        long version) {
 
     public BriefingAttachment {
         id = require(id, "id");
@@ -21,6 +22,9 @@ public record BriefingAttachment(
         contentType = require(contentType, "contentType");
         if (sizeBytes <= 0) {
             throw new IllegalArgumentException("sizeBytes must be positive");
+        }
+        if (version < 0) {
+            throw new IllegalArgumentException("version must be non-negative");
         }
         createdAt = Objects.requireNonNull(createdAt, "createdAt");
     }

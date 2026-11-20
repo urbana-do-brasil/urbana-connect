@@ -56,8 +56,8 @@ public class BriefingConfiguration {
 
     @Bean
     public BriefingAttachmentGateway briefingAttachmentGateway(
-            SpringDataBriefingAttachmentRepository repository) {
-        return new MongoBriefingAttachmentGateway(repository);
+            SpringDataBriefingAttachmentRepository repository, MongoTemplate template) {
+        return new MongoBriefingAttachmentGateway(repository, template);
     }
 
     @Bean

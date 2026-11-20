@@ -218,8 +218,7 @@ public final class BriefingDraftService {
     public BriefingAttachment upload(BriefingPageService.BriefingAccess access, BriefingAttachmentKind kind, byte[] bytes) {
         Objects.requireNonNull(kind, "kind");
         BriefingDraft draft = ensureDraft(access);
-        BriefingCorrectionField field = kind == BriefingAttachmentKind.PHOTO
-                ? BriefingCorrectionField.PHOTOS : BriefingCorrectionField.VIDEO;
+        BriefingCorrectionField field = attachmentField(kind);
         requireUploadAllowed(draft, field);
         if (!storage.enabled()) {
             throw BriefingException.storageUnavailable();
@@ -265,13 +264,101 @@ public final class BriefingDraftService {
             throw BriefingException.locked();
         }
         BriefingAttachment attachment = new BriefingAttachment(UUID.randomUUID().toString(), draft.id(),
-                kind, storageKey, contentType, bytes.length, clock.instant());
+                kind, storageKey, contentType, bytes.length, clock.instant(), 0);
         try {
             return attachments.save(attachment);
         } catch (RuntimeException failure) {
             storage.delete(storageKey);
             throw failure;
         }
+    }
+
+    /**
+     * Replaces one already identified attachment slot during a requested
+     * correction. The slot keeps its identifier and kind; only its private
+     * content changes. The old object is deleted after the conditional
+     * metadata update wins, so a failed replacement never removes the file the
+     * customer can still see.
+     */
+    public BriefingAttachment replace(BriefingPageService.BriefingAccess access, String fileId,
+                                      byte[] bytes) {
+        if (fileId == null || fileId.isBlank()) {
+            throw BriefingException.notFound();
+        }
+        BriefingDraft draft = ensureDraft(access);
+        BriefingAttachment existing = attachments.findByIdAndBriefingId(fileId, draft.id())
+                .orElseThrow(BriefingException::notFound);
+        BriefingCorrectionField field = attachmentField(existing.kind());
+        if (!draft.isChangesRequested()) {
+            throw BriefingException.locked();
+        }
+        if (!draft.isCorrectionAvailable()) {
+            throw BriefingException.correctionUnavailable();
+        }
+        if (!draft.allows(field)) {
+            throw BriefingException.fieldNotRequested(List.of(field.name()));
+        }
+        if (!storage.enabled()) {
+            throw BriefingException.storageUnavailable();
+        }
+        long limit = existing.kind() == BriefingAttachmentKind.PHOTO
+                ? properties.getMaxPhotoBytes() : properties.getMaxVideoBytes();
+        if (bytes == null || bytes.length == 0) {
+            throw BriefingException.unsupportedFileType();
+        }
+        if (bytes.length > limit) {
+            throw BriefingException.fileTooLarge();
+        }
+        String contentType = detectContentType(bytes);
+        if (contentType == null || !matchesKind(existing.kind(), contentType)) {
+            throw BriefingException.unsupportedFileType();
+        }
+
+        String storageKey = UUID.randomUUID() + extensionFor(contentType);
+        try {
+            storage.store(storageKey, bytes);
+        } catch (IOException failure) {
+            throw new BriefingException(BriefingException.Code.STORAGE_UNAVAILABLE,
+                    "Private attachment storage is unavailable", failure);
+        }
+        Optional<BriefingAttachment> replaced;
+        try {
+            BriefingDraft current = drafts.findById(draft.id()).orElseThrow(BriefingException::notFound);
+            if (!current.isChangesRequested()) {
+                throw BriefingException.locked();
+            }
+            if (current.version() != draft.version()) {
+                throw BriefingException.fileChanged();
+            }
+            if (!current.isCorrectionAvailable()) {
+                throw BriefingException.correctionUnavailable();
+            }
+            if (!current.allows(field)) {
+                throw BriefingException.fieldNotRequested(List.of(field.name()));
+            }
+            BriefingAttachment candidate = new BriefingAttachment(existing.id(), existing.briefingId(),
+                    existing.kind(), storageKey, contentType, bytes.length, existing.createdAt(),
+                    existing.version());
+            replaced = attachments.replace(existing.id(), existing.version(), existing.storageKey(),
+                    candidate);
+        } catch (RuntimeException failure) {
+            storage.delete(storageKey);
+            throw failure;
+        }
+        if (replaced.isEmpty()) {
+            storage.delete(storageKey);
+            throw BriefingException.fileChanged();
+        }
+        // Access was already switched to the new object inside the conditional
+        // update. Deletion is best effort; retention still owns any object that
+        // could not be removed here.
+        try {
+            storage.delete(existing.storageKey());
+        } catch (RuntimeException failure) {
+            LOGGER.warn("Superseded briefing attachment object was not removed for briefing {}",
+                    draft.id(), failure);
+        }
+        return replaced.orElseThrow();
     }
 
     public StoredFile customerFile(BriefingPageService.BriefingAccess access, String fileId) {
@@ -425,6 +512,11 @@ public final class BriefingDraftService {
         if (!draft.isEditable()) {
             throw BriefingException.locked();
         }
+    }
+
+    private static BriefingCorrectionField attachmentField(BriefingAttachmentKind kind) {
+        return kind == BriefingAttachmentKind.PHOTO
+                ? BriefingCorrectionField.PHOTOS : BriefingCorrectionField.VIDEO;
     }
 
     private static void requireUploadAllowed(BriefingDraft draft, BriefingCorrectionField field) {

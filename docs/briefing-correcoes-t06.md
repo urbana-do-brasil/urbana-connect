@@ -14,6 +14,10 @@ agendamento.
 - O cliente corrige apenas os campos liberados; qualquer tentativa de alterar
   outro campo ou anexo falha com `409 BRIEFING_FIELD_NOT_REQUESTED` e não muda o
   estado persistido.
+- Quando fotos ou vídeo foram liberados, o cliente pode acrescentar arquivos ou
+  **substituir um arquivo existente específico** pelo próprio identificador.
+  A substituição mantém o slot, o tipo e o limite de mídia, e deixa de servir o
+  conteúdo antigo.
 - O reenvio é uma transição atômica de `CHANGES_REQUESTED` para
   `AWAITING_REVIEW`, incrementa a revisão, limpa as pendências e devolve a
   unidade à fila da arquiteta.
@@ -62,8 +66,9 @@ Os campos são explícitos e normalizados pela API. A ordem não altera a decis�
 | `GET` | `/briefing/{token}/api/session` | Retorna `status`, `missingItems`, `correctionFields`, `revision` e `readyForScheduling` |
 | `PUT` | `/briefing/{token}/api/draft` | Em `DRAFT`, salva o rascunho; em `CHANGES_REQUESTED`, salva apenas os campos liberados |
 | `POST` | `/briefing/{token}/api/files` | Em `DRAFT`, aceita fotos/vídeo; em `CHANGES_REQUESTED`, somente o tipo liberado |
+| `PUT` | `/briefing/{token}/api/files/{fileId}` | Substitui o conteúdo de um anexo existente do tipo liberado; mantém o mesmo identificador de slot |
 | `POST` | `/briefing/{token}/api/submission` | Em `DRAFT`, envia; em `CHANGES_REQUESTED` com campos liberados, cria a nova revisão |
-| `GET` | `/briefing/{token}/api/files/{id}` | Continua permitido ao cliente autenticado; arquivos anteriores não são alterados |
+| `GET` | `/briefing/{token}/api/files/{id}` | Continua permitido ao cliente autenticado; passa a servir o conteúdo substituto quando o slot foi trocado |
 
 A sessão de navegador confirmada pelo WhatsApp da contratação continua
 obrigatória. O token do link, sozinho, não autoriza nenhuma operação.
@@ -76,6 +81,10 @@ Erros novos:
   texto e nenhum campo liberado.
 - `409 BRIEFING_INCOMPLETE` com `missingItems` quando falta o vídeo liberado ou
   outro requisito do serviço.
+- `409 BRIEFING_FILE_CHANGED` quando o slot ou o estado da correção mudou desde
+  a leitura; o cliente deve recarregar antes de tentar novamente.
+- `PUT` em unidade de outra sessão, arquivo de outra unidade ou arquivo
+  inexistente retorna `404`, sem revelar a existência do anexo.
 
 ## API da arquiteta
 
@@ -104,12 +113,19 @@ Regras:
 
 ## Imutabilidade e limites
 
-- Uma correção não pode alterar campo não liberado, nem acrescentar foto/vídeo
-  de tipo não liberado.
-- Não existe remoção ou substituição de anexo neste recorte. O cliente
-  **acrescenta** arquivos do tipo pedido; os anteriores permanecem acessíveis.
-- Se o limite de fotos/vídeo já estiver cheio, um novo envio falha pelo limite
-  existente. Substituição de anexo exige decisão de produto posterior.
+- Uma correção não pode alterar campo não liberado, nem acrescentar ou
+  substituir foto/vídeo de tipo não liberado.
+- O cliente pode **acrescentar** arquivos do tipo pedido ou **substituir** um
+  arquivo existente daquele tipo. Não existe exclusão geral de anexo, remoção
+  de slot, troca de tipo ou ampliação de mídia.
+- A substituição mantém o mesmo identificador de slot e o mesmo tipo. A API
+  valida tamanho, tipo por magic bytes, briefing e versão do slot.
+- O conteúdo antigo deixa de ser referenciado e servido assim que a atualização
+  condicional vence. A remoção física do objeto antigo é best-effort imediata;
+  se ela falhar, o objeto fica órfão para a rotina de retenção/expurgo, sem
+  acesso pela aplicação. Os testes usam somente o diretório temporário isolado.
+- Se o limite de fotos/vídeo já estiver cheio, o acréscimo falha pelo limite
+  existente, mas a substituição de um slot existente continua disponível.
 - O rascunho e os anexos continuam bloqueados em `AWAITING_REVIEW` e `APPROVED`.
 - Nenhuma unidade é agendada por este ticket.
 
@@ -140,6 +156,11 @@ Regras:
   transição e um único e-mail adicional.
 - O upload revalida o estado depois de gravar o arquivo e remove o arquivo se a
   unidade tiver sido reenviada ou se o tipo não estiver mais liberado.
+- A substituição revalida a versão do briefing e usa compare-and-set na versão
+  e na chave de armazenamento do anexo. Um perdedor da corrida recebe
+  `BRIEFING_FILE_CHANGED`, e o arquivo temporário novo é removido.
+- O teste de integração também cobre concorrência de substituições do mesmo
+  slot e confirma que somente candidatos completos podem permanecer.
 
 ## Configuração
 
@@ -178,12 +199,18 @@ inferir permissão a partir de prosa, este ticket adiciona o contrato compatíve
   - nova aprovação humana como única forma de voltar a `readyForScheduling`;
   - vídeo solicitado: bloqueio enquanto ausente, upload permitido e foto
     anterior preservada;
+  - substituição de vídeo com cota cheia, limite de tamanho, remoção do conteúdo
+    antigo e preservação da foto não liberada;
+  - substituição recusada entre unidades, para tipo não liberado e para
+    conteúdo incompatível;
+  - compare-and-set da versão do anexo e concorrência de substituições;
   - revisão só com texto: correção falha fechada e nenhum aviso simulado;
   - concorrência de seis reenvios com uma única transição e um único e-mail.
 - Playwright `briefing.spec.ts` (viewport móvel, HTML/CSS/JS reais com APIs
   simuladas): campos não liberados desabilitados, medidas/vídeo liberados,
-  correção salva, vídeo acrescentado, reenvio e estado final em revisão; além do
-  estado só-texto bloqueado.
+  correção salva, vídeo acrescentado, **vídeo existente substituído com a cota
+  cheia**, reenvio e estado final em revisão; além do estado só-texto bloqueado
+  sem controles de substituição.
 - Vitest/Testing Library `ArchitectReviewApp.test.tsx` e
   `architectClient.test.ts`: seleção obrigatória de campos, corpo da decisão e
   exibição do histórico.
@@ -199,7 +226,9 @@ executada novamente após a implementação.
 - Envio real de WhatsApp, templates pagos e despacho de avisos: #78/T09.
 - Aprovação para agenda e reserva no Google Agenda: #77, sem alteração neste
   ticket.
-- Remoção/substituição de anexos e inspeção de qualidade dos arquivos.
+- Exclusão geral de anexos, remoção de slot, troca de tipo e inspeção de
+  qualidade dos arquivos. A substituição só existe para um slot identificado e
+  do tipo liberado.
 - Emenda de uma revisão antiga que não liberou campos.
 - Expurgo/retenção: valem as regras do T04/T10.
 - Identidade de produção da arquiteta e provisionamento de SMTP/WhatsApp
