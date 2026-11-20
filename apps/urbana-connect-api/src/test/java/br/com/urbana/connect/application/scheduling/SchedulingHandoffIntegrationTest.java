@@ -357,7 +357,7 @@ class SchedulingHandoffIntegrationTest {
                 "unit-" + suffix, conversationId, contactId, "DECOR_INTERIORES", "arch-demo",
                 environment, new BigDecimal("3.0"), new BigDecimal("4.0"), null,
                 "notas privadas", BriefingDraft.AWAITING_REVIEW, now.minus(Duration.ofMinutes(30)),
-                null, null, List.of(), 1, now.minus(Duration.ofHours(1)),
+                null, null, List.of(), List.of(), 1, now.minus(Duration.ofHours(1)),
                 now.minus(Duration.ofMinutes(30)), 1);
         return drafts.create(draft).id();
     }
