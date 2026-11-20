@@ -31,9 +31,10 @@ npm run test:e2e
 
 O cenário `briefing.spec.ts` usa um servidor local de fixtures para servir o
 HTML/CSS/JS reais do briefing privado em `/briefing-assets` e simula as APIs.
-Ele valida o layout móvel, o rascunho retomado pelo mesmo link e o estado de
-link encaminhado sem formulário. A autorização real de pagamento, WhatsApp,
-sessão e arquivos é coberta pelos testes de integração da API.
+Ele valida o layout móvel, o rascunho retomado pelo mesmo link, o envio
+deliberado para revisão, o bloqueio por material obrigatório ausente e o estado
+de link encaminhado sem formulário. A autorização real de pagamento, WhatsApp,
+sessão, e-mail e arquivos é coberta pelos testes de integração da API.
 
 ## Painel da arquiteta
 
@@ -54,6 +55,21 @@ atendimento do WhatsApp aberta, calculada pelo relógio do servidor a partir da
 informa que ela expirou e não envia texto; o modelo aprovado para esse caso
 continua no escopo do T09. Contatos sintéticos `poc:` continuam demonstráveis,
 mas são registrados apenas no transcript local.
+
+## Revisão de briefings
+
+A revisão das unidades enviadas fica em `/painel/revisao`. A arquiteta entra com
+a credencial própria configurada no backend (`BRIEFING_ARCHITECT_MODE` e
+`BRIEFING_ARCHITECT_TOKEN`, nunca o token do painel de atendimento), vê a fila
+**Aguardando revisão**, abre a unidade indicada pelo link interno do e-mail sem
+dados do cliente e aprova ou registra os itens pendentes.
+
+O link privado do e-mail é montado a partir de `BRIEFING_REVIEW_BASE_URL` e
+aponta para `/painel/revisao?briefingId=...`. Ele não carrega credencial,
+telefone, respostas, medidas ou anexos. O Nginx encaminha apenas
+`/api/briefing/architect/` com o cabeçalho da arquiteta e sem cookies do
+cliente. O cenário `architect-review.spec.ts` cobre a fila, a leitura dos
+materiais, a aprovação, as pendências e a recusa de credencial inválida.
 
 ## Container
 
