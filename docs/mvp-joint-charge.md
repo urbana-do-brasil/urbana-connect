@@ -100,6 +100,10 @@ conta, credencial ou API autenticada do Asaas foi acessada nesta entrega.
 - Este recorte não grava aviso de liberação nem dispara WhatsApp/e-mail. O
   evento financeiro atualiza a projeção da conversa mesmo quando ela está em
   `HUMAN`, preservando handoff e retomada, mas não faz envio automático.
+- Assim como no T01, o token bruto do briefing só é devolvido na criação; o
+  banco guarda apenas o hash. A entrega e a eventual recuperação do link
+  continuam sendo responsabilidade do canal/T04, que deve usar o contrato de
+  `access` para resolver a unidade.
 
 ## Configuração (default-off)
 
@@ -148,3 +152,10 @@ durante atendimento humano sem mensagem de saída.
 - Falhas de concorrência em revisões simultâneas não têm uma trava distribuída
   adicional neste recorte; o índice de cobrança atual e a chave de idempotência
   são as proteções existentes.
+- O T01 (uma unidade) e este T02 (várias unidades) continuam sendo entradas
+  separadas, com serviços e cobranças próprios. Um roteador conversacional que
+  escolha entre eles para a mesma unidade ainda não faz parte deste recorte; o
+  chamador não deve pedir as duas cobranças para o mesmo aceite.
+- O endpoint de demonstração cria a cobrança a partir de evidências explícitas;
+  a ferramenta conversacional do Hermes continua no fluxo de uma unidade do T01
+  até que o roteamento multiunidade seja especificado.
