@@ -16,12 +16,12 @@ Testes locais com simuladores não comprovam a operação em homologação. Usar
 
 ## Jornada principal
 
-A jornada completa de briefing e revisão está habilitada somente para **Decor
-Interiores**, o primeiro serviço com perguntas e materiais mínimos validados pela
-arquiteta. **Decor Pintura, Decor Fachada e Decor Reforma** ainda não têm
-formulário aprovado e falham fechado; para esses três, o aceite fica bloqueado
-até a arquiteta validar os requisitos. Não preencher requisitos por inferência
-nem considerar a jornada de quatro serviços concluída.
+A jornada de briefing e revisão pode ser demonstrada com o formulário
+provisório de **Decor Interiores**. Não há validação registrada dessas
+perguntas e materiais mínimos pela arquiteta. **Decor Pintura, Decor Fachada e
+Decor Reforma** ainda não têm formulário habilitado. O aceite depende de
+confirmar os requisitos dos quatro serviços com a arquiteta; não preencher
+requisitos por inferência nem considerar a jornada concluída.
 
 Quando os formulários forem aprovados, repetir a jornada com os quatro serviços.
 Distribuir Pix e cartão à vista entre os ensaios, cobrindo os dois meios no

@@ -137,16 +137,17 @@ briefing.
 
 ## Formulários por serviço
 
-O recorte entrega formulário somente para **Decor Interiores**, o primeiro
-serviço com perguntas e materiais mínimos validados pela arquiteta. Decor
-Pintura, Decor Fachada e Decor Reforma permanecem sem formulário e falham
-fechado (`BriefingFormPolicy.requirementsFor` retorna vazio); o cliente não
-recebe um rascunho nem uma lista de requisitos inventada.
+O recorte entrega um **formulário provisório de Decor Interiores**, criado
+para testar a jornada. Ele não foi copiado de um formulário oficial e não há
+validação da arquiteta registrada. No primeiro envio, a implementação exige
+largura, comprimento e ao menos uma foto; pé-direito, observações e vídeo
+são opcionais.
 
-O bloqueio é de conteúdo, não de código: faltam as perguntas, medidas e
-materiais mínimos aprovados para cada um dos três serviços. Um template
-configurável só deve ser adicionado depois dessa validação e com o mesmo
-tratamento fail-closed; não criar campos ou obrigatoriedades por inferência.
+Decor Pintura, Decor Fachada e Decor Reforma permanecem sem formulário e falham
+fechado (`BriefingFormPolicy.requirementsFor` retorna vazio). Usar os
+questionários e materiais oficiais para confirmar com a arquiteta as perguntas,
+medidas e fotos exigidas nos **quatro** serviços, incluindo Interiores. Não
+criar campos ou obrigatoriedades por inferência.
 
 ## Fronteiras futuras
 
