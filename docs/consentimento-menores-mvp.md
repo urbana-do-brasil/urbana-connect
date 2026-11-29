@@ -82,7 +82,9 @@ unidade.
 
 O fluxo conversacional abre o pedido com `open_minor_consent` antes dos termos.
 A resposta “espaço para menor” é registrada por esse pedido; não é inferida do
-texto. O CPF completo e o token do link não entram em logs ou mensagens.
+texto. A conversa recebe também um código de confirmação de seis dígitos,
+entregue em mensagem separada e exigido na página; o link sozinho não conclui o
+aceite. O CPF completo e o token do link não entram em logs ou mensagens.
 
 ## Testes
 

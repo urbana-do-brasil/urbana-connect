@@ -58,7 +58,7 @@ public class FiscalFormController {
             throw new IllegalArgumentException("fiscal data is required");
         }
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(service.submit(token, request.toInput()));
+                .body(service.submit(token, request.verificationCode(), request.toInput()));
     }
 
     @ExceptionHandler(IllegalArgumentException.class)
@@ -74,9 +74,10 @@ public class FiscalFormController {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = false)
-    public record FiscalRequest(String personType, String name, String taxId, String email,
-                                String postalCode, String street, String number, String complement,
-                                String district, String city, String state, String country) {
+    public record FiscalRequest(String verificationCode, String personType, String name, String taxId,
+                                String email, String postalCode, String street, String number,
+                                String complement, String district, String city, String state,
+                                String country) {
         FiscalDataInput toInput() {
             return new FiscalDataInput(FiscalPersonType.from(personType), name, taxId, email,
                     postalCode, street, number, complement, district, city, state,

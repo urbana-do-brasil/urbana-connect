@@ -1,6 +1,7 @@
 package br.com.urbana.connect.application.payment;
 
 import br.com.urbana.connect.domain.payment.model.FiscalFormRequest;
+import br.com.urbana.connect.application.security.PrivateLinkCode;
 import br.com.urbana.connect.domain.payment.port.out.FiscalFormGateway;
 
 import java.nio.charset.StandardCharsets;
@@ -29,14 +30,16 @@ public final class FiscalFormService {
     private final Clock clock;
     private final String pageBaseUrl;
     private final Duration ttl;
+    private final String codeSecret;
 
     public FiscalFormService(FiscalFormGateway forms, FiscalDataService fiscalData, Clock clock,
-                             String pageBaseUrl, Duration ttl) {
+                             String pageBaseUrl, Duration ttl, String codeSecret) {
         this.forms = Objects.requireNonNull(forms, "forms");
         this.fiscalData = Objects.requireNonNull(fiscalData, "fiscalData");
         this.clock = Objects.requireNonNull(clock, "clock");
         this.pageBaseUrl = pageBaseUrl == null ? "" : pageBaseUrl.trim();
         this.ttl = ttl == null || ttl.isZero() || ttl.isNegative() ? DEFAULT_TTL : ttl;
+        this.codeSecret = codeSecret == null ? "" : codeSecret.trim();
     }
 
     public Link open(String contactId, String conversationId) {
@@ -46,7 +49,8 @@ public final class FiscalFormService {
         String token = token();
         FiscalFormRequest request = forms.save(new FiscalFormRequest(UUID.randomUUID().toString(),
                 sha256(token), contactId, conversationId, now.plus(ttl), null, now));
-        return new Link(request.id(), token, BASE_PATH + "/" + token, url(token), request.expiresAt());
+        return new Link(request.id(), token, BASE_PATH + "/" + token, url(token), request.expiresAt(),
+                PrivateLinkCode.issue(codeSecret, token));
     }
 
     public Presentation view(String token) {
@@ -55,8 +59,11 @@ public final class FiscalFormService {
                 : request.used() ? "USED" : "PENDING", request.expiresAt());
     }
 
-    public Receipt submit(String token, FiscalDataInput input) {
+    public Receipt submit(String token, String verificationCode, FiscalDataInput input) {
         Objects.requireNonNull(input, "input");
+        if (!PrivateLinkCode.verify(codeSecret, token, verificationCode)) {
+            throw new IllegalArgumentException("verification code is invalid");
+        }
         FiscalFormRequest request = authorized(token);
         Instant now = clock.instant();
         if (request.expired(now)) {
@@ -110,7 +117,7 @@ public final class FiscalFormService {
     }
 
     public record Link(String requestId, String token, String pagePath, String pageUrl,
-                       Instant expiresAt) {
+                       Instant expiresAt, String verificationCode) {
     }
 
     public record Presentation(String status, Instant expiresAt) {

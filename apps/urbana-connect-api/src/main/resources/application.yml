@@ -77,6 +77,9 @@ handoff:
 # them requires an authorized sandbox account and environment-provided secrets;
 # never commit real credentials. Card data is entered only on the Asaas page.
 urbana:
+  private-links:
+    # Local/dev fallback only. Set PRIVATE_LINK_CODE_SECRET in shared environments.
+    code-secret: ${PRIVATE_LINK_CODE_SECRET:local-mvp-only}
   payments:
     # Browser-facing POC ingress; override with the public HTTPS URL for a
     # sandbox provider callback. The backend port is not the public page.
@@ -103,6 +106,7 @@ urbana:
     # is required only to issue a link; a blank value makes issuance default-deny.
     # The public page remains a test version until legal review approves the term.
     internal-token: ${MINORS_CONSENT_INTERNAL_TOKEN:}
+    code-secret: ${PRIVATE_LINK_CODE_SECRET:local-mvp-only}
     token-ttl: ${MINORS_CONSENT_TOKEN_TTL:72h}
     page-base-url: ${MINORS_CONSENT_PAGE_BASE_URL:}
     terms-version: ${MINORS_CONSENT_TERMS_VERSION:2026-11-29-mvp-draft}

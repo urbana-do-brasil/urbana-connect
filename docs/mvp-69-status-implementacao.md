@@ -16,11 +16,11 @@
 
 - Os dados fiscais, inclusive a classificação PF/PJ, são coletados na página privada de pagamento. O briefing não repete esse bloco; a seção não fiscal “Vamos nos conhecer melhor” permanece para os dois tipos de pessoa.
 - O upload obrigatório das fichas pede fotos e desenho, com as instruções específicas de Reforma e móveis reaproveitados. O backend mantém limites de segurança menores que os 10 arquivos/100 MB do Google Forms.
-- Os links fiscais e de consentimento são opacos, de uso único e expiram; o segundo fator por WhatsApp é uma decisão de segurança/custo que depende da aprovação de modelo Meta e não foi ativado.
+- Os links fiscais e de consentimento são opacos, de uso único e expiram. Cada link exige um código de seis dígitos entregue em mensagem separada na conversa; o link sozinho não conclui o dado fiscal nem o aceite.
 
 ## Pendências para o aceite
 
-- Aprovação/custo dos modelos de aviso e do eventual segundo fator na Meta; envio pago desligado.
+- Aprovação/custo dos modelos de aviso na Meta; envio pago desligado. Se o código for enviado fora da janela, ele também depende de modelo aprovado.
 - Ensaio em homologação com Asaas sandbox, WhatsApp, agenda e acesso da arquiteta.
 - Revisão jurídica dos termos e do consentimento.
 - A arquiteta confirmar os limites de arquivo que a operação aceita.

@@ -85,7 +85,8 @@ public class MinorConsentPageController {
         }
         try {
             MinorConsentAcceptance acceptance = service.accept(token,
-                    new MinorConsentService.AcceptanceCommand(request.guardianName(),
+                    new MinorConsentService.AcceptanceCommand(request.verificationCode(),
+                            request.guardianName(),
                             request.guardianCpf(), request.guardianAddress(), request.guardianContact(),
                             request.guardianEmail(), request.childName(), request.childBirthDate(),
                             true, request.termsVersion(), request.termsHash()));
@@ -178,9 +179,9 @@ public class MinorConsentPageController {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = false)
-    public record AcceptanceRequest(String guardianName, String guardianCpf, String guardianAddress,
-                                    String guardianContact, String guardianEmail, String childName,
-                                    LocalDate childBirthDate, Boolean declarationAccepted,
+    public record AcceptanceRequest(String verificationCode, String guardianName, String guardianCpf,
+                                    String guardianAddress, String guardianContact, String guardianEmail,
+                                    String childName, LocalDate childBirthDate, Boolean declarationAccepted,
                                     String termsVersion, String termsHash) {
     }
 

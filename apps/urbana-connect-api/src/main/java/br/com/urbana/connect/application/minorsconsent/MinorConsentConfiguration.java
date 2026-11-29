@@ -61,6 +61,6 @@ public class MinorConsentConfiguration {
                                                    MinorConsentProperties properties,
                                                    Clock clock) {
         return new MinorConsentService(conversations, requests, acceptances, retentions, terms,
-                properties, clock);
+                properties, clock, properties.getCodeSecret());
     }
 }

@@ -95,9 +95,11 @@ public class PaymentConfiguration {
                                                @Value("${urbana.payments.fiscal-form.page-base-url:}")
                                                String pageBaseUrl,
                                                @Value("${urbana.payments.fiscal-form.ttl:24h}")
-                                               String ttl) {
+                                               String ttl,
+                                               @Value("${urbana.private-links.code-secret:local-mvp-only}")
+                                               String codeSecret) {
         return new FiscalFormService(forms, fiscalData, paymentClock, pageBaseUrl,
-                DurationStyle.detectAndParse(ttl));
+                DurationStyle.detectAndParse(ttl), codeSecret);
     }
 
     @Bean

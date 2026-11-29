@@ -31,6 +31,10 @@
       <input type="hidden" name="termsVersion" value="{{TERMS_VERSION}}">
       <input type="hidden" name="termsHash" value="{{TERMS_HASH}}">
 
+      <label for="verificationCode">Código de confirmação recebido na conversa</label>
+      <input id="verificationCode" name="verificationCode" type="text" inputmode="numeric"
+             pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="000000" required>
+
       <fieldset>
         <legend>Dados do responsável legal</legend>
 

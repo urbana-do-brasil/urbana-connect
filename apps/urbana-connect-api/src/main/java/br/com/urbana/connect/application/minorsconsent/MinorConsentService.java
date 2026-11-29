@@ -1,5 +1,6 @@
 package br.com.urbana.connect.application.minorsconsent;
 
+import br.com.urbana.connect.application.security.PrivateLinkCode;
 import br.com.urbana.connect.domain.briefing.port.out.BriefingRetentionGateway;
 import br.com.urbana.connect.domain.minorsconsent.model.Cpf;
 import br.com.urbana.connect.domain.minorsconsent.model.MinorConsentAcceptance;
@@ -39,6 +40,7 @@ public class MinorConsentService {
     private final MinorConsentTermsCatalog terms;
     private final MinorConsentProperties properties;
     private final Clock clock;
+    private final String codeSecret;
 
     public MinorConsentService(ReceptionConversationGateway conversations,
                                MinorConsentRequestGateway requests,
@@ -46,7 +48,7 @@ public class MinorConsentService {
                                BriefingRetentionGateway retentions,
                                MinorConsentTermsCatalog terms,
                                MinorConsentProperties properties,
-                               Clock clock) {
+                               Clock clock, String codeSecret) {
         this.conversations = Objects.requireNonNull(conversations, "conversations");
         this.requests = Objects.requireNonNull(requests, "requests");
         this.acceptances = Objects.requireNonNull(acceptances, "acceptances");
@@ -54,6 +56,7 @@ public class MinorConsentService {
         this.terms = Objects.requireNonNull(terms, "terms");
         this.properties = Objects.requireNonNull(properties, "properties");
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.codeSecret = codeSecret == null ? "" : codeSecret.trim();
         Duration ttl = properties.getTokenTtl();
         if (ttl == null || ttl.isZero() || ttl.isNegative()) {
             throw new IllegalStateException("urbana.minors-consent.token-ttl must be positive");
@@ -98,7 +101,7 @@ public class MinorConsentService {
             }
         }
         return new OpenResult(request, rawToken, properties.pagePath(rawToken),
-                properties.pageUrl(rawToken));
+                properties.pageUrl(rawToken), PrivateLinkCode.issue(codeSecret, rawToken));
     }
 
     public PageView view(String token) {
@@ -127,6 +130,9 @@ public class MinorConsentService {
     @Transactional
     public MinorConsentAcceptance accept(String token, AcceptanceCommand command) {
         Objects.requireNonNull(command, "command");
+        if (!PrivateLinkCode.verify(codeSecret, token, command.verificationCode())) {
+            throw MinorConsentException.invalid("código de confirmação inválido");
+        }
         if (!command.declarationAccepted()) {
             throw MinorConsentException.invalid("a declaração de ciência e concordância é obrigatória");
         }
@@ -257,16 +263,17 @@ public class MinorConsentService {
         }
     }
 
-    public record OpenResult(MinorConsentRequest request, String token, String pagePath, String pageUrl) {
+    public record OpenResult(MinorConsentRequest request, String token, String pagePath, String pageUrl,
+                             String verificationCode) {
     }
 
     public record PageView(MinorConsentRequest request, MinorConsentAcceptance acceptance,
                            MinorConsentStatus status) {
     }
 
-    public record AcceptanceCommand(String guardianName, String guardianCpf, String guardianAddress,
-                                    String guardianContact, String guardianEmail, String childName,
-                                    LocalDate childBirthDate, boolean declarationAccepted,
+    public record AcceptanceCommand(String verificationCode, String guardianName, String guardianCpf,
+                                    String guardianAddress, String guardianContact, String guardianEmail,
+                                    String childName, LocalDate childBirthDate, boolean declarationAccepted,
                                     String termsVersion, String termsHash) {
     }
 }

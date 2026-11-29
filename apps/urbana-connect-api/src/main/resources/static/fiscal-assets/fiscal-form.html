@@ -29,6 +29,9 @@
   </section>
 
   <form class="card" id="fiscal-form" hidden novalidate>
+    <label>Código de confirmação recebido na conversa
+      <input name="verificationCode" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="000000">
+    </label>
     <div class="grid">
       <label>Pessoa
         <select name="personType" required>

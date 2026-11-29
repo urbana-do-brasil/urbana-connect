@@ -50,13 +50,15 @@ class StatefulDomainToolServiceFiscalTest {
         MinorConsentRequest request = mock(MinorConsentRequest.class);
         when(fixture.minorConsent.open(eq(CONTACT_ID), eq("conversation-1"), anyLong()))
                 .thenReturn(new MinorConsentService.OpenResult(request, "raw",
-                        "/consentimento-menores/raw", "https://connect.test/consentimento-menores/raw"));
+                        "/consentimento-menores/raw", "https://connect.test/consentimento-menores/raw",
+                        "654321"));
 
         Map<String, Object> result = fixture.tools.execute(DomainToolName.OPEN_MINOR_CONSENT,
                 CONTACT_ID, Map.of(), fixture.context());
 
         assertThat(result).containsEntry("status", "PENDING")
-                .containsEntry("pageUrl", "https://connect.test/consentimento-menores/raw");
+                .containsEntry("pageUrl", "https://connect.test/consentimento-menores/raw")
+                .containsEntry("verificationCode", "654321");
         verify(fixture.minorConsent).open(eq(CONTACT_ID), eq("conversation-1"), anyLong());
     }
 
@@ -66,13 +68,15 @@ class StatefulDomainToolServiceFiscalTest {
         when(fixture.fiscalForms.open(CONTACT_ID, "conversation-1"))
                 .thenReturn(new FiscalFormService.Link("request-1", "token",
                         "/pagamento/dados-fiscais/token",
-                        "https://connect.test/pagamento/dados-fiscais/token", NOW.plusSeconds(3600)));
+                        "https://connect.test/pagamento/dados-fiscais/token", NOW.plusSeconds(3600),
+                        "123456"));
 
         Map<String, Object> result = fixture.tools.execute(DomainToolName.COLLECT_FISCAL_DATA,
                 CONTACT_ID, Map.of(), fixture.context());
 
         assertThat(result).containsEntry("status", "PENDING")
                 .containsEntry("pageUrl", "https://connect.test/pagamento/dados-fiscais/token")
+                .containsEntry("verificationCode", "123456")
                 .containsEntry("nextAction", "COMPLETE_FISCAL_FORM");
         verify(fixture.fiscalForms).open(CONTACT_ID, "conversation-1");
         verifyNoInteractions(fixture.fiscalData);

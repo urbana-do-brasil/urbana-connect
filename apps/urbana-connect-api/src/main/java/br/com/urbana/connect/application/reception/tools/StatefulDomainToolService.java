@@ -497,10 +497,12 @@ public final class StatefulDomainToolService implements DomainToolService {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("status", "PENDING");
         payload.put("pageUrl", link.pageUrl());
+        payload.put("verificationCode", link.verificationCode());
         payload.put("nextAction", "COMPLETE_FISCAL_FORM");
         payload.put(CUSTOMER_MESSAGE,
-                "Envie este link para preencher os dados fiscais. Eles não passam pelo atendimento "
-                        + "automático; depois do envio, posso gerar o Pix ou o link de cartão.");
+                "Envie o link e o código de confirmação em mensagens separadas. Os dados fiscais "
+                        + "não passam pelo atendimento automático; depois do envio, posso gerar o "
+                        + "Pix ou o link de cartão.");
         return payload;
     }
 
@@ -520,9 +522,11 @@ public final class StatefulDomainToolService implements DomainToolService {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("status", "PENDING");
         payload.put("pageUrl", result.pageUrl());
+        payload.put("verificationCode", result.verificationCode());
         payload.put(CUSTOMER_MESSAGE,
-                "Envie este link para o responsável legal ler o termo e registrar o consentimento. "
-                        + "A cobrança só pode ser gerada depois desse aceite.");
+                "Envie o link e o código de confirmação em mensagens separadas para o responsável "
+                        + "legal ler o termo e registrar o consentimento. A cobrança só pode ser "
+                        + "gerada depois desse aceite.");
         return payload;
     }
 

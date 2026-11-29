@@ -18,6 +18,7 @@
     }
     const declaration = form.elements.namedItem('declarationAccepted');
     const body = {
+      verificationCode: value('verificationCode'),
       guardianName: value('guardianName'),
       guardianCpf: value('guardianCpf'),
       guardianAddress: value('guardianAddress'),

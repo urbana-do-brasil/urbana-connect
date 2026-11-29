@@ -165,7 +165,7 @@ class MinorConsentIntegrationTest {
 
         mvc.perform(post("/consentimento-menores/" + token + "/api/acceptance")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(acceptanceBody(termsVersion, termsHash, FORMATTED_CPF, BIRTH_DATE, true)))
+                        .content(acceptanceBody(token, termsVersion, termsHash, FORMATTED_CPF, BIRTH_DATE, true)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("ACCEPTED"))
                 .andExpect(jsonPath("$.contractingUnitId").value(UNIT))
@@ -211,28 +211,28 @@ class MinorConsentIntegrationTest {
 
         mvc.perform(post("/consentimento-menores/" + token + "/api/acceptance")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(acceptanceBody(termsVersion, "0".repeat(64), FORMATTED_CPF,
+                        .content(acceptanceBody(token, termsVersion, "0".repeat(64), FORMATTED_CPF,
                                 BIRTH_DATE, true)))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("TERMS_STALE"));
 
         mvc.perform(post("/consentimento-menores/" + token + "/api/acceptance")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(acceptanceBody(termsVersion, termsHash, "529.982.247-24",
+                        .content(acceptanceBody(token, termsVersion, termsHash, "529.982.247-24",
                                 BIRTH_DATE, true)))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID"));
 
         mvc.perform(post("/consentimento-menores/" + token + "/api/acceptance")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(acceptanceBody(termsVersion, termsHash, FORMATTED_CPF,
+                        .content(acceptanceBody(token, termsVersion, termsHash, FORMATTED_CPF,
                                 "2000-01-01", true)))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID"));
 
         mvc.perform(post("/consentimento-menores/" + token + "/api/acceptance")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(acceptanceBody(termsVersion, termsHash, FORMATTED_CPF,
+                        .content(acceptanceBody(token, termsVersion, termsHash, FORMATTED_CPF,
                                 BIRTH_DATE, false)))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID"));
@@ -361,7 +361,7 @@ class MinorConsentIntegrationTest {
                                  String cpf, String birthDate, boolean declaration) throws Exception {
         return mvc.perform(post("/consentimento-menores/" + token + "/api/acceptance")
                 .contentType(MediaType.APPLICATION_JSON)
-                .content(acceptanceBody(termsVersion, termsHash, cpf, birthDate, declaration)));
+                .content(acceptanceBody(token, termsVersion, termsHash, cpf, birthDate, declaration)));
     }
 
     private String openBody(String contactId, String conversationId, long orderRevision)
@@ -373,9 +373,11 @@ class MinorConsentIntegrationTest {
         return objectMapper.writeValueAsString(body);
     }
 
-    private String acceptanceBody(String termsVersion, String termsHash, String cpf,
+    private String acceptanceBody(String token, String termsVersion, String termsHash, String cpf,
                                   String birthDate, boolean declaration) throws Exception {
         Map<String, Object> body = new LinkedHashMap<>();
+        body.put("verificationCode", br.com.urbana.connect.application.security.PrivateLinkCode
+                .issue("local-mvp-only", token));
         body.put("guardianName", "Ana Responsável");
         body.put("guardianCpf", cpf);
         body.put("guardianAddress", "Rua das Flores, 10, João Pessoa/PB");

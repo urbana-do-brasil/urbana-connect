@@ -15,8 +15,10 @@ tomador no Asaas. **Nenhuma nota fiscal é emitida automaticamente.**
 - A coleta acontece em uma **página privada** (`GET /pagamento/dados-fiscais/{token}`),
   em um único bloco, no passo de pagamento, depois de o aceite atual dos termos
   estar registrado (`termsStatus=ACCEPTED` e `activeTermsConsentId` preenchido).
-- A conversa recebe apenas o link opaco; o modelo não recebe CPF/CNPJ, e-mail
-  nem endereço. O token é de uso único, expira e não é gravado em claro.
+- A conversa recebe apenas o link opaco e um **código de confirmação de seis
+  dígitos**, entregue em mensagem separada. O modelo não recebe CPF/CNPJ,
+  e-mail nem endereço. O token é de uso único, expira e não é gravado em claro;
+  o código é derivado do token por HMAC e não aparece na URL.
 - A coleta é por pedido — na implementação atual, a conversa que mantém o
   pedido em aberto. O mesmo perfil vale para todas as unidades e para a
   cobrança conjunta; não se pede novamente por ambiente.

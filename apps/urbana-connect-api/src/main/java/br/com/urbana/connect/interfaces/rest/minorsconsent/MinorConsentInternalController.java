@@ -97,12 +97,14 @@ public class MinorConsentInternalController {
 
     public record OpenResponse(String requestId, String token, String pagePath, String pageUrl,
                                String contractingUnitId, long orderRevision, long requestRevision,
-                               String termsVersion, String termsHash, Instant expiresAt) {
+                               String termsVersion, String termsHash, Instant expiresAt,
+                               String verificationCode) {
         static OpenResponse from(MinorConsentService.OpenResult result) {
             var request = result.request();
             return new OpenResponse(request.id(), result.token(), result.pagePath(), result.pageUrl(),
                     request.contractingUnitId(), request.orderRevision(), request.requestRevision(),
-                    request.terms().version(), request.terms().hash(), request.expiresAt());
+                    request.terms().version(), request.terms().hash(), request.expiresAt(),
+                    result.verificationCode());
         }
     }
 

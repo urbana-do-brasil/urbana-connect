@@ -16,6 +16,7 @@ public class MinorConsentProperties {
     private String pageBaseUrl = "";
     private String termsVersion = "2026-11-29-mvp-draft";
     private String termsResource = "consent/minor-consent-term.txt";
+    private String codeSecret = "local-mvp-only";
 
     public String getInternalToken() {
         return internalToken;
@@ -47,6 +48,14 @@ public class MinorConsentProperties {
 
     public void setTermsVersion(String termsVersion) {
         this.termsVersion = termsVersion == null ? "" : termsVersion.trim();
+    }
+
+    public String getCodeSecret() {
+        return codeSecret;
+    }
+
+    public void setCodeSecret(String codeSecret) {
+        this.codeSecret = codeSecret == null ? "local-mvp-only" : codeSecret.trim();
     }
 
     public String getTermsResource() {

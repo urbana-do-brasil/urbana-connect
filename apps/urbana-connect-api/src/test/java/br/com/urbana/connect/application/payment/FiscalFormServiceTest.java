@@ -25,7 +25,7 @@ class FiscalFormServiceTest {
     private final FiscalDataService fiscalData = mock(FiscalDataService.class);
     private final Store store = new Store();
     private final FiscalFormService service = new FiscalFormService(store, fiscalData,
-            Clock.fixed(NOW, ZoneOffset.UTC), "", java.time.Duration.ofHours(1));
+            Clock.fixed(NOW, ZoneOffset.UTC), "", java.time.Duration.ofHours(1), "test-secret");
 
     @Test
     void issuesAnOpaqueLinkAndNeverStoresTheRawToken() {
@@ -38,6 +38,16 @@ class FiscalFormServiceTest {
     }
 
     @Test
+    void rejectsThePrivatePageWithoutTheCodeDeliveredInTheConversation() {
+        FiscalFormService.Link link = service.open("contact-1", "conversation-1");
+        String wrong = link.verificationCode().equals("000000") ? "111111" : "000000";
+
+        assertThatThrownBy(() -> service.submit(link.token(), wrong, input()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("verification code");
+    }
+
+    @Test
     void acceptsTheFiscalBlockOnlyOnceAndReturnsOnlyTheMaskedDocument() {
         FiscalFormService.Link link = service.open("contact-1", "conversation-1");
         FiscalProfile profile = FiscalProfile.create("fiscal-1", "conversation-1", "contact-1",
@@ -46,12 +56,12 @@ class FiscalFormServiceTest {
                         "São Paulo", "SP", "Brasil"), NOW);
         when(fiscalData.submit(any(), any())).thenReturn(new FiscalDataResult(profile, false));
 
-        FiscalFormService.Receipt receipt = service.submit(link.token(), input());
+        FiscalFormService.Receipt receipt = service.submit(link.token(), link.verificationCode(), input());
 
         assertThat(receipt.status()).isEqualTo("RECORDED");
         assertThat(receipt.taxIdMasked()).isEqualTo("529.***.***-25");
         assertThat(service.view(link.token()).status()).isEqualTo("USED");
-        assertThatThrownBy(() -> service.submit(link.token(), input()))
+        assertThatThrownBy(() -> service.submit(link.token(), link.verificationCode(), input()))
                 .isInstanceOf(IllegalStateException.class);
     }
 
