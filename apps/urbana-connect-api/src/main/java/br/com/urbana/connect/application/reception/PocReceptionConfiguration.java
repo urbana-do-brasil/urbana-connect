@@ -53,6 +53,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.convert.DurationStyle;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Primary;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.web.client.RestClient;
@@ -138,7 +139,13 @@ public class PocReceptionConfiguration {
         return new NotifyingHumanHandoffGateway(store, email.getIfAvailable(), panelBaseUrl);
     }
 
+    /**
+     * Hermes mode owns the channel address gateway. The briefing configuration
+     * only defines its fallback when this whole configuration is off, so the
+     * two beans never coexist; the marker keeps static analysis deterministic.
+     */
     @Bean
+    @Primary
     public ChannelAddressGateway channelAddressGateway(SpringDataChannelAddressRepository repository) {
         return new MongoChannelAddressGateway(repository);
     }

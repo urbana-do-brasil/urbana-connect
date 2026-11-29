@@ -24,6 +24,7 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -73,8 +74,8 @@ public final class BriefingDraftService {
         this.catalog = Objects.requireNonNull(catalog, "catalog");
         this.forms = Objects.requireNonNull(forms, "forms");
         this.properties = Objects.requireNonNull(properties, "properties");
-        this.notifier = notifier == null ? Optional.empty() : notifier;
-        this.correctionNotifier = correctionNotifier == null ? Optional.empty() : correctionNotifier;
+        this.notifier = Objects.requireNonNull(notifier, "notifier");
+        this.correctionNotifier = Objects.requireNonNull(correctionNotifier, "correctionNotifier");
         this.clock = Objects.requireNonNull(clock, "clock");
     }
 
@@ -118,15 +119,15 @@ public final class BriefingDraftService {
                 && !draft.allows(BriefingCorrectionField.ENVIRONMENT_NAME)) {
             changedButNotRequested.add("environmentName");
         }
-        if (!Objects.equals(draft.widthMeters(), content.widthMeters())
+        if (!sameMeasurement(draft.widthMeters(), content.widthMeters())
                 && !draft.allows(BriefingCorrectionField.MEASUREMENTS)) {
             changedButNotRequested.add("widthMeters");
         }
-        if (!Objects.equals(draft.lengthMeters(), content.lengthMeters())
+        if (!sameMeasurement(draft.lengthMeters(), content.lengthMeters())
                 && !draft.allows(BriefingCorrectionField.MEASUREMENTS)) {
             changedButNotRequested.add("lengthMeters");
         }
-        if (!Objects.equals(draft.ceilingMeters(), content.ceilingMeters())
+        if (!sameMeasurement(draft.ceilingMeters(), content.ceilingMeters())
                 && !draft.allows(BriefingCorrectionField.MEASUREMENTS)) {
             changedButNotRequested.add("ceilingMeters");
         }
@@ -163,11 +164,19 @@ public final class BriefingDraftService {
 
     private static boolean contentChanges(BriefingDraft draft, NormalizedContent content) {
         return !Objects.equals(draft.environmentName(), content.environmentName())
-                || !Objects.equals(draft.widthMeters(), content.widthMeters())
-                || !Objects.equals(draft.lengthMeters(), content.lengthMeters())
-                || !Objects.equals(draft.ceilingMeters(), content.ceilingMeters())
+                || !sameMeasurement(draft.widthMeters(), content.widthMeters())
+                || !sameMeasurement(draft.lengthMeters(), content.lengthMeters())
+                || !sameMeasurement(draft.ceilingMeters(), content.ceilingMeters())
                 || !Objects.equals(draft.notes(), content.notes())
                 || !Objects.equals(draft.answers(), content.answers());
+    }
+
+    /** Measurements are numeric values, so equality must ignore the BigDecimal scale. */
+    private static boolean sameMeasurement(BigDecimal left, BigDecimal right) {
+        if (left == null || right == null) {
+            return left == right;
+        }
+        return left.compareTo(right) == 0;
     }
 
     private static Set<String> changedAnswers(Map<String, List<String>> before,
@@ -1059,6 +1068,27 @@ public final class BriefingDraftService {
         public StoredFile {
             Objects.requireNonNull(bytes, "bytes");
             Objects.requireNonNull(contentType, "contentType");
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            if (this == other) {
+                return true;
+            }
+            if (!(other instanceof StoredFile file)) {
+                return false;
+            }
+            return contentType.equals(file.contentType) && Arrays.equals(bytes, file.bytes);
+        }
+
+        @Override
+        public int hashCode() {
+            return 31 * Arrays.hashCode(bytes) + contentType.hashCode();
+        }
+
+        @Override
+        public String toString() {
+            return "StoredFile[bytes=" + bytes.length + ", contentType=" + contentType + "]";
         }
     }
 }

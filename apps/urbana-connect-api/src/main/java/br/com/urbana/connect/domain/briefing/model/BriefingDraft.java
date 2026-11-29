@@ -167,9 +167,9 @@ public record BriefingDraft(
                 && !allows(BriefingCorrectionField.ENVIRONMENT_NAME)) {
             throw new IllegalArgumentException("environmentName was not requested");
         }
-        if ((!Objects.equals(this.widthMeters, widthMeters)
-                || !Objects.equals(this.lengthMeters, lengthMeters)
-                || !Objects.equals(this.ceilingMeters, ceilingMeters))
+        if ((!sameMeasurement(this.widthMeters, widthMeters)
+                || !sameMeasurement(this.lengthMeters, lengthMeters)
+                || !sameMeasurement(this.ceilingMeters, ceilingMeters))
                 && !allows(BriefingCorrectionField.MEASUREMENTS)) {
             throw new IllegalArgumentException("measurements were not requested");
         }
@@ -292,6 +292,14 @@ public record BriefingDraft(
         });
         normalized.values().removeIf(List::isEmpty);
         return Map.copyOf(normalized);
+    }
+
+    /** Measurements are numeric values, so equality must ignore the BigDecimal scale. */
+    private static boolean sameMeasurement(BigDecimal left, BigDecimal right) {
+        if (left == null || right == null) {
+            return left == right;
+        }
+        return left.compareTo(right) == 0;
     }
 
     private static String blankToNull(String value) {

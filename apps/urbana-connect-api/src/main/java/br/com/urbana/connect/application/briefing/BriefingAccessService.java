@@ -46,7 +46,7 @@ public final class BriefingAccessService {
         this.locator = Objects.requireNonNull(locator, "locator");
         this.sessions = Objects.requireNonNull(sessions, "sessions");
         this.retentions = Objects.requireNonNull(retentions, "retentions");
-        this.addresses = addresses == null ? Optional.empty() : addresses;
+        this.addresses = Objects.requireNonNull(addresses, "addresses");
         this.properties = Objects.requireNonNull(properties, "properties");
         this.clock = Objects.requireNonNull(clock, "clock");
     }

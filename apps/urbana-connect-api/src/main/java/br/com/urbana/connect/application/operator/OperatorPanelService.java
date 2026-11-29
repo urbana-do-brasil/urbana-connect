@@ -200,16 +200,15 @@ public final class OperatorPanelService {
                                            String message, boolean synthetic) {
         Optional<String> address = resolveRecipient(contactId);
         if (address.isEmpty()) {
-            LOGGER.warn("Proactive return message skipped: channel address unavailable for contact {}", contactId);
+            LOGGER.warn("Proactive return message skipped: channel address unavailable");
             return;
         }
         if (synthetic || isSyntheticRecipient(address.orElseThrow())) {
-            LOGGER.info("Simulated proactive message recorded for synthetic contact {}", contactId);
+            LOGGER.info("Simulated proactive message recorded for synthetic contact");
             return;
         }
         if (!customerWindowOpen(conversationId)) {
-            LOGGER.info("Proactive return message suppressed: WhatsApp customer window closed for contact {}",
-                    contactId);
+            LOGGER.info("Proactive return message suppressed: WhatsApp customer window closed");
             return;
         }
         try {
