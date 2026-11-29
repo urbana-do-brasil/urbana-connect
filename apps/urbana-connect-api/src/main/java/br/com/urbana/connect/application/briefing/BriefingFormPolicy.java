@@ -8,7 +8,7 @@ import java.util.Optional;
 /** The four official forms approved for MVP 1.0. */
 public final class BriefingFormPolicy {
     private static final BriefingFormRequirements MVP = new BriefingFormRequirements(
-            1, 5, 1, false, true);
+            1, 10, 10, false, true);
 
     private BriefingFormPolicy() {
     }

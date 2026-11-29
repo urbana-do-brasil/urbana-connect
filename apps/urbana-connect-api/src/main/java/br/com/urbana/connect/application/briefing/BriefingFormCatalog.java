@@ -39,7 +39,7 @@ public final class BriefingFormCatalog {
 
     /** Fiscal sections are collected once at checkout, never in the briefing. */
     private static final Set<Integer> EXCLUDED_SECTIONS = Set.of(2, 4);
-    private static final Set<String> EXCLUDED_QUESTIONS = Set.of("s1-q1", "s1-q2");
+    private static final Set<String> EXCLUDED_QUESTIONS = Set.of("s1-q1");
 
     /**
      * Removing the PF/PJ gate would otherwise skip the non-fiscal profile

@@ -237,7 +237,7 @@ server {
     location /briefing/ {
         if ($request_method !~ ^(GET|POST|PUT)$) { return 405; }
 
-        client_max_body_size 55m;
+        client_max_body_size 110m;
 
         proxy_pass http://urbana_connect_poc;
         proxy_http_version 1.1;

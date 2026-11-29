@@ -1020,7 +1020,7 @@ class BriefingReviewIntegrationTest {
                 .andExpect(jsonPath("$.formKey").value("decor-interiores"))
                 .andExpect(jsonPath("$.sections[0].number").value(1))
                 .andExpect(jsonPath("$.sections[1].number").value(3))
-                .andExpect(jsonPath("$.sections[0].questions").isEmpty())
+                .andExpect(jsonPath("$.sections[0].questions[0].id").value("s1-q2"))
                 .andExpect(jsonPath("$.sections[1].questions[0].id").value("s3-q1"))
                 .andExpect(jsonPath("$.sections[5].questions[0].options[0].imagePath")
                         .value(containsString("/briefing-assets/forms/decor-interiores/")))

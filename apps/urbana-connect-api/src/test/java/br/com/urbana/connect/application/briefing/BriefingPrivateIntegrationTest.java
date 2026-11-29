@@ -345,12 +345,13 @@ class BriefingPrivateIntegrationTest {
                 .andExpect(status().isPayloadTooLarge())
                 .andExpect(jsonPath("$.error").value("FILE_TOO_LARGE"));
 
-        for (int index = 1; index <= 5; index++) {
+        for (int index = 1; index <= 9; index++) {
             upload(token, browser, "PHOTO", "foto-" + index + ".jpg", "image/jpeg", jpeg());
         }
         mvc.perform(multipart(briefingPath(token) + "/api/files")
-                        .file(new MockMultipartFile("file", "foto-6.jpg", "image/jpeg", jpeg()))
+                        .file(new MockMultipartFile("file", "foto-10.jpg", "image/jpeg", jpeg()))
                         .param("kind", "PHOTO")
+                        .param("questionId", BriefingFormFixtures.measurementQuestionId())
                         .cookie(browser))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.error").value("ATTACHMENT_LIMIT_REACHED"));

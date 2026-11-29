@@ -56,7 +56,7 @@ describe("poc-chat container contract", () => {
     expect(start).toBeGreaterThan(-1);
     expect(end).toBeGreaterThan(start);
     expect(briefing).toContain("proxy_pass http://urbana_connect_poc;");
-    expect(briefing).toContain("client_max_body_size 55m;");
+    expect(briefing).toContain("client_max_body_size 110m;");
     expect(briefing).toContain("proxy_set_header Cookie $http_cookie;");
     expect(briefing).not.toContain("HERMES_POC_API_TOKEN");
     expect(briefing).toMatch(/\$request_method\s*!~\s*\^\(GET\|POST\|PUT\)\$/);

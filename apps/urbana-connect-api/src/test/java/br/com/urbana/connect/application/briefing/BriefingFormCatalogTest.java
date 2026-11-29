@@ -21,15 +21,14 @@ class BriefingFormCatalogTest {
         assertThat(form.version()).startsWith("decor-interiores@");
         assertThat(form.sections()).extracting(BriefingFormDefinition.Section::number)
                 .containsExactly(1, 3, 5, 6, 7, 8, 9, 10, 11);
-        assertThat(form.visibleQuestions(Map.of())).hasSize(27);
-        assertThat(form.visibleQuestions(Map.of()).stream().filter(Question::required)).hasSize(24);
+        assertThat(form.visibleQuestions(Map.of())).hasSize(28);
+        assertThat(form.visibleQuestions(Map.of()).stream().filter(Question::required)).hasSize(25);
         assertThat(form.visibleQuestions(Map.of()).stream().filter(question -> !question.required()))
                 .hasSize(3);
         assertThat(form.visibleQuestions(Map.of()))
                 .noneMatch(question -> question.id().startsWith("s2-")
                         || question.id().startsWith("s4-")
-                        || question.id().equals("s1-q1")
-                        || question.id().equals("s1-q2"));
+                        || question.id().equals("s1-q1"));
         assertThat(form.visibleQuestions(Map.of()).stream()
                 .flatMap(question -> question.options().stream())
                 .filter(option -> option.imagePath() != null))
@@ -48,7 +47,7 @@ class BriefingFormCatalogTest {
                     assertThat(question.fileSpec().maxFiles()).isEqualTo(10);
                 });
         assertThat(form.visibleQuestions(Map.of()).get(0).label())
-                .isEqualTo("Como você prefere que a nossa equipe se refira a você?");
+                .isEqualTo("O serviço é para Pessoa Física ou Jurídica?");
     }
 
     @Test
@@ -88,6 +87,19 @@ class BriefingFormCatalogTest {
                     .filter(java.util.Objects::nonNull))
                     .allSatisfy(path -> assertThat(getClass().getResource("/static" + path)).isNotNull());
         }
+    }
+
+    @Test
+    void routesTheRestoredPersonTypeQuestionWithoutBringingFiscalBlocks() {
+        BriefingFormDefinition form = catalog.formFor("DECOR_INTERIORES").orElseThrow();
+        BriefingFormDefinition.Question person = form.question("s1-q2");
+        assertThat(person.label()).isEqualTo("O serviço é para Pessoa Física ou Jurídica?");
+        assertThat(person.options()).extracting(BriefingFormDefinition.Option::nextSection)
+                .containsExactly(3, 5);
+        assertThat(form.visibleSections(Map.of(person.id(), List.of("Pessoa Física"))))
+                .extracting(BriefingFormDefinition.Section::number).contains(3).doesNotContain(2, 4);
+        assertThat(form.visibleSections(Map.of(person.id(), List.of("Pessoa Jurídica"))))
+                .extracting(BriefingFormDefinition.Section::number).doesNotContain(2, 3, 4);
     }
 
     @Test
@@ -139,8 +151,8 @@ class BriefingFormCatalogTest {
 
         List<String> missing = form.missingRequiredAnswers(Map.of(), List.of());
 
-        assertThat(missing).contains("QUESTION:s3-q1", "QUESTION:s5-q1", "QUESTION:s5-q7",
-                "QUESTION:s11-q1");
-        assertThat(missing).hasSize(24);
+        assertThat(missing).contains("QUESTION:s1-q2", "QUESTION:s3-q1", "QUESTION:s5-q1",
+                "QUESTION:s5-q7", "QUESTION:s11-q1");
+        assertThat(missing).hasSize(25);
     }
 }

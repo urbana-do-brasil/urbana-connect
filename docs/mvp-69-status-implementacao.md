@@ -14,8 +14,8 @@
 
 ## Decisões aplicadas
 
-- Os dados fiscais, inclusive a classificação PF/PJ, são coletados na página privada de pagamento. O briefing não repete esse bloco; a seção não fiscal “Vamos nos conhecer melhor” permanece para os dois tipos de pessoa.
-- O upload obrigatório das fichas pede fotos e desenho, com as instruções específicas de Reforma e móveis reaproveitados. O backend mantém limites de segurança menores que os 10 arquivos/100 MB do Google Forms.
+- A pergunta PF/PJ foi restaurada no briefing e roteia PF para “Vamos nos conhecer melhor”; PJ segue direto para o espaço. Os blocos fiscais continuam no checkout.
+- O upload obrigatório das fichas pede fotos e desenho, com as instruções específicas de Reforma e móveis reaproveitados. O limite por pergunta é 10 arquivos e 100 MB por arquivo; o proxy admite 110 MB por requisição.
 - Os links fiscais e de consentimento são opacos, de uso único e expiram. Cada link exige um código de seis dígitos entregue em mensagem separada na conversa; o link sozinho não conclui o dado fiscal nem o aceite.
 
 ## Pendências para o aceite
@@ -27,7 +27,7 @@
 
 ## Evidência local
 
-- Backend: **808 testes, 0 falhas, 0 erros, 0 ignorados** em 134 classes, incluindo multiambiente, consentimento, fiscal, formulários e pagamento.
+- Backend: **809 testes, 0 falhas, 0 erros, 0 ignorados** em 134 classes, incluindo multiambiente, consentimento, fiscal, formulários e pagamento.
 - Plugin Hermes: **20 testes, 0 falhas**.
 - Frontend: **105 testes, 0 falhas**; `typecheck`, `lint` e build de produção passaram.
 - Navegador: **20 cenários, 0 falhas** no Playwright com workers=1; 2 smoke live ignorados por exigirem stack externo.
