@@ -488,7 +488,7 @@ export default function ArchitectReviewApp({
                         {briefing.missingItems.map((item) => <li key={item}>{item}</li>)}
                       </ul>
                       {briefing.correctionFields.length === 0
-                        && briefing.correctionQuestionIds.length === 0 ? (
+                        && (briefing.correctionQuestionIds ?? []).length === 0 ? (
                           <p>Nenhum campo foi liberado para correção.</p>
                         ) : (
                           <>
@@ -496,9 +496,9 @@ export default function ArchitectReviewApp({
                               Campos liberados: {briefing.correctionFields
                                 .map((field) => correctionFieldLabel(field)).join(', ')}.
                             </p>
-                            {briefing.correctionQuestionIds.length > 0 ? (
+                            {(briefing.correctionQuestionIds ?? []).length > 0 ? (
                               <p>
-                                Respostas liberadas: {briefing.correctionQuestionIds
+                                Respostas liberadas: {(briefing.correctionQuestionIds ?? [])
                                   .map((id) => questionLabel(briefing, id)).join('; ')}.
                               </p>
                             ) : null}
