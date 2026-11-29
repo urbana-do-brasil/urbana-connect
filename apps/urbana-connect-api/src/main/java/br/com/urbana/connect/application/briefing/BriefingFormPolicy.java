@@ -5,12 +5,9 @@ import br.com.urbana.connect.domain.briefing.model.BriefingFormRequirements;
 import java.util.Locale;
 import java.util.Optional;
 
-/**
- * The first MVP slice deliberately enables only Decor Interiores. The other
- * catalog services stay closed instead of presenting an unapproved form.
- */
+/** The four official forms approved for MVP 1.0. */
 public final class BriefingFormPolicy {
-    private static final BriefingFormRequirements DECOR_INTERIORES = new BriefingFormRequirements(
+    private static final BriefingFormRequirements MVP = new BriefingFormRequirements(
             1, 5, 1, false, true);
 
     private BriefingFormPolicy() {
@@ -20,7 +17,10 @@ public final class BriefingFormPolicy {
         if (serviceType == null) {
             return Optional.empty();
         }
-        return "DECOR_INTERIORES".equals(serviceType.toUpperCase(Locale.ROOT))
-                ? Optional.of(DECOR_INTERIORES) : Optional.empty();
+        return switch (serviceType.toUpperCase(Locale.ROOT)) {
+            case "DECOR_INTERIORES", "DECOR_PINTURA", "DECOR_FACHADA", "DECOR_REFORMA" ->
+                    Optional.of(MVP);
+            default -> Optional.empty();
+        };
     }
 }
