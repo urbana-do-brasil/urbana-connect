@@ -32,7 +32,7 @@ if [[ "${1:-}" == "--e2e" ]]; then
   echo "== Navegador (Playwright; requer o stack local no ar)"
   (
     cd "$ROOT/apps/poc-chat"
-    npm run test:e2e
+    npx playwright test --workers=1
   )
 fi
 
