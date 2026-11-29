@@ -24,7 +24,7 @@ O script configura `DOCKER_HOST` para o soquete do Docker Desktop e usa `--maxWo
 | Catálogo das quatro fichas | carrega JSONs e confere a presença de todas as imagens copiadas |
 | Vitest | 105 testes, 0 falhas |
 | TypeScript + ESLint + build | passaram |
-| Playwright (workers=1) | 19 passaram; 2 smoke live ignorados por exigirem stack externo |
+| Playwright (workers=1) | 20 passaram; 2 smoke live ignorados por exigirem stack externo |
 
 ## Stack local
 
