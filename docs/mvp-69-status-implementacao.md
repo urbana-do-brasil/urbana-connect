@@ -23,8 +23,8 @@
 
 ## Evidência local
 
-- Backend: **806 testes, 0 falhas, 0 erros, 0 ignorados** em 133 classes, incluindo multiambiente, consentimento, fiscal, formulários e pagamento.
-- Plugin Hermes: **21 testes, 0 falhas**.
+- Backend: **807 testes, 0 falhas, 0 erros, 0 ignorados** em 133 classes, incluindo multiambiente, consentimento, fiscal, formulários e pagamento.
+- Plugin Hermes: **20 testes, 0 falhas**.
 - Frontend: **105 testes, 0 falhas**; `typecheck`, `lint` e build de produção passaram.
 - Navegador: **20 cenários, 0 falhas** no Playwright com workers=1; 2 smoke live ignorados por exigirem stack externo.
 
