@@ -7,11 +7,13 @@ import br.com.urbana.connect.application.reception.OrderToolException;
 import br.com.urbana.connect.application.reception.TermsAcceptanceUseCase;
 import br.com.urbana.connect.application.payment.FiscalDataInput;
 import br.com.urbana.connect.application.payment.FiscalDataResult;
+import br.com.urbana.connect.application.minorsconsent.MinorConsentService;
 import br.com.urbana.connect.application.payment.FiscalDataService;
 import br.com.urbana.connect.application.payment.OrderPaymentResult;
 import br.com.urbana.connect.application.payment.PixCheckoutResult;
 import br.com.urbana.connect.application.payment.PixCheckoutService;
 import br.com.urbana.connect.domain.payment.model.FiscalDataLockedException;
+import br.com.urbana.connect.domain.minorsconsent.model.MinorConsentException;
 import br.com.urbana.connect.domain.payment.model.FiscalDataRequiredException;
 import br.com.urbana.connect.domain.payment.model.FiscalDataTooEarlyException;
 import br.com.urbana.connect.domain.payment.model.FiscalPersonType;
@@ -79,6 +81,7 @@ public final class StatefulDomainToolService implements DomainToolService {
     private FiscalDataService fiscalData;
     private NoticePreferenceService noticePreferences;
     private OpenOrderService openOrders;
+    private MinorConsentService minorConsent;
 
     public StatefulDomainToolService(CommercialPolicyService policy,
                                      ReceptionConversationGateway conversations,
@@ -150,6 +153,11 @@ public final class StatefulDomainToolService implements DomainToolService {
         this.openOrders = openOrders;
     }
 
+    @Autowired(required = false)
+    public void setMinorConsentService(MinorConsentService minorConsent) {
+        this.minorConsent = minorConsent;
+    }
+
     @Override
     public Map<String, Object> execute(DomainToolName toolName, String contactId, Map<String, Object> arguments) {
         throw new IllegalStateException("stateful domain tools require backend execution context");
@@ -179,6 +187,7 @@ public final class StatefulDomainToolService implements DomainToolService {
                 case LIST_AVAILABLE_SERVICES -> listServices();
                 case PREPARE_TERMS -> prepareTerms(contactId, args, context);
                 case COLLECT_FISCAL_DATA -> collectFiscalData(contactId, args);
+                case OPEN_MINOR_CONSENT -> openMinorConsent(contactId);
                 case PREPARE_PAYMENT -> preparePayment(contactId, args, context);
                 case GET_OPEN_ORDER -> getOpenOrder(contactId);
                 case ADD_ORDER_ITEM -> addOrderItem(contactId, args, context);
@@ -227,6 +236,9 @@ public final class StatefulDomainToolService implements DomainToolService {
                         "BUSINESS_RULE_REJECTED", "ASK_FOR_CLARIFICATION", List.of(),
                         "Preciso confirmar uma informação antes de continuar.");
             }
+            case OPEN_MINOR_CONSENT -> new DomainToolInvocationUseCase.DomainRejectionException(
+                    "MINOR_CONSENT_REQUIRED", "ASK_FOR_MINOR_CONSENT", List.of(),
+                    "Preciso enviar o termo de consentimento do responsável legal antes de continuar.");
             case PREPARE_TERMS -> {
                 if (rejection.getMessage() != null && rejection.getMessage().contains("environment")) {
                     yield new DomainToolInvocationUseCase.DomainRejectionException(
@@ -491,6 +503,26 @@ public final class StatefulDomainToolService implements DomainToolService {
         payload.put("nextAction", "PREPARE_PAYMENT");
         payload.put(CUSTOMER_MESSAGE,
                 "Dados fiscais registrados. Agora posso gerar o Pix ou o link de cartão.");
+        return payload;
+    }
+
+    private Map<String, Object> openMinorConsent(String contactId) {
+        if (minorConsent == null) {
+            throw new IllegalStateException("minors consent is unavailable");
+        }
+        ReceptionConversation conversation = conversation(contactId);
+        MinorConsentService.OpenResult result;
+        try {
+            result = minorConsent.open(contactId, conversation.id(), conversation.version());
+        } catch (MinorConsentException failure) {
+            throw failure;
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("status", "PENDING");
+        payload.put("pageUrl", result.pageUrl());
+        payload.put(CUSTOMER_MESSAGE,
+                "Envie este link para o responsável legal ler o termo e registrar o consentimento. "
+                        + "A cobrança só pode ser gerada depois desse aceite.");
         return payload;
     }
 

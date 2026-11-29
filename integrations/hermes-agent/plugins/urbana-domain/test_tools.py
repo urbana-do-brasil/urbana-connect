@@ -42,11 +42,11 @@ class PluginToolsTest(unittest.TestCase):
                          ["factType", "value", "evidence", "confidence"])
         self.assertIn("ENVIRONMENT", update_schema["parameters"]["properties"]["factType"]["enum"])
 
-    def test_surface_contains_only_twelve_domain_tools(self):
-        self.assertEqual(len(TOOL_NAMES), 12)
+    def test_surface_contains_only_thirteen_domain_tools(self):
+        self.assertEqual(len(TOOL_NAMES), 13)
         self.assertEqual(set(TOOL_NAMES), {
             "get_customer_profile", "update_customer_fact", "list_available_services",
-            "prepare_terms", "collect_fiscal_data", "prepare_payment",
+            "prepare_terms", "collect_fiscal_data", "open_minor_consent", "prepare_payment",
             "get_open_order", "add_order_item", "change_order_item", "remove_order_item",
             "prepare_order_payment", "request_human_handoff",
         })

@@ -183,6 +183,14 @@ class PrepareOrderPaymentInput:
 
 
 @dataclass(frozen=True)
+class OpenMinorConsentInput:
+    @classmethod
+    def from_payload(cls, payload: Mapping[str, Any]) -> "OpenMinorConsentInput":
+        _reject_identifiers(payload)
+        return cls()
+
+
+@dataclass(frozen=True)
 class PreparePaymentInput:
     service_type: str
     method: str

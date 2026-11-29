@@ -1,11 +1,13 @@
 package br.com.urbana.connect.application.reception.tools;
 
+import br.com.urbana.connect.application.minorsconsent.MinorConsentService;
 import br.com.urbana.connect.application.payment.FiscalDataInput;
 import br.com.urbana.connect.application.payment.FiscalDataResult;
 import br.com.urbana.connect.application.payment.FiscalDataService;
 import br.com.urbana.connect.application.payment.PixCheckoutService;
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
 import br.com.urbana.connect.application.reception.TermsAcceptanceUseCase;
+import br.com.urbana.connect.domain.minorsconsent.model.MinorConsentRequest;
 import br.com.urbana.connect.domain.payment.model.FiscalAddress;
 import br.com.urbana.connect.domain.payment.model.FiscalDataLockedException;
 import br.com.urbana.connect.domain.payment.model.FiscalDataRequiredException;
@@ -31,6 +33,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -40,6 +43,22 @@ import static org.mockito.Mockito.when;
 class StatefulDomainToolServiceFiscalTest {
     private static final Instant NOW = Instant.parse("2026-11-29T12:00:00Z");
     private static final String CONTACT_ID = "contact-1";
+
+    @Test
+    void opensThePrivateConsentLinkBeforeTheGeneralTerms() {
+        Fixture fixture = new Fixture();
+        MinorConsentRequest request = mock(MinorConsentRequest.class);
+        when(fixture.minorConsent.open(eq(CONTACT_ID), eq("conversation-1"), anyLong()))
+                .thenReturn(new MinorConsentService.OpenResult(request, "raw",
+                        "/consentimento-menores/raw", "https://connect.test/consentimento-menores/raw"));
+
+        Map<String, Object> result = fixture.tools.execute(DomainToolName.OPEN_MINOR_CONSENT,
+                CONTACT_ID, Map.of(), fixture.context());
+
+        assertThat(result).containsEntry("status", "PENDING")
+                .containsEntry("pageUrl", "https://connect.test/consentimento-menores/raw");
+        verify(fixture.minorConsent).open(eq(CONTACT_ID), eq("conversation-1"), anyLong());
+    }
 
     @Test
     void collectsTheWholeFiscalBlockAsOneToolCall() {
@@ -149,6 +168,7 @@ class StatefulDomainToolServiceFiscalTest {
         private final ReceptionTranscriptGateway transcript = mock(ReceptionTranscriptGateway.class);
         private final PixCheckoutService pixCheckout = mock(PixCheckoutService.class);
         private final FiscalDataService fiscalData = mock(FiscalDataService.class);
+        private final MinorConsentService minorConsent = mock(MinorConsentService.class);
         private final TermsAcceptanceUseCase termsAcceptance = mock(TermsAcceptanceUseCase.class);
         private final StatefulDomainToolService tools;
 
@@ -170,6 +190,7 @@ class StatefulDomainToolServiceFiscalTest {
                     transcript);
             tools.setPixCheckoutService(pixCheckout);
             tools.setFiscalDataService(fiscalData);
+            tools.setMinorConsentService(minorConsent);
             tools.setTermsAcceptanceUseCase(termsAcceptance);
         }
 

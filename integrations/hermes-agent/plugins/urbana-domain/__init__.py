@@ -65,6 +65,11 @@ TOOL_DESCRIPTIONS = {
         "Nunca chame sem a forma escolhida; pergunte PIX ou cartão de crédito primeiro. "
         "Depois do preparo, siga o nextAction e o paymentMode retornados."
     ),
+    "open_minor_consent": (
+        "Abre o termo de consentimento para o responsável legal quando o espaço é destinado a "
+        "uma pessoa menor de idade. Use antes de apresentar os termos gerais e envie o link retornado; "
+        "não prossiga para a cobrança sem o aceite registrado."
+    ),
     "prepare_payment": (
         "Prepara o pagamento de um serviço somente depois de os termos terem sido apresentados "
         "e aceitos de forma textual clara, de os dados fiscais estarem registrados e de a pessoa "

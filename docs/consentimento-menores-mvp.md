@@ -1,8 +1,8 @@
 # Consentimento para espaços de menores — MVP #69
 
-**Estado:** implementação local do backend, da página privada e do gate de
+**Estado:** implementação local do backend, da página privada, do gate de
 cobrança. A liberação ao público continua bloqueada pela revisão jurídica do
-termo. O checkout **não foi alterado** nesta entrega; o ponto de integração
+termo. O checkout consulta o gate quando existe pedido de consentimento para a unidade; o ponto de integração
 para o agente de pagamento está descrito abaixo.
 
 ## Regra entregue
@@ -70,33 +70,19 @@ Nenhum dado do consentimento é gravado no transcript do Hermes nem enviado a
 um modelo. Não há chamada a WhatsApp, SMTP, Asaas ou qualquer provedor nesta
 entrega.
 
-## Ponto de integração do checkout (não editado)
+## Integração com o checkout
 
 O gate reutilizável está exposto como o bean
-`br.com.urbana.connect.domain.minorsconsent.port.out.MinorConsentGate`:
+`br.com.urbana.connect.domain.minorsconsent.port.out.MinorConsentGate`.
+`FiscalDataService.requireReady(...)` consulta o pedido de consentimento mais
+recente da unidade antes de liberar a cobrança. Se existir pedido, o aceite
+precisa estar vigente; `REQUIRED`, `STALE_REVISION`, `TERMS_STALE` e `PURGED`
+bloqueiam o pagamento. A conversa multiambiente reutiliza o mesmo gate por
+unidade.
 
-```java
-MinorConsentDecision decision = minorConsentGate.requireAccepted(
-        conversation.contractingUnitId(), orderRevision);
-```
-
-O agente de pagamento deve:
-
-1. manter no pedido a resposta durável de que o espaço é destinado a menor e a
-   revisão do pedido usada para montar o resumo;
-2. chamar o gate **antes** de criar qualquer cobrança no provedor, tanto em
-   `PixCheckoutService.requireCurrentTerms(...)`/criação da cobrança de uma
-   unidade quanto em `JointChargeService` para cada item de uma cobrança
-   conjunta;
-3. passar exatamente a unidade e a revisão do pedido que serão cobradas; não
-   substituir a revisão pela versão atual da conversa;
-4. tratar `REQUIRED`, `STALE_REVISION`, `TERMS_STALE` e `PURGED` como bloqueio
-   total, sem chamada ao Asaas e sem criar cobrança parcial;
-5. não registrar o CPF completo nem o token do link em logs ou mensagens.
-
-Enquanto o marcador de “espaço para menor” não existir no pedido, o checkout
-continua sem chamar o gate. Esse é o principal item de integração pendente e
-deve falhar fechado quando a resposta for desconhecida.
+O fluxo conversacional abre o pedido com `open_minor_consent` antes dos termos.
+A resposta “espaço para menor” é registrada por esse pedido; não é inferida do
+texto. O CPF completo e o token do link não entram em logs ou mensagens.
 
 ## Testes
 
@@ -120,9 +106,9 @@ sem alterar os testes existentes.
   prova pelo WhatsApp usada no briefing. Um link encaminhado permite leitura e
   aceite. Antes de produção, avaliar o mesmo desafio de navegador/WhatsApp ou
   outra prova de posse do responsável.
-- **Marcador de menor no pedido:** não implementado neste recorte; sem ele o
-  checkout não sabe quando chamar o gate. A integração deve ser feita pelo
-  agente de pagamento com uma resposta durável, nunca inferida do texto.
+- **Marcador de menor no pedido:** o pedido de consentimento é o marcador
+  durável. O fluxo conversacional precisa abri-lo antes dos termos; não inferir
+  a resposta do texto.
 - **Retirada do consentimento:** o termo prevê o direito de retirada, mas o MVP
   ainda não tem fluxo de revogação. O aceite é evidência contratual e não é
   apagado pelo expurgo do briefing.
@@ -131,4 +117,4 @@ sem alterar os testes existentes.
 - **Rate limit e CSRF:** não há limite dedicado de tentativas no formulário; o
   token é aleatório e expira, mas o POST não usa um token CSRF adicional.
 - **Multiambiente:** a chave é sempre a unidade. A cobrança conjunta deve chamar
-  o gate item a item; este recorte não altera a conversa multiambiente.
+  o gate item a item; a conversa multiambiente reutiliza o mesmo gate fiscal.

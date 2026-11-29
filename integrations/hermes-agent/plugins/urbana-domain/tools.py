@@ -50,6 +50,7 @@ TOOL_NAMES = (
     "list_available_services",
     "prepare_terms",
     "collect_fiscal_data",
+    "open_minor_consent",
     "prepare_payment",
     "get_open_order",
     "add_order_item",
@@ -184,6 +185,8 @@ def _validate(tool_name: str, arguments: Mapping[str, Any]) -> None:
         PrepareTermsInput.from_payload(arguments)
     elif tool_name == "collect_fiscal_data":
         CollectFiscalDataInput.from_payload(arguments)
+    elif tool_name == "open_minor_consent":
+        OpenMinorConsentInput.from_payload(arguments)
     elif tool_name == "prepare_payment":
         PreparePaymentInput.from_payload(arguments)
     elif tool_name == "get_open_order":

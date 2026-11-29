@@ -3,6 +3,7 @@ package br.com.urbana.connect.application.reception;
 import br.com.urbana.connect.application.operator.NotifyingHumanHandoffGateway;
 import br.com.urbana.connect.application.operator.OperatorEmailGateway;
 import br.com.urbana.connect.application.funds.AiFundsGate;
+import br.com.urbana.connect.application.minorsconsent.MinorConsentService;
 import br.com.urbana.connect.application.payment.BriefingLinkDeliveryService;
 import br.com.urbana.connect.application.payment.FiscalDataService;
 import br.com.urbana.connect.application.payment.OrderPaymentRouter;
@@ -107,6 +108,7 @@ public class PocReceptionConfiguration {
                                                        TermsAcceptanceUseCase termsAcceptance,
                                                        ObjectProvider<PixCheckoutService> pixCheckout,
                                                        ObjectProvider<FiscalDataService> fiscalData,
+                                                       ObjectProvider<MinorConsentService> minorConsent,
                                                        ObjectProvider<NoticePreferenceService> noticePreferences,
                                                        ObjectProvider<OpenOrderService> openOrders,
                                                        @Qualifier("notifyingHandoffGateway")
@@ -115,6 +117,7 @@ public class PocReceptionConfiguration {
         tools.setTermsAcceptanceUseCase(termsAcceptance);
         tools.setPixCheckoutService(pixCheckout.getIfAvailable());
         fiscalData.ifAvailable(tools::setFiscalDataService);
+        minorConsent.ifAvailable(tools::setMinorConsentService);
         noticePreferences.ifAvailable(tools::setNoticePreferenceService);
         openOrders.ifAvailable(tools::setOpenOrderService);
         tools.setHumanHandoffNotificationGateway(handoffNotifications);
