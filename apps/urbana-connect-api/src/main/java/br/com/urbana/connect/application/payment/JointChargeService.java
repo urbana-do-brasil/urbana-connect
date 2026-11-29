@@ -1,13 +1,14 @@
 package br.com.urbana.connect.application.payment;
 
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
-import br.com.urbana.connect.domain.payment.model.AsaasPixCharge;
 import br.com.urbana.connect.domain.payment.model.FreshAcceptanceRequiredException;
+import br.com.urbana.connect.domain.payment.model.HostedCardCheckoutRequest;
 import br.com.urbana.connect.domain.payment.model.JointCharge;
 import br.com.urbana.connect.domain.payment.model.JointChargeCancellationRequiresReviewException;
 import br.com.urbana.connect.domain.payment.model.JointChargeItem;
 import br.com.urbana.connect.domain.payment.model.JointChargeItemDraft;
 import br.com.urbana.connect.domain.payment.model.JointChargeStatus;
+import br.com.urbana.connect.domain.payment.model.PaymentMethod;
 import br.com.urbana.connect.domain.payment.model.PaymentProviderUnavailableException;
 import br.com.urbana.connect.domain.notice.port.out.BriefingLocatorVault;
 import br.com.urbana.connect.domain.payment.model.PixChargeRequest;
@@ -37,7 +38,6 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -52,7 +52,7 @@ import java.util.UUID;
  */
 public class JointChargeService {
     private static final Logger LOGGER = LoggerFactory.getLogger(JointChargeService.class);
-    private static final String PIX = "PIX";
+    private static final int CHECKOUT_EXPIRY_MINUTES = 1440;
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private BriefingLocatorVault locatorVault;
@@ -110,22 +110,23 @@ public class JointChargeService {
         Objects.requireNonNull(conversation, "conversation");
         Objects.requireNonNull(now, "now");
         if (!enabled()) {
-            throw new PaymentProviderUnavailableException("Asaas joint Pix checkout is disabled");
+            throw new PaymentProviderUnavailableException("Asaas joint checkout is disabled");
         }
-        if (!PIX.equals(normalizeMethod(method))) {
-            throw new IllegalArgumentException("only PIX is supported by the joint Asaas checkout");
-        }
+        PaymentMethod paymentMethod = PaymentMethod.from(method);
         String customerId = requireConfigured(properties.getAsaas().getCustomerId(), "customerId");
         requireConfigured(properties.getAsaas().getApiKey(), "apiKey");
 
         List<JointChargeItemDraft> drafts = evidenceDrafts(conversation, termsPresentationIds, now);
         BigDecimal total = total(drafts);
-        String idempotencyKey = idempotencyKey(conversation.contactId(), drafts, total);
+        String idempotencyKey = idempotencyKey(conversation.contactId(), drafts, total, paymentMethod);
 
         JointCharge current = charges.findCurrentByContactId(conversation.contactId()).orElse(null);
         if (current != null) {
             if (current.sameItems(drafts)) {
-                return result(current, Map.of(), true);
+                if (!paymentMethod.matchesProviderBillingType(current.billingType())) {
+                    throw new IllegalStateException("a charge for another payment method already exists");
+                }
+                return existing(current);
             }
             if (current.status() == JointChargeStatus.RELEASED) {
                 throw new IllegalStateException("briefing is already released for this joint charge");
@@ -156,7 +157,7 @@ public class JointChargeService {
 
         String newChargeId = UUID.randomUUID().toString();
         JointCharge pending = JointCharge.pendingCreation(newChargeId, conversation.contactId(),
-                conversation.id(), drafts, tokenHashes, idempotencyKey, now);
+                conversation.id(), drafts, tokenHashes, idempotencyKey, paymentMethod, now);
         try {
             pending = charges.create(pending);
         } catch (DuplicateKeyException race) {
@@ -164,21 +165,25 @@ public class JointChargeService {
                     .orElseThrow(() -> race));
         }
 
-        AsaasPixCharge providerCharge;
+        JointCharge active;
         try {
-            providerCharge = asaas.createPixCharge(new PixChargeRequest(customerId,
-                    pending.expectedAmount(), LocalDate.now(clock).plusDays(1),
-                    pending.providerDescription(), pending.id()));
+            active = switch (paymentMethod) {
+                case PIX -> pending.activate(asaas.createPixCharge(new PixChargeRequest(customerId,
+                        pending.expectedAmount(), LocalDate.now(clock).plusDays(1),
+                        pending.providerDescription(), pending.id())), now);
+                case CREDIT_CARD -> pending.activate(
+                        asaas.createCardCheckout(cardCheckout(customerId, pending)), now);
+            };
         } catch (RuntimeException failure) {
             charges.save(pending.failCreation("PROVIDER_CREATION_FAILED", now));
             if (failure instanceof PaymentProviderUnavailableException unavailable) {
                 throw unavailable;
             }
             throw new PaymentProviderUnavailableException(
-                    "the joint Pix charge could not be created", failure);
+                    "the joint charge could not be created", failure);
         }
 
-        JointCharge active = charges.save(pending.activate(providerCharge, now));
+        active = charges.save(active);
         if (current == null) {
             active = charges.save(active.makeCurrent(now));
         } else {
@@ -197,6 +202,23 @@ public class JointChargeService {
         recordDurableLocators(active, rawTokens, now);
         prepareConversationProjection(active, now);
         return result(active, rawTokens, false);
+    }
+
+    private HostedCardCheckoutRequest cardCheckout(String customerId, JointCharge charge) {
+        String base = briefingBaseUrl();
+        String callback = base.isBlank() ? "http://localhost:3000" : base;
+        List<HostedCardCheckoutRequest.Item> items = charge.items().stream()
+                .map(item -> new HostedCardCheckoutRequest.Item(
+                        limit(item.serviceName(), 30),
+                        limit(item.serviceName() + " — " + item.environmentLabel(), 150),
+                        item.amount(), item.itemId()))
+                .toList();
+        return new HostedCardCheckoutRequest(customerId, items, charge.id(), callback, callback,
+                callback, CHECKOUT_EXPIRY_MINUTES);
+    }
+
+    private static String limit(String value, int length) {
+        return value.substring(0, Math.min(value.length(), length));
     }
 
     private void recordDurableLocators(JointCharge charge, Map<String, String> rawTokens, Instant now) {
@@ -378,21 +400,15 @@ public class JointChargeService {
     }
 
     private static String idempotencyKey(String contactId, List<JointChargeItemDraft> drafts,
-                                         BigDecimal total) {
+                                         BigDecimal total, PaymentMethod method) {
         String evidence = drafts.stream()
                 .sorted(Comparator.comparing(JointChargeItemDraft::contractingUnitId))
                 .map(draft -> draft.contractingUnitId() + "=" + draft.termsPresentationId())
                 .reduce((left, right) -> left + "|" + right)
                 .orElseThrow();
-        return "asaas-joint:" + contactId + ":" + evidence + ":"
+        String key = "asaas-joint:" + contactId + ":" + evidence + ":"
                 + total.setScale(2, RoundingMode.HALF_UP).toPlainString();
-    }
-
-    private static String normalizeMethod(String method) {
-        if (method == null || method.isBlank()) {
-            throw new IllegalArgumentException("payment method must not be blank");
-        }
-        return method.trim().toUpperCase(Locale.ROOT);
+        return method == PaymentMethod.PIX ? key : key + ":" + method.providerBillingType();
     }
 
     private static String requireConfigured(String value, String field) {

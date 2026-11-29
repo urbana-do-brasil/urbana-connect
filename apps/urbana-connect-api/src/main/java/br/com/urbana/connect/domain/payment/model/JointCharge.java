@@ -43,7 +43,6 @@ public record JointCharge(
         Instant releasedAt,
         long version) {
 
-    private static final String PIX = "PIX";
     private static final String PROVIDER = "ASAAS";
     private static final int PROVIDER_DESCRIPTION_LIMIT = 500;
 
@@ -91,6 +90,14 @@ public record JointCharge(
                                               List<JointChargeItemDraft> drafts,
                                               Map<String, String> briefingTokenHashes,
                                               String idempotencyKey, Instant now) {
+        return pendingCreation(id, contactId, conversationId, drafts, briefingTokenHashes,
+                idempotencyKey, PaymentMethod.PIX, now);
+    }
+
+    public static JointCharge pendingCreation(String id, String contactId, String conversationId,
+                                              List<JointChargeItemDraft> drafts,
+                                              Map<String, String> briefingTokenHashes,
+                                              String idempotencyKey, PaymentMethod method, Instant now) {
         Objects.requireNonNull(drafts, "drafts");
         Objects.requireNonNull(briefingTokenHashes, "briefingTokenHashes");
         if (drafts.isEmpty()) {
@@ -101,22 +108,33 @@ public record JointCharge(
                         briefingTokenHashes.get(draft.contractingUnitId())))
                 .toList();
         BigDecimal total = totalOf(items);
-        return new JointCharge(id, PROVIDER, null, contactId, conversationId, items, total, PIX,
+        return new JointCharge(id, PROVIDER, null, contactId, conversationId, items, total,
+                method.providerBillingType(),
                 JointChargeStatus.PENDING_CREATION, false, id, idempotencyKey, null, null, null,
                 null, "PENDING", null, null, false, null, null, now, now, null, 0);
     }
 
     public JointCharge activate(AsaasPixCharge providerCharge, Instant now) {
+        return activate(providerCharge.providerChargeId(), providerCharge.invoiceUrl(),
+                providerCharge.pixPayload(), providerCharge.pixEncodedImage(),
+                providerCharge.pixExpiresAt(), providerCharge.providerStatus(), now);
+    }
+
+    public JointCharge activate(AsaasHostedCheckout checkout, Instant now) {
+        return activate(checkout.checkoutId(), checkout.checkoutUrl(), null, null, null,
+                checkout.providerStatus(), now);
+    }
+
+    private JointCharge activate(String chargeId, String url, String payload, String encodedImage,
+                                 Instant expiresAt, String nextProviderStatus, Instant now) {
         if (status != JointChargeStatus.PENDING_CREATION) {
             throw new IllegalStateException("only a pending joint charge can be activated");
         }
-        Objects.requireNonNull(providerCharge, "providerCharge");
-        return new JointCharge(id, provider, providerCharge.providerChargeId(), contactId,
+        return new JointCharge(id, provider, chargeId, contactId,
                 conversationId, items.stream().map(JointChargeItem::awaitPayment).toList(),
                 expectedAmount, billingType, JointChargeStatus.AWAITING_PAYMENT, current,
-                externalReference, idempotencyKey, providerCharge.invoiceUrl(),
-                providerCharge.pixPayload(), providerCharge.pixEncodedImage(),
-                providerCharge.pixExpiresAt(), providerCharge.providerStatus(), paidAmount, paidAt,
+                externalReference, idempotencyKey, url, payload, encodedImage, expiresAt,
+                nextProviderStatus, paidAmount, paidAt,
                 requiresHumanReview, reviewReason, supersededByChargeId, createdAt, now, releasedAt,
                 version + 1);
     }

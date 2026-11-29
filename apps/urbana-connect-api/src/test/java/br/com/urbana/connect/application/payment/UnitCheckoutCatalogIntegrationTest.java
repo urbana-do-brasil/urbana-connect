@@ -146,9 +146,11 @@ class UnitCheckoutCatalogIntegrationTest {
 
             assertThat(asaas.cardRequests).hasSize(1);
             HostedCardCheckoutRequest request = asaas.cardRequests.getFirst();
-            assertThat(request.value()).isEqualByComparingTo(item.price());
-            assertThat(request.itemName()).isEqualTo(item.name());
-            assertThat(request.description()).contains(item.name(), "sala");
+            assertThat(request.items()).singleElement().satisfies(line -> {
+                assertThat(line.value()).isEqualByComparingTo(item.price());
+                assertThat(line.name()).isEqualTo(item.name());
+                assertThat(line.description()).contains(item.name(), "sala");
+            });
             assertThat(request.externalReference()).isEqualTo(charge.get("chargeId").asText());
             assertThat(request.customerId()).isEqualTo("cus_test_sandbox");
 
