@@ -24,6 +24,8 @@
 
 - Backend: `./gradlew clean test -x jacocoTestReport` → **790 testes, 0 falhas, 0 erros, 0 ignorados** em 130 classes, com MongoDB isolado em Testcontainers.
 - Formulários oficiais: teste de catálogo carrega as quatro fichas e confere a presença de cada imagem copiada.
+- Frontend: **105 testes, 0 falhas**; `typecheck`, `lint` e build de produção passaram.
+- Navegador: **6 cenários de briefing, 0 falhas** no Playwright móvel; o fluxo oficial completo ainda precisa de cenário próprio.
 - Fiscal, consentimento, cobrança conjunta e checkout: suítes direcionadas passaram após a integração.
 
 Nenhuma cobrança real, nota fiscal, mensagem externa ou deploy foi executado.
