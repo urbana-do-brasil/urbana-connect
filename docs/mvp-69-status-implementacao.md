@@ -12,14 +12,18 @@
 - **Dados fiscais:** coleta única por pedido, validação de CPF/CNPJ, tomador reutilizado no Asaas e bloqueio da cobrança sem perfil.
 - **Multiambiente conversacional:** pedido durável com lista numerada, ferramentas para consultar/adicionar/alterar/remover, novo resumo e aceite por item, roteamento entre cobrança unitária e conjunta, Pix ou cartão, uma cobrança ativa e pagamento tardio para revisão humana.
 
+## Decisões aplicadas
+
+- Os dados fiscais, inclusive a classificação PF/PJ, são coletados na página privada de pagamento. O briefing não repete esse bloco; a seção não fiscal “Vamos nos conhecer melhor” permanece para os dois tipos de pessoa.
+- O upload obrigatório das fichas pede fotos e desenho, com as instruções específicas de Reforma e móveis reaproveitados. O backend mantém limites de segurança menores que os 10 arquivos/100 MB do Google Forms.
+- Os links fiscais e de consentimento são opacos, de uso único e expiram; o segundo fator por WhatsApp é uma decisão de segurança/custo que depende da aprovação de modelo Meta e não foi ativado.
+
 ## Pendências para o aceite
 
-- O link privado de dados fiscais não tem segundo fator; quem receber o link pode preencher os dados daquele pedido.
-- Fidelidade fina das fichas: limites de 10 arquivos/100 MB por pergunta, exigência explícita do desenho, tomadas/interruptores de Reforma e móveis reaproveitados ainda não são validados pelo backend.
-- Caminho PF/PJ original não é apresentado no briefing porque os blocos fiscais foram movidos ao checkout; revisar se isso é aceitável na validação com a arquiteta.
-- Aprovação/custo dos modelos de aviso na Meta; envio pago desligado.
+- Aprovação/custo dos modelos de aviso e do eventual segundo fator na Meta; envio pago desligado.
 - Ensaio em homologação com Asaas sandbox, WhatsApp, agenda e acesso da arquiteta.
 - Revisão jurídica dos termos e do consentimento.
+- A arquiteta confirmar os limites de arquivo que a operação aceita.
 
 ## Evidência local
 
