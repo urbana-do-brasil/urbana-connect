@@ -1,6 +1,6 @@
-# Formulários oficiais no briefing — recorte Interiores
+# Formulários oficiais no briefing
 
-Implementação do recorte de formulários oficiais da [spec #69](https://github.com/urbana-do-brasil/urbana-connect/issues/69), começando por **Decor Interiores**.
+Implementação do recorte de formulários oficiais da [spec #69](https://github.com/urbana-do-brasil/urbana-connect/issues/69) para **Interiores, Pintura, Fachada e Reforma**.
 
 ## Escopo entregue
 
@@ -10,7 +10,7 @@ Implementação do recorte de formulários oficiais da [spec #69](https://github
 - O painel da arquiteta mostra as respostas agrupadas por seção, permite marcar **uma pergunta específica** para correção e registra `correctionQuestionIds`.
 - O cliente em `CHANGES_REQUESTED` edita somente as perguntas liberadas. Mudar outra resposta retorna `409 BRIEFING_FIELD_NOT_REQUESTED` com `fields: ["answers.<id>"]`.
 - Uploads oficiais ficam associados à pergunta (`questionId`), aceitam imagem, vídeo e PDF e podem ser substituídos apenas quando a pergunta foi liberada.
-- A ficha de Interiores foi copiada para os recursos da aplicação, com as 82 associações de imagem do manifesto e a capa.
+- As quatro fichas e seus assets foram copiados para os recursos da aplicação. Interiores foi o primeiro caminho coberto por teste de integração; os demais usam o mesmo motor de seções, caminhos e respostas.
 
 ## Decisão de produto aplicada
 
@@ -37,7 +37,6 @@ A versão da ficha é o SHA-256 do JSON. O ID da pergunta não muda quando uma s
 
 ## Lacunas reais
 
-- **Pintura, Fachada e Reforma** continuam fechadas em `BriefingFormPolicy`, como antes. O leitor dos quatro JSONs e o motor de caminhos condicionais já existem e são testados com Fachada, mas faltam copiar os assets de imagem (Pintura, Fachada e Reforma) e validar a ficha com a arquiteta antes de habilitar.
 - O limite de arquivos ainda é o global de 5 fotos e 1 vídeo, não os 10 arquivos por pergunta do formulário original. PDFs têm limite configurável (`BRIEFING_MAX_DOCUMENT_BYTES`, padrão 20 MB), menor que os 100 MB do original.
 - O painel mostra todas as seções da ficha; para os serviços com caminho condicional, ele ainda não esconde seções não percorridas.
 - Os testes Playwright existentes não foram atualizados para preencher as perguntas oficiais e para os novos seletores; não foram executados neste recorte.

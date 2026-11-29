@@ -77,6 +77,20 @@ class BriefingFormCatalogTest {
     }
 
     @Test
+    void loadsAllFourApprovedFormsAndTheirCopiedImages() {
+        for (String service : List.of("DECOR_INTERIORES", "DECOR_PINTURA", "DECOR_FACHADA", "DECOR_REFORMA")) {
+            BriefingFormDefinition form = catalog.formFor(service).orElseThrow();
+            assertThat(form.sections()).isNotEmpty();
+            assertThat(getClass().getResource("/static" + form.theme().coverPath())).isNotNull();
+            assertThat(form.visibleQuestions(Map.of()).stream()
+                    .flatMap(question -> question.options().stream())
+                    .map(BriefingFormDefinition.Option::imagePath)
+                    .filter(java.util.Objects::nonNull))
+                    .allSatisfy(path -> assertThat(getClass().getResource("/static" + path)).isNotNull());
+        }
+    }
+
+    @Test
     void validatesAnswersAgainstTheOfficialQuestionsAndOptions() {
         BriefingFormDefinition form = catalog.formFor("DECOR_INTERIORES").orElseThrow();
 

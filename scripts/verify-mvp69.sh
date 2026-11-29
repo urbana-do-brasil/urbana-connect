@@ -3,6 +3,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 JAVA_HOME="${JAVA_HOME:-$HOME/.sdkman/candidates/java/21.0.12-tem}"
+export DOCKER_HOST="${DOCKER_HOST:-unix://$HOME/.docker/run/docker.sock}"
+export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE="${TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE:-/var/run/docker.sock}"
 
 if [[ ! -x "$JAVA_HOME/bin/java" ]]; then
   echo "Defina JAVA_HOME com um JDK 21 antes de rodar." >&2
