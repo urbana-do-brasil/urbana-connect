@@ -8,10 +8,59 @@ import type {
   ArchitectApi,
   ArchitectBriefing,
   ArchitectDelivery,
+  ArchitectForm,
   ArchitectQueue,
   ArchitectSchedulingQueue,
   CorrectionField,
 } from './architectContracts';
+
+const form = (): ArchitectForm => ({
+  serviceType: 'DECOR_INTERIORES',
+  formKey: 'decor-interiores',
+  version: 'decor-interiores@fixture',
+  title: 'Decor',
+  theme: {
+    font: 'League Spartan',
+    accentColor: '#7e22ba',
+    backgroundColor: '#f2e9f8',
+    coverPath: '/briefing-assets/forms/decor-interiores/capa.png',
+  },
+  sections: [{
+    number: 6,
+    title: 'Conheçendo o estilo',
+    description: null,
+    nextSection: 7,
+    questions: [
+      {
+        id: 's6-q1',
+        number: 1,
+        type: 'MULTIPLE_CHOICE',
+        label: 'Quais destes estilos mais lhe agradam?',
+        description: null,
+        required: true,
+        options: [{
+          label: 'Clássico', imagePath: null, imageWidth: null, imageHeight: null, nextSection: null,
+        }],
+        videoUrl: null,
+        fileSpec: null,
+      },
+      {
+        id: 's6-q2',
+        number: 2,
+        type: 'SINGLE_CHOICE',
+        label: 'Você gosta de mistura de estilos?',
+        description: null,
+        required: true,
+        options: [
+          { label: 'Sim', imagePath: null, imageWidth: null, imageHeight: null, nextSection: null },
+          { label: 'Não', imagePath: null, imageWidth: null, imageHeight: null, nextSection: null },
+        ],
+        videoUrl: null,
+        fileSpec: null,
+      },
+    ],
+  }],
+});
 
 const queue = (): ArchitectQueue => ({
   items: [{
@@ -55,12 +104,14 @@ const briefing = (): ArchitectBriefing => ({
   briefingId: 'briefing-1',
   serviceType: 'DECOR_INTERIORES',
   serviceName: 'Decor Interiores',
+  formVersion: 'decor-interiores@fixture',
   status: 'AWAITING_REVIEW',
   submittedAt: '2026-11-19T12:00:00Z',
   reviewedAt: null,
   reviewedBy: null,
   missingItems: [],
   correctionFields: [],
+  correctionQuestionIds: [],
   revision: 1,
   readyForScheduling: false,
   duplicate: false,
@@ -72,11 +123,17 @@ const briefing = (): ArchitectBriefing => ({
     notes: 'A porta fica à direita da janela.',
     updatedAt: '2026-11-19T12:00:00Z',
   },
+  answers: {
+    's6-q1': ['Clássico', 'Moderno'],
+    's6-q2': ['Sim'],
+  },
+  form: form(),
   attachments: [{
     id: 'file-1',
     kind: 'PHOTO',
     contentType: 'image/jpeg',
     size: 128,
+    questionId: null,
     url: '/api/briefing/architect/briefing-1/files/file-1',
   }],
   requirements: {
@@ -103,6 +160,7 @@ class FakeApi implements ArchitectApi {
     correctionFields: CorrectionField[];
   }> = [];
   readonly files: Array<{ id: string; fileId: string }> = [];
+  readonly reviewQuestions: string[][] = [];
   readonly deliveries: Array<{ id: string; deliveryDate: string }> = [];
 
   async queue(): Promise<ArchitectQueue> {
@@ -122,9 +180,11 @@ class FakeApi implements ArchitectApi {
 
   async review(briefingId: string, decision: 'APPROVED' | 'CHANGES_REQUESTED',
                  missingItems: string[] = [],
-                 correctionFields: CorrectionField[] = []): Promise<ArchitectBriefing> {
+                 correctionFields: CorrectionField[] = [],
+                 correctionQuestionIds: string[] = []): Promise<ArchitectBriefing> {
     if (this.failReview !== null) throw this.failReview;
     this.reviews.push({ id: briefingId, decision, missing: missingItems, correctionFields });
+    this.reviewQuestions.push(correctionQuestionIds);
     this.currentQueue = { items: [], waitingCount: 0 };
     this.currentBriefing = {
       ...this.currentBriefing,
@@ -133,6 +193,7 @@ class FakeApi implements ArchitectApi {
       reviewedBy: 'arch-demo',
       missingItems,
       correctionFields,
+      correctionQuestionIds,
       readyForScheduling: decision === 'APPROVED',
     };
     return this.currentBriefing;
@@ -253,6 +314,36 @@ describe('painel de revisão de briefings', () => {
     expect(screen.getByText('Falta foto da parede oposta.')).toBeVisible();
     expect(screen.getByText(/correções solicitadas/i)).toBeVisible();
     expect(screen.getByText(/campos liberados: fotos, vídeo/i)).toBeVisible();
+  });
+
+  it('mostra as respostas oficiais e libera a correção de um item específico', async () => {
+    const user = userEvent.setup();
+    const api = new FakeApi();
+    render(<ArchitectReviewApp createApi={() => api} initialToken="arch-token" />);
+
+    await user.click(await screen.findByRole('button', { name: /Sala · Decor Interiores/i }));
+
+    const answers = await screen.findByRole('region', { name: /respostas da ficha oficial/i });
+    expect(within(answers).getByText(/quais destes estilos mais lhe agradam/i)).toBeVisible();
+    expect(within(answers).getByText('Clássico · Moderno')).toBeVisible();
+    expect(within(answers).getByText(/você gosta de mistura de estilos/i)).toBeVisible();
+    expect(within(answers).getByText('Sim')).toBeVisible();
+
+    await user.type(screen.getByLabelText(/itens pendentes/i),
+      'Confirme a mistura de estilos escolhida.');
+    const release = within(answers).getAllByRole('checkbox', { name: /liberar correção deste item/i });
+    await user.click(release[1]!);
+    await user.click(screen.getByRole('button', { name: /registrar pendências/i }));
+
+    await waitFor(() => expect(api.reviewQuestions).toEqual([['s6-q2']]));
+    expect(api.reviews).toEqual([{
+      id: 'briefing-1',
+      decision: 'CHANGES_REQUESTED',
+      missing: ['Confirme a mistura de estilos escolhida.'],
+      correctionFields: ['FORM_ANSWERS'],
+    }]);
+    expect(await screen.findByText(/respostas liberadas: você gosta de mistura de estilos/i))
+      .toBeVisible();
   });
 
   it('mostra que nenhum campo foi liberado em uma revisão só com texto', async () => {

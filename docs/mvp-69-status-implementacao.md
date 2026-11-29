@@ -8,10 +8,9 @@ O limite de uso interrompeu os três recortes paralelos antes de eles virarem co
 
 - `#71`/`#72`: a cobrança conjunta passou a aceitar **cartão à vista** além de Pix, com os itens discriminados no Checkout hospedado do Asaas. A confirmação integral continua liberando cada unidade; o fluxo de uma unidade não foi alterado. Testes de serviço e de catálogo do checkout passaram.
 - Documentação e fontes dos quatro briefings e do consentimento para menores foram versionadas, incluindo os JSONs de formulário e os manifestos de imagem.
+- **Formulários oficiais:** o caminho completo de **Decor Interiores** está implementado (ficha dinâmica, respostas por pergunta, uploads por pergunta e revisão por item). Pintura, Fachada e Reforma continuam fechadas; consulte [`briefing-formularios-oficiais.md`](briefing-formularios-oficiais.md).
 
 ## Ainda não integrado
-
-- **Formulários oficiais:** o modelo de leitura das quatro fichas foi iniciado, mas a página dinâmica, o armazenamento das respostas por pergunta e a revisão por item ainda não estão no commit. A página atual continua com o formulário provisório de Interiores.
 - **Consentimento para menores:** o desenho da API e do termo foi iniciado, mas armazenamento, página, configuração e gate de cobrança não foram concluídos. A cobrança ainda não exige esse aceite.
 - **Dados fiscais:** a regra está documentada, mas a etapa de pagamento ainda não coleta nem envia o tomador ao Asaas.
 - **Vários ambientes pelo chat:** a regra está documentada, mas a conversa ainda cria uma unidade por vez. A cobrança conjunta existe pela API e agora aceita cartão.

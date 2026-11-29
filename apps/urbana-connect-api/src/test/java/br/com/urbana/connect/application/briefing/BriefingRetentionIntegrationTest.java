@@ -646,7 +646,9 @@ class BriefingRetentionIntegrationTest {
         if (notes != null) {
             body.append(",\"notes\":\"").append(notes).append("\"");
         }
-        body.append("}");
+        body.append(",\"answers\":")
+                .append(BriefingFormFixtures.requiredAnswersJson(objectMapper, "DECOR_INTERIORES"))
+                .append("}");
         mvc.perform(put(briefingPath(token) + "/api/draft")
                         .cookie(browser)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -659,6 +661,7 @@ class BriefingRetentionIntegrationTest {
         MvcResult result = mvc.perform(multipart(briefingPath(token) + "/api/files")
                         .file(new MockMultipartFile("file", filename, contentType, bytes))
                         .param("kind", kind)
+                        .param("questionId", BriefingFormFixtures.measurementQuestionId())
                         .cookie(browser))
                 .andExpect(status().isCreated())
                 .andReturn();

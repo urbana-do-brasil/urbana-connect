@@ -12,6 +12,7 @@ import org.springframework.data.mongodb.core.query.Update;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 public final class MongoBriefingDraftGateway implements BriefingDraftGateway {
@@ -50,7 +51,8 @@ public final class MongoBriefingDraftGateway implements BriefingDraftGateway {
     @Override
     public Optional<BriefingDraft> updateContent(String id, long expectedVersion, String environmentName,
                                                  BigDecimal widthMeters, BigDecimal lengthMeters,
-                                                 BigDecimal ceilingMeters, String notes, Instant now) {
+                                                 BigDecimal ceilingMeters, String notes,
+                                                 Map<String, List<String>> answers, Instant now) {
         Query query = Query.query(Criteria.where("_id").is(id)
                 .and("status").is(BriefingDraft.DRAFT)
                 .and("version").is(expectedVersion));
@@ -60,6 +62,7 @@ public final class MongoBriefingDraftGateway implements BriefingDraftGateway {
                 .set("lengthMeters", lengthMeters)
                 .set("ceilingMeters", ceilingMeters)
                 .set("notes", notes)
+                .set("answers", answers)
                 .set("updatedAt", now)
                 .inc("version", 1);
         return Optional.ofNullable(template.findAndModify(query, update,
@@ -72,6 +75,7 @@ public final class MongoBriefingDraftGateway implements BriefingDraftGateway {
                                                            String environmentName, BigDecimal widthMeters,
                                                            BigDecimal lengthMeters,
                                                            BigDecimal ceilingMeters, String notes,
+                                                           Map<String, List<String>> answers,
                                                            Instant now) {
         Query query = Query.query(Criteria.where("_id").is(id)
                 .and("status").is(BriefingDraft.CHANGES_REQUESTED)
@@ -82,6 +86,7 @@ public final class MongoBriefingDraftGateway implements BriefingDraftGateway {
                 .set("lengthMeters", lengthMeters)
                 .set("ceilingMeters", ceilingMeters)
                 .set("notes", notes)
+                .set("answers", answers)
                 .set("updatedAt", now)
                 .inc("version", 1);
         return Optional.ofNullable(template.findAndModify(query, update,
@@ -101,6 +106,7 @@ public final class MongoBriefingDraftGateway implements BriefingDraftGateway {
                 .set("reviewedBy", null)
                 .set("missingItems", List.of())
                 .set("correctionFields", List.of())
+                .set("correctionQuestionIds", List.of())
                 .set("updatedAt", now)
                 .inc("version", 1)
                 .inc("revision", 1);
@@ -121,6 +127,7 @@ public final class MongoBriefingDraftGateway implements BriefingDraftGateway {
                 .set("reviewedBy", null)
                 .set("missingItems", List.of())
                 .set("correctionFields", List.of())
+                .set("correctionQuestionIds", List.of())
                 .set("updatedAt", now)
                 .inc("version", 1)
                 .inc("revision", 1);
@@ -132,7 +139,7 @@ public final class MongoBriefingDraftGateway implements BriefingDraftGateway {
     @Override
     public Optional<BriefingDraft> recordReview(String id, String decision, String reviewerId,
                                                 List<String> missingItems, List<String> correctionFields,
-                                                Instant now) {
+                                                List<String> correctionQuestionIds, Instant now) {
         Query query = Query.query(Criteria.where("_id").is(id)
                 .and("status").is(BriefingDraft.AWAITING_REVIEW));
         Update update = new Update()
@@ -142,6 +149,8 @@ public final class MongoBriefingDraftGateway implements BriefingDraftGateway {
                 .set("missingItems", missingItems == null ? List.of() : List.copyOf(missingItems))
                 .set("correctionFields",
                         correctionFields == null ? List.of() : List.copyOf(correctionFields))
+                .set("correctionQuestionIds",
+                        correctionQuestionIds == null ? List.of() : List.copyOf(correctionQuestionIds))
                 .set("updatedAt", now)
                 .inc("version", 1);
         return Optional.ofNullable(template.findAndModify(query, update,
@@ -162,18 +171,21 @@ public final class MongoBriefingDraftGateway implements BriefingDraftGateway {
         document.setConversationId(draft.conversationId());
         document.setContactId(draft.contactId());
         document.setServiceType(draft.serviceType());
+        document.setFormVersion(draft.formVersion());
         document.setArchitectId(draft.architectId());
         document.setEnvironmentName(draft.environmentName());
         document.setWidthMeters(draft.widthMeters());
         document.setLengthMeters(draft.lengthMeters());
         document.setCeilingMeters(draft.ceilingMeters());
         document.setNotes(draft.notes());
+        document.setAnswers(draft.answers());
         document.setStatus(draft.status());
         document.setSubmittedAt(draft.submittedAt());
         document.setReviewedAt(draft.reviewedAt());
         document.setReviewedBy(draft.reviewedBy());
         document.setMissingItems(draft.missingItems());
         document.setCorrectionFields(draft.correctionFields());
+        document.setCorrectionQuestionIds(draft.correctionQuestionIds());
         document.setRevision(draft.revision());
         document.setCreatedAt(draft.createdAt());
         document.setUpdatedAt(draft.updatedAt());
@@ -184,12 +196,16 @@ public final class MongoBriefingDraftGateway implements BriefingDraftGateway {
     private BriefingDraft toDomain(BriefingDraftDocument document) {
         return new BriefingDraft(document.getId(), document.getChargeId(), document.getContractingUnitId(),
                 document.getConversationId(), document.getContactId(), document.getServiceType(),
-                document.getArchitectId(), document.getEnvironmentName(), document.getWidthMeters(),
-                document.getLengthMeters(), document.getCeilingMeters(), document.getNotes(),
+                document.getFormVersion(), document.getArchitectId(), document.getEnvironmentName(),
+                document.getWidthMeters(), document.getLengthMeters(), document.getCeilingMeters(),
+                document.getNotes(),
+                document.getAnswers() == null ? Map.of() : document.getAnswers(),
                 document.getStatus(), document.getSubmittedAt(), document.getReviewedAt(),
                 document.getReviewedBy(),
                 document.getMissingItems() == null ? List.of() : document.getMissingItems(),
                 document.getCorrectionFields() == null ? List.of() : document.getCorrectionFields(),
+                document.getCorrectionQuestionIds() == null ? List.of()
+                        : document.getCorrectionQuestionIds(),
                 document.getRevision(), document.getCreatedAt(), document.getUpdatedAt(),
                 document.getVersion());
     }

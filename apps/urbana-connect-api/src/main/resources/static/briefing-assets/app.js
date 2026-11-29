@@ -26,6 +26,12 @@ const missingList = document.getElementById('missing-list');
 const mediaHint = document.getElementById('media-hint');
 const videoLabel = document.getElementById('video-label');
 const retryButton = document.getElementById('retry');
+const officialForm = document.getElementById('official-form');
+const formCover = document.getElementById('form-cover');
+const formService = document.getElementById('form-service');
+const formTitle = document.getElementById('form-title');
+const formVersion = document.getElementById('form-version');
+const formSections = document.getElementById('form-sections');
 
 const MISSING_LABELS = {
   MEASUREMENTS: 'Informe a largura e o comprimento do ambiente.',
@@ -47,11 +53,18 @@ const CONTENT_FIELDS = {
   notes: 'NOTES',
 };
 
-const CORRECTION_ONLY_FIELDS = new Set(['PHOTOS', 'VIDEO']);
 const CONTENT_CORRECTION_FIELDS = new Set(['ENVIRONMENT_NAME', 'MEASUREMENTS', 'NOTES']);
+const FILE_TYPE_ACCEPT = {
+  imagem: 'image/jpeg,image/png,image/webp',
+  'vídeo': 'video/mp4,video/quicktime,video/webm',
+  PDF: 'application/pdf',
+};
 
 let currentState = null;
+let formDefinition = null;
 let busy = false;
+let saving = false;
+let autosaveTimer = null;
 
 function showError(message) {
   loading.hidden = true;
@@ -78,8 +91,14 @@ function correctionFields() {
   return Array.isArray(fields) ? fields : [];
 }
 
+function correctionQuestionIds() {
+  const ids = currentState?.correctionQuestionIds;
+  return Array.isArray(ids) ? ids : [];
+}
+
 function correctionAvailable() {
-  return currentState?.status === 'CHANGES_REQUESTED' && correctionFields().length > 0;
+  return currentState?.status === 'CHANGES_REQUESTED'
+    && (correctionFields().length > 0 || correctionQuestionIds().length > 0);
 }
 
 function allows(field) {
@@ -89,18 +108,54 @@ function allows(field) {
   return correctionAvailable() && correctionFields().includes(field);
 }
 
+function allowsQuestion(questionId) {
+  if (currentState?.status === 'DRAFT') {
+    return true;
+  }
+  return correctionAvailable()
+    && correctionFields().includes('FORM_ANSWERS')
+    && correctionQuestionIds().includes(questionId);
+}
+
 function canReplace(kind) {
   return correctionAvailable() && allows(kind === 'PHOTO' ? 'PHOTOS' : 'VIDEO');
 }
 
+function canReplaceAttachment(attachment) {
+  if (attachment.questionId) {
+    return allowsQuestion(attachment.questionId);
+  }
+  return canReplace(attachment.kind);
+}
+
+function questionById(questionId) {
+  if (!formDefinition) return null;
+  for (const section of formDefinition.sections) {
+    const found = section.questions.find((question) => question.id === questionId);
+    if (found) return found;
+  }
+  return null;
+}
+
+function missingLabel(code) {
+  if (typeof code === 'string' && code.startsWith('QUESTION:')) {
+    const question = questionById(code.slice('QUESTION:'.length));
+    return question ? `Responda: ${question.label}` : 'Responda a pergunta indicada da ficha.';
+  }
+  return MISSING_LABELS[code] ?? code;
+}
+
 function renderAttachments(attachments) {
   attachmentList.replaceChildren();
-  const counts = { PHOTO: 0, VIDEO: 0 };
+  const counts = { PHOTO: 0, VIDEO: 0, DOCUMENT: 0 };
   attachments.forEach((attachment) => {
     counts[attachment.kind] = (counts[attachment.kind] ?? 0) + 1;
     const item = document.createElement('li');
     const label = document.createElement('span');
-    label.textContent = `${attachment.kind === 'PHOTO' ? 'Foto' : 'Vídeo'} ${counts[attachment.kind]}`;
+    const kindLabel = attachment.kind === 'PHOTO' ? 'Foto'
+      : attachment.kind === 'VIDEO' ? 'Vídeo' : 'PDF';
+    const question = attachment.questionId ? questionById(attachment.questionId) : null;
+    label.textContent = `${kindLabel} ${counts[attachment.kind]}${question ? ` · ${question.label}` : ''}`;
     const actions = document.createElement('div');
     actions.className = 'attachment-actions';
     const link = document.createElement('a');
@@ -109,13 +164,16 @@ function renderAttachments(attachments) {
     link.rel = 'noopener';
     link.textContent = 'Abrir';
     actions.append(link);
-    if (canReplace(attachment.kind)) {
+    if (canReplaceAttachment(attachment)) {
       const input = document.createElement('input');
       input.type = 'file';
       input.hidden = true;
       input.dataset.replaceFileId = attachment.id;
       input.accept = attachment.kind === 'PHOTO'
-        ? 'image/jpeg,image/png,image/webp' : 'video/mp4,video/quicktime,video/webm';
+        ? 'image/jpeg,image/png,image/webp'
+        : attachment.kind === 'VIDEO'
+          ? 'video/mp4,video/quicktime,video/webm'
+          : 'application/pdf';
       input.addEventListener('change', () => {
         const file = input.files?.[0];
         if (file) {
@@ -125,16 +183,69 @@ function renderAttachments(attachments) {
       const replaceButton = document.createElement('button');
       replaceButton.type = 'button';
       replaceButton.className = 'button button-secondary button-small';
-      replaceButton.dataset.replaceKind = attachment.kind === 'PHOTO' ? 'PHOTOS' : 'VIDEO';
+      replaceButton.dataset.replaceFileId = attachment.id;
       replaceButton.textContent = 'Substituir';
-      replaceButton.setAttribute('aria-label',
-        `Substituir ${attachment.kind === 'PHOTO' ? 'foto' : 'vídeo'} ${counts[attachment.kind]}`);
+      replaceButton.setAttribute('aria-label', `Substituir ${kindLabel.toLowerCase()} ${counts[attachment.kind]}`);
       replaceButton.addEventListener('click', () => input.click());
       actions.append(input, replaceButton);
     }
     item.append(label, actions);
     attachmentList.append(item);
   });
+  renderQuestionFiles(attachments);
+}
+
+function renderQuestionFiles(attachments) {
+  if (!formDefinition) return;
+  for (const section of formDefinition.sections) {
+    for (const question of section.questions) {
+      if (question.type !== 'FILE_UPLOAD') continue;
+      const list = formSections.querySelector(`[data-upload-list="${question.id}"]`);
+      if (!list) continue;
+      list.replaceChildren();
+      const files = attachments.filter((attachment) => attachment.questionId === question.id);
+      if (files.length === 0) {
+        const empty = document.createElement('li');
+        empty.className = 'hint';
+        empty.textContent = question.required ? 'Nenhum arquivo enviado ainda.' : 'Nenhum arquivo enviado.';
+        list.append(empty);
+        continue;
+      }
+      files.forEach((attachment) => {
+        const item = document.createElement('li');
+        const link = document.createElement('a');
+        link.href = attachment.url;
+        link.target = '_blank';
+        link.rel = 'noopener';
+        link.textContent = attachment.kind === 'PHOTO' ? 'Foto'
+          : attachment.kind === 'VIDEO' ? 'Vídeo' : 'PDF';
+        item.append(link);
+        if (allowsQuestion(question.id)) {
+          const input = document.createElement('input');
+          input.type = 'file';
+          input.hidden = true;
+          input.accept = attachment.kind === 'PHOTO'
+            ? 'image/jpeg,image/png,image/webp'
+            : attachment.kind === 'VIDEO'
+              ? 'video/mp4,video/quicktime,video/webm'
+              : 'application/pdf';
+          input.addEventListener('change', () => {
+            const file = input.files?.[0];
+            if (file) {
+              void replaceAttachment(attachment.id, file, input);
+            }
+          });
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'button button-secondary button-small';
+          button.textContent = 'Substituir';
+          button.addEventListener('click', () => input.click());
+          item.append(input, button);
+        }
+        list.append(item);
+      });
+    }
+  }
 }
 
 function applyEditing() {
@@ -154,10 +265,20 @@ function applyEditing() {
   videoInput.disabled = !allows('VIDEO');
   uploadPhoto.disabled = !allows('PHOTOS') || busy;
   uploadVideo.disabled = !allows('VIDEO') || busy;
-  for (const button of attachmentList.querySelectorAll('[data-replace-kind]')) {
-    button.disabled = busy || !allows(button.dataset.replaceKind);
+  for (const button of attachmentList.querySelectorAll('[data-replace-file-id]')) {
+    button.disabled = busy;
   }
-  saveButton.disabled = !contentEditable || busy;
+  if (formDefinition) {
+    for (const question of formDefinition.sections.flatMap((section) => section.questions)) {
+      const wrapper = formSections.querySelector(`[data-question-id="${question.id}"]`);
+      if (!wrapper) continue;
+      const allowed = allowsQuestion(question.id);
+      for (const control of wrapper.querySelectorAll('input, textarea, select, button')) {
+        control.disabled = !allowed || (busy && control.dataset.uploadButton === 'true');
+      }
+    }
+  }
+  saveButton.disabled = !(contentEditable || (status === 'DRAFT' && formDefinition)) || busy || saving;
   submitButton.disabled = !(status === 'DRAFT' || correctionAvailable()) || busy;
   saveButton.textContent = correction ? 'Salvar correção' : 'Salvar rascunho';
   submitButton.textContent = correction ? 'Reenviar para revisão' : 'Enviar para revisão';
@@ -165,7 +286,7 @@ function applyEditing() {
   submitTitle.textContent = correction ? 'Reenviar para revisão' : 'Enviar para revisão';
   submitHint.textContent = correction
     ? 'Atualize somente os itens indicados pela arquiteta e reenvie. A unidade volta para a fila de revisão.'
-    : 'Confira as medidas e as fotos antes de enviar. Depois do envio, o briefing fica bloqueado para edição enquanto a arquiteta revisa.';
+    : 'Confira a ficha, as medidas e as fotos antes de enviar. Depois do envio, o briefing fica bloqueado para edição enquanto a arquiteta revisa.';
   mediaHint.textContent = correction
     ? 'Envie apenas os arquivos que a arquiteta pediu. Para trocar um arquivo errado, use Substituir no arquivo correspondente; os demais permanecem guardados.'
     : 'Envie pelo menos uma foto do ambiente. O vídeo é opcional neste primeiro envio.';
@@ -174,14 +295,14 @@ function applyEditing() {
 
 function renderReview(state) {
   const status = state.status ?? 'DRAFT';
-  const missingItems = Array.isArray(state.missingItems) ? state.missingItems : [];
+  const missing = Array.isArray(state.missingItems) ? state.missingItems : [];
   document.body.dataset.briefingStatus = status;
   reviewBanner.hidden = status === 'DRAFT';
-  missingList.hidden = missingItems.length === 0;
+  missingList.hidden = missing.length === 0;
   missingList.replaceChildren();
-  missingItems.forEach((code) => {
+  missing.forEach((code) => {
     const item = document.createElement('li');
-    item.textContent = MISSING_LABELS[code] ?? code;
+    item.textContent = missingLabel(code);
     missingList.append(item);
   });
   if (status === 'DRAFT') {
@@ -204,11 +325,20 @@ function renderReview(state) {
 function render(state) {
   currentState = state;
   const draft = state.draft ?? {};
-  form.elements.environmentName.value = draft.environmentName ?? '';
+  if (document.activeElement !== form.elements.environmentName) {
+    form.elements.environmentName.value = draft.environmentName ?? '';
+  }
   form.elements.widthMeters.value = draft.widthMeters ?? '';
   form.elements.lengthMeters.value = draft.lengthMeters ?? '';
   form.elements.ceilingMeters.value = draft.ceilingMeters ?? '';
-  form.elements.notes.value = draft.notes ?? '';
+  if (document.activeElement !== form.elements.notes) {
+    form.elements.notes.value = draft.notes ?? '';
+  }
+  if (formDefinition) {
+    renderOfficialForm();
+    applyFormValues(state.answers ?? {});
+    applyVisibility();
+  }
   renderAttachments(state.attachments ?? []);
   renderReview(state);
   applyEditing();
@@ -224,25 +354,342 @@ function render(state) {
   }
 }
 
+function renderOfficialForm() {
+  officialForm.hidden = false;
+  formService.textContent = formDefinition.title;
+  formTitle.textContent = `Ficha oficial · ${currentState?.serviceName ?? formDefinition.title}`;
+  formVersion.textContent = `Versão ${formDefinition.version}`;
+  if (formDefinition.theme.coverPath) {
+    formCover.onerror = () => {
+      formCover.hidden = true;
+    };
+    formCover.src = formDefinition.theme.coverPath;
+    formCover.alt = `Capa ${formDefinition.title}`;
+    formCover.hidden = false;
+  }
+  if (formSections.dataset.renderedVersion === formDefinition.version) {
+    return;
+  }
+  formSections.replaceChildren();
+  for (const section of formDefinition.sections) {
+    const card = document.createElement('section');
+    card.className = 'card form-section';
+    card.dataset.sectionNumber = String(section.number);
+    const heading = document.createElement('h2');
+    heading.textContent = section.title;
+    card.append(heading);
+    if (section.description) {
+      const description = document.createElement('p');
+      description.className = 'form-section__description';
+      description.textContent = section.description;
+      card.append(description);
+    }
+    for (const question of section.questions) {
+      card.append(buildQuestion(question));
+    }
+    formSections.append(card);
+  }
+  formSections.dataset.renderedVersion = formDefinition.version;
+  formSections.addEventListener('input', scheduleSave);
+  formSections.addEventListener('change', (event) => {
+    if (event.target instanceof HTMLInputElement && event.target.type === 'radio') {
+      applyVisibility();
+    }
+    scheduleSave();
+  });
+}
+
+function buildQuestion(question) {
+  const wrapper = document.createElement('fieldset');
+  wrapper.className = 'form-question';
+  wrapper.dataset.questionId = question.id;
+  const legend = document.createElement('legend');
+  legend.className = 'form-question__legend';
+  legend.textContent = question.label;
+  if (question.required) {
+    const required = document.createElement('span');
+    required.className = 'form-required';
+    required.textContent = ' *';
+    required.setAttribute('aria-label', 'obrigatória');
+    legend.append(required);
+  }
+  wrapper.append(legend);
+  if (question.description) {
+    const description = document.createElement('p');
+    description.className = 'form-question__description';
+    description.textContent = question.description;
+    wrapper.append(description);
+  }
+  switch (question.type) {
+    case 'SHORT_TEXT':
+      wrapper.append(buildTextInput(question, 'input'));
+      break;
+    case 'PARAGRAPH':
+      wrapper.append(buildTextInput(question, 'textarea'));
+      break;
+    case 'SINGLE_CHOICE':
+    case 'RATING':
+      wrapper.append(buildOptions(question, false));
+      break;
+    case 'MULTIPLE_CHOICE':
+      wrapper.append(buildOptions(question, true));
+      break;
+    case 'FILE_UPLOAD':
+      wrapper.append(buildUpload(question));
+      break;
+    case 'VIDEO_GUIDANCE':
+      wrapper.append(buildGuidance(question));
+      break;
+    default:
+      break;
+  }
+  return wrapper;
+}
+
+function buildTextInput(question, tag) {
+  const control = document.createElement(tag);
+  control.name = question.id;
+  control.id = `answer-${question.id}`;
+  control.className = 'form-text';
+  if (tag === 'textarea') {
+    control.rows = 4;
+    control.maxLength = 4000;
+  } else {
+    control.type = 'text';
+    control.maxLength = 4000;
+    control.autocomplete = 'off';
+  }
+  const label = document.createElement('label');
+  label.className = 'sr-only';
+  label.htmlFor = control.id;
+  label.textContent = question.label;
+  const container = document.createElement('div');
+  container.append(label, control);
+  return container;
+}
+
+function buildOptions(question, multiple) {
+  const container = document.createElement('div');
+  container.className = question.type === 'RATING' ? 'form-options form-options--rating' : 'form-options';
+  for (const option of question.options) {
+    const label = document.createElement('label');
+    label.className = 'form-option';
+    const input = document.createElement('input');
+    input.type = multiple ? 'checkbox' : 'radio';
+    input.name = question.id;
+    input.value = option.label;
+    label.append(input);
+    const text = document.createElement('span');
+    text.className = 'form-option__label';
+    text.textContent = question.type === 'RATING' ? `${option.label} ★` : option.label;
+    label.append(text);
+    if (option.imagePath) {
+      const image = document.createElement('img');
+      image.className = 'form-option__image';
+      image.src = option.imagePath;
+      image.alt = '';
+      image.loading = 'lazy';
+      if (option.imageWidth && option.imageHeight) {
+        image.width = option.imageWidth;
+        image.height = option.imageHeight;
+      }
+      label.append(image);
+    }
+    container.append(label);
+  }
+  return container;
+}
+
+function buildUpload(question) {
+  const container = document.createElement('div');
+  container.className = 'form-upload';
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.multiple = true;
+  input.id = `upload-${question.id}`;
+  input.dataset.uploadQuestion = question.id;
+  input.accept = (question.fileSpec?.types ?? [])
+    .map((type) => FILE_TYPE_ACCEPT[type] ?? '')
+    .filter(Boolean)
+    .join(',');
+  const label = document.createElement('label');
+  label.className = 'field';
+  const caption = document.createElement('span');
+  caption.textContent = question.fileSpec
+    ? `Arquivos (até ${question.fileSpec.maxFiles}, ${question.fileSpec.maxMegabytes} MB cada)`
+    : 'Arquivos';
+  label.append(caption, input);
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'button';
+  button.dataset.uploadButton = 'true';
+  button.textContent = 'Enviar arquivos';
+  button.addEventListener('click', () => void uploadQuestionFiles(question, input, button));
+  const list = document.createElement('ul');
+  list.className = 'attachments';
+  list.dataset.uploadList = question.id;
+  container.append(label, button, list);
+  return container;
+}
+
+function buildGuidance(question) {
+  const paragraph = document.createElement('p');
+  paragraph.className = 'form-guidance';
+  if (question.videoUrl) {
+    const link = document.createElement('a');
+    link.href = question.videoUrl;
+    link.target = '_blank';
+    link.rel = 'noopener';
+    link.textContent = 'Veja o vídeo de orientação no YouTube ▶️';
+    paragraph.append(link);
+  } else {
+    paragraph.textContent = question.label;
+  }
+  return paragraph;
+}
+
+function currentAnswerValue(question) {
+  const wrapper = formSections.querySelector(`[data-question-id="${question.id}"]`);
+  if (!wrapper) {
+    return currentState?.answers?.[question.id] ?? [];
+  }
+  if (question.type === 'SINGLE_CHOICE' || question.type === 'RATING') {
+    const selected = wrapper.querySelector('input[type="radio"]:checked');
+    return selected ? [selected.value] : [];
+  }
+  if (question.type === 'MULTIPLE_CHOICE') {
+    return [...wrapper.querySelectorAll('input[type="checkbox"]:checked')]
+      .map((input) => input.value);
+  }
+  const control = wrapper.querySelector('input, textarea');
+  return control?.value?.trim() ? [control.value.trim()] : [];
+}
+
+function visibleSections() {
+  if (!formDefinition) return [];
+  const byNumber = new Map(formDefinition.sections.map((section) => [section.number, section]));
+  const visited = new Set();
+  const visible = [];
+  let current = formDefinition.sections[0]?.number ?? null;
+  while (current !== null && byNumber.has(current) && !visited.has(current)) {
+    visited.add(current);
+    const section = byNumber.get(current);
+    visible.push(section);
+    let next = null;
+    for (const question of section.questions) {
+      if (question.type !== 'SINGLE_CHOICE') continue;
+      const value = currentAnswerValue(question)[0];
+      const option = question.options.find((candidate) => candidate.label === value
+        && candidate.nextSection !== null);
+      if (option) {
+        next = option.nextSection;
+        break;
+      }
+    }
+    current = next ?? section.nextSection;
+  }
+  return visible;
+}
+
+function applyVisibility() {
+  if (!formDefinition) return;
+  const visible = new Set(visibleSections().map((section) => section.number));
+  for (const card of formSections.querySelectorAll('[data-section-number]')) {
+    card.hidden = !visible.has(Number(card.dataset.sectionNumber));
+  }
+}
+
+function applyFormValues(answers) {
+  if (!formDefinition) return;
+  for (const question of formDefinition.sections.flatMap((section) => section.questions)) {
+    const wrapper = formSections.querySelector(`[data-question-id="${question.id}"]`);
+    if (!wrapper) continue;
+    const values = answers[question.id] ?? [];
+    if (question.type === 'SHORT_TEXT' || question.type === 'PARAGRAPH') {
+      const control = wrapper.querySelector('input, textarea');
+      if (control && document.activeElement !== control) {
+        control.value = values[0] ?? '';
+      }
+      continue;
+    }
+    if (question.type === 'SINGLE_CHOICE' || question.type === 'RATING'
+      || question.type === 'MULTIPLE_CHOICE') {
+      for (const input of wrapper.querySelectorAll('input[type="radio"], input[type="checkbox"]')) {
+        input.checked = values.includes(input.value);
+      }
+    }
+  }
+}
+
+function collectAnswers() {
+  const answers = {};
+  if (!formDefinition) return answers;
+  for (const section of visibleSections()) {
+    for (const question of section.questions) {
+      const wrapper = formSections.querySelector(`[data-question-id="${question.id}"]`);
+      if (!wrapper) continue;
+      if (question.type === 'SHORT_TEXT' || question.type === 'PARAGRAPH') {
+        const control = wrapper.querySelector('input, textarea');
+        const value = control?.value?.trim();
+        if (value) answers[question.id] = [value];
+        continue;
+      }
+      if (question.type === 'SINGLE_CHOICE' || question.type === 'RATING') {
+        const selected = wrapper.querySelector('input[type="radio"]:checked');
+        if (selected) answers[question.id] = [selected.value];
+        continue;
+      }
+      if (question.type === 'MULTIPLE_CHOICE') {
+        const selected = [...wrapper.querySelectorAll('input[type="checkbox"]:checked')]
+          .map((input) => input.value);
+        if (selected.length > 0) answers[question.id] = selected;
+      }
+    }
+  }
+  return answers;
+}
+
+function scheduleSave() {
+  clearTimeout(autosaveTimer);
+  autosaveTimer = setTimeout(() => void saveDraft(true), 700);
+}
+
 async function load() {
   try {
-    const response = await fetch(`${apiBase}/session`, {
+    const sessionResponse = await fetch(`${apiBase}/session`, {
       credentials: 'same-origin',
       cache: 'no-store',
     });
-    if (response.status === 401) {
+    if (sessionResponse.status === 401) {
       window.location.reload();
       return;
     }
-    if (response.status === 423) {
+    if (sessionResponse.status === 423) {
       showError('O briefing está bloqueado até a confirmação integral do pagamento.');
       return;
     }
-    if (!response.ok) {
+    if (!sessionResponse.ok) {
       showError('Não foi possível carregar o briefing agora.');
       return;
     }
-    render(await response.json());
+    const formResponse = await fetch(`${apiBase}/form`, {
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
+    if (formResponse.status === 401) {
+      window.location.reload();
+      return;
+    }
+    if (formResponse.ok) {
+      const candidate = await formResponse.json();
+      formDefinition = candidate && Array.isArray(candidate.sections) ? candidate : null;
+    } else if (formResponse.status === 409) {
+      formDefinition = null;
+    } else {
+      showError('Não foi possível carregar a ficha oficial do serviço.');
+      return;
+    }
+    render(await sessionResponse.json());
   } catch {
     showError('Não foi possível conectar. Verifique sua internet e tente novamente.');
   }
@@ -259,11 +706,12 @@ async function refresh() {
   render(await response.json());
 }
 
-form.addEventListener('submit', async (event) => {
-  event.preventDefault();
-  busy = true;
+async function saveDraft(silent) {
+  if (saving || busy) return;
+  clearTimeout(autosaveTimer);
+  saving = true;
   applyEditing();
-  setStatus(saveStatus, 'Salvando…');
+  if (!silent) setStatus(saveStatus, 'Salvando…');
   try {
     const response = await fetch(`${apiBase}/draft`, {
       method: 'PUT',
@@ -276,6 +724,7 @@ form.addEventListener('submit', async (event) => {
         lengthMeters: numberOrNull(form.elements.lengthMeters.value),
         ceilingMeters: numberOrNull(form.elements.ceilingMeters.value),
         notes: form.elements.notes.value,
+        answers: collectAnswers(),
       }),
     });
     if (response.status === 401) {
@@ -298,14 +747,21 @@ form.addEventListener('submit', async (event) => {
       return;
     }
     render(await response.json());
-    setStatus(saveStatus, currentState?.status === 'CHANGES_REQUESTED'
-      ? 'Correção salva.' : 'Rascunho salvo.');
+    if (!silent) {
+      setStatus(saveStatus, currentState?.status === 'CHANGES_REQUESTED'
+        ? 'Correção salva.' : 'Rascunho salvo.');
+    }
   } catch {
     setStatus(saveStatus, 'Não foi possível salvar agora. Tente novamente.', true);
   } finally {
-    busy = false;
+    saving = false;
     applyEditing();
   }
+}
+
+form.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  await saveDraft(false);
 });
 
 async function upload(kind) {
@@ -349,6 +805,74 @@ async function upload(kind) {
     input.value = '';
     await refresh();
     setStatus(uploadStatus, kind === 'PHOTO' ? 'Foto enviada.' : 'Vídeo enviado.');
+  } catch {
+    setStatus(uploadStatus, 'Não foi possível enviar agora. Tente novamente.', true);
+  } finally {
+    busy = false;
+    applyEditing();
+  }
+}
+
+function kindForFile(file) {
+  if (file.type.startsWith('image/')) return 'PHOTO';
+  if (file.type.startsWith('video/')) return 'VIDEO';
+  if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) return 'DOCUMENT';
+  return null;
+}
+
+async function uploadQuestionFiles(question, input) {
+  const files = Array.from(input.files ?? []);
+  if (files.length === 0) {
+    setStatus(uploadStatus, 'Escolha ao menos um arquivo.', true);
+    return;
+  }
+  busy = true;
+  applyEditing();
+  setStatus(uploadStatus, 'Enviando arquivos da ficha…');
+  try {
+    for (const file of files) {
+      const kind = kindForFile(file);
+      if (!kind) {
+        setStatus(uploadStatus, 'Envie imagem, vídeo ou PDF.', true);
+        return;
+      }
+      const body = new FormData();
+      body.append('file', file);
+      const params = new URLSearchParams({ kind, questionId: question.id });
+      const response = await fetch(`${apiBase}/files?${params.toString()}`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        body,
+      });
+      if (response.status === 401) {
+        window.location.reload();
+        return;
+      }
+      if (response.status === 409) {
+        const error = await response.json().catch(() => ({}));
+        await refresh();
+        setStatus(uploadStatus, error.error === 'BRIEFING_FIELD_NOT_REQUESTED'
+          ? 'A arquiteta não liberou esta pergunta para correção.'
+          : 'Este briefing não está mais disponível para edição.', true);
+        return;
+      }
+      if (response.status === 413) {
+        setStatus(uploadStatus, 'O arquivo é maior do que o limite permitido.', true);
+        return;
+      }
+      if (response.status === 415) {
+        setStatus(uploadStatus, 'O tipo do arquivo não é aceito nesta pergunta.', true);
+        return;
+      }
+      if (!response.ok) {
+        setStatus(uploadStatus, 'Não foi possível enviar o arquivo. Tente novamente.', true);
+        return;
+      }
+    }
+    input.value = '';
+    await refresh();
+    setStatus(uploadStatus, 'Arquivo da ficha enviado.');
   } catch {
     setStatus(uploadStatus, 'Não foi possível enviar agora. Tente novamente.', true);
   } finally {
@@ -428,7 +952,7 @@ submitButton.addEventListener('click', async () => {
     const body = await response.json().catch(() => ({}));
     if (response.status === 409 && body.error === 'BRIEFING_INCOMPLETE') {
       const missing = Array.isArray(body.missingItems) ? body.missingItems : [];
-      setStatus(submitStatus, missing.map((code) => MISSING_LABELS[code] ?? code).join(' '), true);
+      setStatus(submitStatus, missing.map((code) => missingLabel(code)).join(' '), true);
       return;
     }
     if (response.status === 409 && body.error === 'BRIEFING_CORRECTION_NOT_AVAILABLE') {

@@ -7,6 +7,7 @@ import br.com.urbana.connect.application.payment.BriefingPageService;
 import br.com.urbana.connect.domain.briefing.model.BriefingAttachment;
 import br.com.urbana.connect.domain.briefing.model.BriefingAttachmentKind;
 import br.com.urbana.connect.domain.briefing.model.BriefingDraft;
+import br.com.urbana.connect.domain.briefing.model.BriefingFormDefinition;
 import br.com.urbana.connect.domain.briefing.model.BriefingFormRequirements;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.CacheControl;
@@ -28,6 +29,7 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Customer boundary for the locator page. Every content and file operation
@@ -72,6 +74,14 @@ public class BriefingCustomerController {
         return ok(StateResponse.from(token, service.state(subject)));
     }
 
+    @GetMapping("/briefing/{token}/api/form")
+    public ResponseEntity<BriefingFormDefinition> form(
+            @PathVariable String token,
+            @CookieValue(value = BriefingCookies.NAME, required = false) String browser) {
+        BriefingPageService.BriefingAccess subject = access.requireSession(token, browser);
+        return ok(service.form(subject));
+    }
+
     @PutMapping("/briefing/{token}/api/draft")
     public ResponseEntity<StateResponse> save(
             @PathVariable String token,
@@ -83,7 +93,7 @@ public class BriefingCustomerController {
         }
         BriefingDraftService.StateView state = service.save(subject, new BriefingDraftService.DraftContent(
                 request.environmentName(), request.widthMeters(), request.lengthMeters(),
-                request.ceilingMeters(), request.notes()));
+                request.ceilingMeters(), request.notes(), request.answers()));
         return ok(StateResponse.from(token, state));
     }
 
@@ -100,17 +110,21 @@ public class BriefingCustomerController {
             @PathVariable String token,
             @CookieValue(value = BriefingCookies.NAME, required = false) String browser,
             @RequestParam("kind") BriefingAttachmentKind kind,
+            @RequestParam(value = "questionId", required = false) String questionId,
             @RequestParam("file") MultipartFile file) throws IOException {
         BriefingPageService.BriefingAccess subject = access.requireSession(token, browser);
         if (file == null) {
             throw br.com.urbana.connect.application.briefing.BriefingException.unsupportedFileType();
         }
-        long limit = kind == BriefingAttachmentKind.PHOTO
-                ? properties.getMaxPhotoBytes() : properties.getMaxVideoBytes();
+        long limit = switch (kind) {
+            case PHOTO -> properties.getMaxPhotoBytes();
+            case VIDEO -> properties.getMaxVideoBytes();
+            case DOCUMENT -> properties.getMaxDocumentBytes();
+        };
         if (file.getSize() > limit) {
             throw br.com.urbana.connect.application.briefing.BriefingException.fileTooLarge();
         }
-        BriefingAttachment attachment = service.upload(subject, kind, file.getBytes());
+        BriefingAttachment attachment = service.upload(subject, kind, questionId, file.getBytes());
         return ResponseEntity.status(HttpStatus.CREATED)
                 .cacheControl(CacheControl.noStore())
                 .body(AttachmentResponse.from(token, attachment));
@@ -143,7 +157,7 @@ public class BriefingCustomerController {
         return BriefingFileResponses.privateFile(file);
     }
 
-    private static ResponseEntity<StateResponse> ok(StateResponse response) {
+    private static <T> ResponseEntity<T> ok(T response) {
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .header("X-Content-Type-Options", "nosniff")
@@ -155,23 +169,27 @@ public class BriefingCustomerController {
     }
 
     public record DraftRequest(String environmentName, BigDecimal widthMeters, BigDecimal lengthMeters,
-                               BigDecimal ceilingMeters, String notes) {
+                               BigDecimal ceilingMeters, String notes,
+                               Map<String, List<String>> answers) {
     }
 
     public record StateResponse(String briefingId, String serviceType, String serviceName,
-                                String status, Instant submittedAt, Instant reviewedAt,
-                                List<String> missingItems, List<String> correctionFields, long revision,
-                                boolean readyForScheduling,
-                                DraftResponse draft, List<AttachmentResponse> attachments,
+                                String formVersion, String status, Instant submittedAt,
+                                Instant reviewedAt, List<String> missingItems,
+                                List<String> correctionFields, List<String> correctionQuestionIds,
+                                long revision, boolean readyForScheduling,
+                                DraftResponse draft, Map<String, List<String>> answers,
+                                List<AttachmentResponse> attachments,
                                 RequirementsResponse requirements) {
         static StateResponse from(String token, BriefingDraftService.StateView view) {
             BriefingDraft draft = view.draft();
-            return new StateResponse(draft.id(), draft.serviceType(), view.serviceName(), draft.status(),
-                    draft.submittedAt(), draft.reviewedAt(), draft.missingItems(),
-                    draft.correctionFields(), draft.revision(),
-                    draft.isReadyForScheduling(),
+            return new StateResponse(draft.id(), draft.serviceType(), view.serviceName(),
+                    draft.formVersion(), draft.status(), draft.submittedAt(), draft.reviewedAt(),
+                    draft.missingItems(), draft.correctionFields(), draft.correctionQuestionIds(),
+                    draft.revision(), draft.isReadyForScheduling(),
                     new DraftResponse(draft.environmentName(), draft.widthMeters(), draft.lengthMeters(),
                             draft.ceilingMeters(), draft.notes(), draft.updatedAt()),
+                    draft.answers(),
                     view.attachments().stream().map(attachment -> AttachmentResponse.from(token, attachment))
                             .toList(),
                     RequirementsResponse.from(view.requirements()));
@@ -183,10 +201,11 @@ public class BriefingCustomerController {
     }
 
     public record AttachmentResponse(String id, BriefingAttachmentKind kind, String contentType, long size,
-                                     String url) {
+                                     String questionId, String url) {
         static AttachmentResponse from(String token, BriefingAttachment attachment) {
             return new AttachmentResponse(attachment.id(), attachment.kind(), attachment.contentType(),
-                    attachment.sizeBytes(), "/briefing/" + token + "/api/files/" + attachment.id());
+                    attachment.sizeBytes(), attachment.questionId(),
+                    "/briefing/" + token + "/api/files/" + attachment.id());
         }
     }
 

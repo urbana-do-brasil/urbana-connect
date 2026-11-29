@@ -24,6 +24,7 @@ describe("poc-chat container contract", () => {
     expect(template).toContain("human/messages|ownership/urba|payment-proof/approve");
     expect(template).toContain("location /api/operator/");
     expect(template).toContain("location /api/briefing/architect/");
+    expect(template).toContain("location /briefing-assets/");
     expect(template).toContain("location /briefing/");
     expect(template).toMatch(/location\s+\/api\/\s*\{\s*return\s+404;/s);
     expect(template).toContain("# No other API route is proxied by default.");

@@ -9,6 +9,7 @@ import {
   type ArchitectQueueItem,
   type ArchitectSchedulingItem,
   type ArchitectSchedulingQueue,
+  type ArchitectFormQuestion,
   type CorrectionField,
   type ReviewDecision,
 } from './architectContracts';
@@ -37,6 +38,7 @@ export default function ArchitectReviewApp({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [missingText, setMissingText] = useState('');
   const [correctionFields, setCorrectionFields] = useState<CorrectionField[]>([]);
+  const [correctionQuestions, setCorrectionQuestions] = useState<string[]>([]);
   const [deliveryDate, setDeliveryDate] = useState(todayDate);
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -95,6 +97,7 @@ export default function ArchitectReviewApp({
     setNotice(null);
     setError(null);
     setCorrectionFields([]);
+    setCorrectionQuestions([]);
     try {
       setBriefing(await api.view(briefingId));
     } catch (failure) {
@@ -155,18 +158,23 @@ export default function ArchitectReviewApp({
         setError('Liste ao menos um item pendente antes de registrar.');
         return;
       }
-      if (correctionFields.length === 0) {
+      if (correctionFields.length === 0 && correctionQuestions.length === 0) {
         setError('Selecione ao menos um item editável para a correção.');
         return;
       }
-      releasedFields = correctionFields;
+      releasedFields = correctionQuestions.length > 0 && !correctionFields.includes('FORM_ANSWERS')
+        ? [...correctionFields, 'FORM_ANSWERS']
+        : correctionFields;
     }
+    const releasedQuestions = decision === 'CHANGES_REQUESTED' ? correctionQuestions : [];
     setBusy(decision);
     try {
-      const result = await api.review(briefing.briefingId, decision, missingItems, releasedFields);
+      const result = await api.review(briefing.briefingId, decision, missingItems,
+        releasedFields, releasedQuestions);
       setBriefing(result);
       setMissingText('');
       setCorrectionFields([]);
+      setCorrectionQuestions([]);
       setNotice(decision === 'APPROVED'
         ? 'Materiais aprovados. A unidade saiu da fila de revisão.'
         : 'Pendências registradas. A unidade saiu da fila até a correção.');
@@ -368,6 +376,49 @@ export default function ArchitectReviewApp({
                 <div><dt>Observações</dt><dd>{briefing.draft.notes ?? 'Sem observações.'}</dd></div>
               </dl>
 
+              <section className="briefing-answers" aria-label="Respostas da ficha oficial">
+                <h3>Respostas da ficha oficial</h3>
+                <p className="hint">
+                  {briefing.formVersion ?? 'Ficha anterior à versão com respostas por pergunta.'}
+                </p>
+                {(briefing.form?.sections ?? []).map((section) => {
+                  const rows = section.questions.filter((question) => question.type !== 'VIDEO_GUIDANCE'
+                    && (question.type === 'FILE_UPLOAD'
+                      || question.required
+                      || (briefing.answers[question.id]?.length ?? 0) > 0));
+                  if (rows.length === 0) return null;
+                  return (
+                    <div key={section.number} className="briefing-answers__section">
+                      <h4>{section.title}</h4>
+                      <dl>
+                        {rows.map((question) => (
+                          <div key={question.id} className="briefing-answers__item">
+                            <dt>{question.label}{question.required ? ' *' : ''}</dt>
+                            <dd>{answerText(briefing, question)}</dd>
+                            {briefing.status === 'AWAITING_REVIEW' ? (
+                              <label className="briefing-review__field">
+                                <input
+                                  type="checkbox"
+                                  checked={correctionQuestions.includes(question.id)}
+                                  disabled={busy !== null}
+                                  onChange={(event) => {
+                                    setCorrectionQuestions((current) => event.target.checked
+                                      ? [...current, question.id]
+                                      : current.filter((id) => id !== question.id));
+                                    if (error !== null) setError(null);
+                                  }}
+                                />
+                                Liberar correção deste item
+                              </label>
+                            ) : null}
+                          </div>
+                        ))}
+                      </dl>
+                    </div>
+                  );
+                })}
+              </section>
+
               <section className="briefing-files" aria-label="Arquivos do briefing">
                 <h3>Arquivos privados</h3>
                 {briefing.attachments.length === 0 ? (
@@ -378,7 +429,7 @@ export default function ArchitectReviewApp({
                       <li key={attachment.id}>
                         <button type="button" className="operator-secondary"
                           onClick={() => void openFile(attachment.id)} disabled={busy !== null}>
-                          Abrir {attachment.kind === 'PHOTO' ? 'foto' : 'vídeo'} {index + 1}
+                          Abrir {fileLabel(attachment.kind)} {index + 1}
                         </button>
                       </li>
                     ))}
@@ -403,7 +454,8 @@ export default function ArchitectReviewApp({
                   <fieldset className="briefing-review__fields" disabled={busy !== null}>
                     <legend>Itens que o cliente pode corrigir</legend>
                     <p className="hint">
-                      Somente os itens marcados ficam editáveis. O restante do briefing e os
+                      Marque respostas específicas na ficha acima ou use os campos gerais abaixo.
+                      Somente os itens marcados ficam editáveis; o restante do briefing e os
                       arquivos já enviados permanecem bloqueados.
                     </p>
                     {CORRECTION_FIELD_OPTIONS.map((option) => (
@@ -435,14 +487,23 @@ export default function ArchitectReviewApp({
                       <ul>
                         {briefing.missingItems.map((item) => <li key={item}>{item}</li>)}
                       </ul>
-                      {briefing.correctionFields.length === 0 ? (
-                        <p>Nenhum campo foi liberado para correção.</p>
-                      ) : (
-                        <p>
-                          Campos liberados: {briefing.correctionFields
-                            .map((field) => correctionFieldLabel(field)).join(', ')}.
-                        </p>
-                      )}
+                      {briefing.correctionFields.length === 0
+                        && briefing.correctionQuestionIds.length === 0 ? (
+                          <p>Nenhum campo foi liberado para correção.</p>
+                        ) : (
+                          <>
+                            <p>
+                              Campos liberados: {briefing.correctionFields
+                                .map((field) => correctionFieldLabel(field)).join(', ')}.
+                            </p>
+                            {briefing.correctionQuestionIds.length > 0 ? (
+                              <p>
+                                Respostas liberadas: {briefing.correctionQuestionIds
+                                  .map((id) => questionLabel(briefing, id)).join('; ')}.
+                              </p>
+                            ) : null}
+                          </>
+                        )}
                     </>
                   ) : (
                     <>
@@ -553,6 +614,37 @@ function todayDate(): string {
 
 function measure(value: number | null): string {
   return value === null ? 'Não informado' : `${value} m`;
+}
+
+function answerText(briefing: ArchitectBriefing, question: ArchitectFormQuestion): string {
+  if (question.type === 'FILE_UPLOAD') {
+    const files = briefing.attachments.filter((attachment) => attachment.questionId === question.id);
+    if (files.length === 0) {
+      return question.required ? 'Sem arquivo enviado.' : 'Opcional, sem arquivo.';
+    }
+    return files.map((file) => fileLabel(file.kind)).join(', ');
+  }
+  const values = briefing.answers[question.id] ?? [];
+  return values.length === 0 ? 'Sem resposta.' : values.join(' · ');
+}
+
+function fileLabel(kind: 'PHOTO' | 'VIDEO' | 'DOCUMENT'): string {
+  switch (kind) {
+    case 'PHOTO':
+      return 'foto';
+    case 'VIDEO':
+      return 'vídeo';
+    default:
+      return 'PDF';
+  }
+}
+
+function questionLabel(briefing: ArchitectBriefing, questionId: string): string {
+  for (const section of briefing.form?.sections ?? []) {
+    const question = section.questions.find((candidate) => candidate.id === questionId);
+    if (question !== undefined) return question.label;
+  }
+  return questionId;
 }
 
 function queryBriefingId(): string | null {

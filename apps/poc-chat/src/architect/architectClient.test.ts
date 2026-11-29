@@ -21,12 +21,14 @@ const briefing: ArchitectBriefing = {
   briefingId: 'briefing-1',
   serviceType: 'DECOR_INTERIORES',
   serviceName: 'Decor Interiores',
+  formVersion: 'decor-interiores@fixture',
   status: 'AWAITING_REVIEW',
   submittedAt: '2026-11-19T12:00:00Z',
   reviewedAt: null,
   reviewedBy: null,
   missingItems: [],
   correctionFields: [],
+  correctionQuestionIds: [],
   revision: 1,
   readyForScheduling: false,
   duplicate: false,
@@ -37,6 +39,20 @@ const briefing: ArchitectBriefing = {
     ceilingMeters: null,
     notes: null,
     updatedAt: '2026-11-19T12:00:00Z',
+  },
+  answers: {},
+  form: {
+    serviceType: 'DECOR_INTERIORES',
+    formKey: 'decor-interiores',
+    version: 'decor-interiores@fixture',
+    title: 'Decor',
+    theme: {
+      font: 'League Spartan',
+      accentColor: '#7e22ba',
+      backgroundColor: '#f2e9f8',
+      coverPath: null,
+    },
+    sections: [],
   },
   attachments: [],
   requirements: {
@@ -82,6 +98,8 @@ describe('cliente de revisão da arquiteta', () => {
     await client.review('briefing-1', 'APPROVED');
     await client.review('briefing-1', 'CHANGES_REQUESTED', ['Falta foto da parede oposta.'],
       ['PHOTOS', 'VIDEO']);
+    await client.review('briefing-1', 'CHANGES_REQUESTED', ['Confirme o estilo.'],
+      ['FORM_ANSWERS'], ['s6-q2']);
 
     expect(bodies).toEqual([
       { decision: 'APPROVED', missingItems: [], correctionFields: [] },
@@ -89,6 +107,12 @@ describe('cliente de revisão da arquiteta', () => {
         decision: 'CHANGES_REQUESTED',
         missingItems: ['Falta foto da parede oposta.'],
         correctionFields: ['PHOTOS', 'VIDEO'],
+      },
+      {
+        decision: 'CHANGES_REQUESTED',
+        missingItems: ['Confirme o estilo.'],
+        correctionFields: ['FORM_ANSWERS'],
+        correctionQuestionIds: ['s6-q2'],
       },
     ]);
   });

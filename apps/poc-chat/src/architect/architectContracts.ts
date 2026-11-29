@@ -1,6 +1,12 @@
 export type BriefingStatus = 'DRAFT' | 'AWAITING_REVIEW' | 'APPROVED' | 'CHANGES_REQUESTED';
 
-export type CorrectionField = 'ENVIRONMENT_NAME' | 'MEASUREMENTS' | 'NOTES' | 'PHOTOS' | 'VIDEO';
+export type CorrectionField =
+  | 'ENVIRONMENT_NAME'
+  | 'MEASUREMENTS'
+  | 'NOTES'
+  | 'PHOTOS'
+  | 'VIDEO'
+  | 'FORM_ANSWERS';
 
 export const CORRECTION_FIELD_OPTIONS: ReadonlyArray<{
   value: CorrectionField;
@@ -14,7 +20,63 @@ export const CORRECTION_FIELD_OPTIONS: ReadonlyArray<{
 ];
 
 export function correctionFieldLabel(field: CorrectionField): string {
-  return CORRECTION_FIELD_OPTIONS.find((option) => option.value === field)?.label ?? field;
+  return CORRECTION_FIELD_OPTIONS.find((option) => option.value === field)?.label
+    ?? (field === 'FORM_ANSWERS' ? 'Respostas da ficha oficial' : field);
+}
+
+export type ArchitectQuestionType =
+  | 'SHORT_TEXT'
+  | 'PARAGRAPH'
+  | 'SINGLE_CHOICE'
+  | 'MULTIPLE_CHOICE'
+  | 'RATING'
+  | 'FILE_UPLOAD'
+  | 'VIDEO_GUIDANCE';
+
+export interface ArchitectFormOption {
+  label: string;
+  imagePath: string | null;
+  imageWidth: number | null;
+  imageHeight: number | null;
+  nextSection: number | null;
+}
+
+export interface ArchitectFormQuestion {
+  id: string;
+  number: number;
+  type: ArchitectQuestionType;
+  label: string;
+  description: string | null;
+  required: boolean;
+  options: ArchitectFormOption[];
+  videoUrl: string | null;
+  fileSpec: {
+    maxFiles: number;
+    maxMegabytes: number;
+    types: string[];
+  } | null;
+}
+
+export interface ArchitectFormSection {
+  number: number;
+  title: string;
+  description: string | null;
+  questions: ArchitectFormQuestion[];
+  nextSection: number | null;
+}
+
+export interface ArchitectForm {
+  serviceType: string;
+  formKey: string;
+  version: string;
+  title: string;
+  theme: {
+    font: string;
+    accentColor: string;
+    backgroundColor: string;
+    coverPath: string | null;
+  };
+  sections: ArchitectFormSection[];
 }
 
 export interface ArchitectQueueItem {
@@ -35,9 +97,10 @@ export interface ArchitectQueue {
 
 export interface ArchitectAttachment {
   id: string;
-  kind: 'PHOTO' | 'VIDEO';
+  kind: 'PHOTO' | 'VIDEO' | 'DOCUMENT';
   contentType: string;
   size: number;
+  questionId: string | null;
   url: string;
 }
 
@@ -45,12 +108,14 @@ export interface ArchitectBriefing {
   briefingId: string;
   serviceType: string;
   serviceName: string;
+  formVersion: string | null;
   status: BriefingStatus;
   submittedAt: string | null;
   reviewedAt: string | null;
   reviewedBy: string | null;
   missingItems: string[];
   correctionFields: CorrectionField[];
+  correctionQuestionIds: string[];
   revision: number;
   readyForScheduling: boolean;
   duplicate: boolean;
@@ -65,6 +130,8 @@ export interface ArchitectBriefing {
     notes: string | null;
     updatedAt: string | null;
   };
+  answers: Record<string, string[]>;
+  form: ArchitectForm;
   attachments: ArchitectAttachment[];
   requirements: {
     minPhotos: number;
@@ -118,7 +185,8 @@ export interface ArchitectApi {
   schedulingQueue(): Promise<ArchitectSchedulingQueue>;
   view(briefingId: string): Promise<ArchitectBriefing>;
   review(briefingId: string, decision: ReviewDecision, missingItems?: string[],
-         correctionFields?: CorrectionField[]): Promise<ArchitectBriefing>;
+         correctionFields?: CorrectionField[],
+         correctionQuestionIds?: string[]): Promise<ArchitectBriefing>;
   recordDelivery(briefingId: string, deliveryDate: string): Promise<ArchitectDelivery>;
   file(briefingId: string, fileId: string): Promise<Blob>;
 }

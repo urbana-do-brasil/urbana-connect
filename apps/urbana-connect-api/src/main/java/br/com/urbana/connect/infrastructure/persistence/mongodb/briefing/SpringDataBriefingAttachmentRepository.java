@@ -10,4 +10,6 @@ public interface SpringDataBriefingAttachmentRepository
     java.util.Optional<BriefingAttachmentDocument> findByIdAndBriefingId(String id, String briefingId);
 
     long countByBriefingIdAndKind(String briefingId, BriefingAttachmentKind kind);
+
+    long countByBriefingIdAndQuestionId(String briefingId, String questionId);
 }

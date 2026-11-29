@@ -8,6 +8,7 @@ import br.com.urbana.connect.domain.briefing.model.BriefingArchitectPrincipal;
 import br.com.urbana.connect.domain.briefing.model.BriefingAttachment;
 import br.com.urbana.connect.domain.briefing.model.BriefingAttachmentKind;
 import br.com.urbana.connect.domain.briefing.model.BriefingDraft;
+import br.com.urbana.connect.domain.briefing.model.BriefingFormDefinition;
 import br.com.urbana.connect.domain.briefing.model.BriefingFormRequirements;
 import br.com.urbana.connect.domain.briefing.model.BriefingRetention;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -25,6 +26,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Separate architect identity surface. It never accepts the customer browser
@@ -97,7 +99,8 @@ public class BriefingArchitectController {
             throw BriefingException.invalidReview("review body is required");
         }
         BriefingDraftService.ReviewResult result = service.review(principal, briefingId,
-                request.decision(), request.missingItems(), request.correctionFields());
+                request.decision(), request.missingItems(), request.correctionFields(),
+                request.correctionQuestionIds());
         return ok(StateResponse.from(briefingId, result.state(), result.duplicate(),
                 retentionService.findForBriefing(briefingId).orElse(null)));
     }
@@ -138,7 +141,7 @@ public class BriefingArchitectController {
     }
 
     public record ReviewRequest(String decision, List<String> missingItems,
-                                List<String> correctionFields) {
+                                List<String> correctionFields, List<String> correctionQuestionIds) {
     }
 
     public record DeliveryRequest(String deliveryDate) {
@@ -155,20 +158,26 @@ public class BriefingArchitectController {
         }
     }
 
-    public record StateResponse(String briefingId, String serviceType, String serviceName, String status,
+    public record StateResponse(String briefingId, String serviceType, String serviceName,
+                                String formVersion, String status,
                                 Instant submittedAt, Instant reviewedAt, String reviewedBy,
-                                List<String> missingItems, List<String> correctionFields, long revision,
+                                List<String> missingItems, List<String> correctionFields,
+                                List<String> correctionQuestionIds, long revision,
                                 boolean readyForScheduling, boolean duplicate, DraftResponse draft,
+                                Map<String, List<String>> answers, BriefingFormDefinition form,
                                 List<AttachmentResponse> attachments, RequirementsResponse requirements,
                                 String deliveryDate, String supportEndsOn, String retentionStatus) {
         static StateResponse from(String briefingId, BriefingDraftService.StateView view,
                                   boolean duplicate, BriefingRetention retention) {
             BriefingDraft draft = view.draft();
-            return new StateResponse(briefingId, draft.serviceType(), view.serviceName(), draft.status(),
-                    draft.submittedAt(), draft.reviewedAt(), draft.reviewedBy(), draft.missingItems(),
-                    draft.correctionFields(), draft.revision(), draft.isReadyForScheduling(), duplicate,
+            return new StateResponse(briefingId, draft.serviceType(), view.serviceName(),
+                    draft.formVersion(), draft.status(), draft.submittedAt(), draft.reviewedAt(),
+                    draft.reviewedBy(), draft.missingItems(), draft.correctionFields(),
+                    draft.correctionQuestionIds(), draft.revision(), draft.isReadyForScheduling(),
+                    duplicate,
                     new DraftResponse(draft.environmentName(), draft.widthMeters(), draft.lengthMeters(),
                             draft.ceilingMeters(), draft.notes(), draft.updatedAt()),
+                    draft.answers(), view.form(),
                     view.attachments().stream().map(attachment -> AttachmentResponse.from(briefingId, attachment))
                             .toList(),
                     RequirementsResponse.from(view.requirements()),
@@ -185,10 +194,11 @@ public class BriefingArchitectController {
     }
 
     public record AttachmentResponse(String id, BriefingAttachmentKind kind, String contentType, long size,
-                                     String url) {
+                                     String questionId, String url) {
         static AttachmentResponse from(String briefingId, BriefingAttachment attachment) {
             return new AttachmentResponse(attachment.id(), attachment.kind(), attachment.contentType(),
-                    attachment.sizeBytes(), "/api/briefing/architect/" + briefingId + "/files/" + attachment.id());
+                    attachment.sizeBytes(), attachment.questionId(),
+                    "/api/briefing/architect/" + briefingId + "/files/" + attachment.id());
         }
     }
 

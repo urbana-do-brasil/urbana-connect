@@ -13,7 +13,9 @@ public enum BriefingCorrectionField {
     MEASUREMENTS,
     NOTES,
     PHOTOS,
-    VIDEO;
+    VIDEO,
+    /** One or more official-form questions, listed in correctionQuestionIds. */
+    FORM_ANSWERS;
 
     public static Optional<BriefingCorrectionField> parse(String value) {
         if (value == null || value.isBlank()) {

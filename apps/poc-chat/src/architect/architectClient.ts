@@ -55,12 +55,17 @@ export class ArchitectClient implements ArchitectApi {
 
   async review(briefingId: string, decision: ReviewDecision,
                missingItems: string[] = [],
-               correctionFields: CorrectionField[] = []): Promise<ArchitectBriefing> {
+               correctionFields: CorrectionField[] = [],
+               correctionQuestionIds: string[] = []): Promise<ArchitectBriefing> {
+    const body: Record<string, unknown> = { decision, missingItems, correctionFields };
+    if (correctionQuestionIds.length > 0) {
+      body.correctionQuestionIds = correctionQuestionIds;
+    }
     const value = await this.request(
       `/api/briefing/architect/${encodeURIComponent(briefingId)}/review`,
       {
         method: 'POST',
-        body: JSON.stringify({ decision, missingItems, correctionFields }),
+        body: JSON.stringify(body),
       },
     );
     if (!isRecord(value) || !isRecord(value.draft)) {

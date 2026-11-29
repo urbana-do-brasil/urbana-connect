@@ -16,6 +16,8 @@ public interface BriefingAttachmentGateway {
 
     long countByBriefingIdAndKind(String briefingId, String kind);
 
+    long countByBriefingIdAndQuestionId(String briefingId, String questionId);
+
     /**
      * Conditional in-place replacement of one attachment slot. The update
      * only succeeds when the identifier, briefing, version and current storage

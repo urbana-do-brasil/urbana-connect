@@ -13,11 +13,15 @@ const contentTypes = new Map([
   ['.html', 'text/html; charset=utf-8'],
   ['.css', 'text/css; charset=utf-8'],
   ['.js', 'text/javascript; charset=utf-8'],
+  ['.png', 'image/png'],
+  ['.jpg', 'image/jpeg'],
+  ['.jpeg', 'image/jpeg'],
+  ['.webp', 'image/webp'],
 ]);
 
 function safeAssetPath(pathname) {
   const relative = normalize(pathname.slice('/briefing-assets/'.length));
-  if (relative.startsWith('..') || relative.includes('\0') || relative.includes('/')) {
+  if (relative.startsWith('..') || relative.includes('\0')) {
     return null;
   }
   return join(root, relative);

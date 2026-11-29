@@ -83,6 +83,11 @@ public class BriefingConfiguration {
         return new LocalBriefingFileStorage(properties.getStorageDir());
     }
 
+    @Bean
+    public BriefingFormCatalog briefingFormCatalog() {
+        return new BriefingFormCatalog();
+    }
+
     /**
      * The briefing must verify the real WhatsApp sender even when the Hermes
      * POC switch is off. When Hermes is on, its configuration owns this bean;
@@ -111,13 +116,14 @@ public class BriefingConfiguration {
                                                      BriefingRetentionGateway retentions,
                                                      BriefingFileStorage storage,
                                                      CommercialPolicyService catalog,
+                                                     BriefingFormCatalog forms,
                                                      BriefingProperties properties,
                                                      ObjectProvider<BriefingReviewNotifier> notifier,
                                                      ObjectProvider<BriefingCorrectionNotifier> correctionNotifier,
                                                      ObjectProvider<OperationalNoticeService> operationalNotices,
                                                      Clock clock) {
         BriefingDraftService service = new BriefingDraftService(drafts, attachments, retentions, storage, catalog,
-                properties, Optional.ofNullable(notifier.getIfAvailable()),
+                forms, properties, Optional.ofNullable(notifier.getIfAvailable()),
                 Optional.ofNullable(correctionNotifier.getIfAvailable()), clock);
         operationalNotices.ifAvailable(service::setOperationalNotices);
         return service;

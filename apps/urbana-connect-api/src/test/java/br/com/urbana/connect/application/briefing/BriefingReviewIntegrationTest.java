@@ -492,6 +492,18 @@ class BriefingReviewIntegrationTest {
                 List.of("NOT_A_FIELD"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value("INVALID_REVIEW"));
+        reviewWithQuestions(briefingId, "CHANGES_REQUESTED", List.of("Estilo"),
+                List.of("FORM_ANSWERS"), List.of())
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("INVALID_REVIEW"));
+        reviewWithQuestions(briefingId, "CHANGES_REQUESTED", List.of("Estilo"),
+                List.of("FORM_ANSWERS"), List.of("s99-q1"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("INVALID_REVIEW"));
+        reviewWithQuestions(briefingId, "APPROVED", List.of(),
+                List.of(), List.of("s6-q2"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("INVALID_REVIEW"));
 
         mvc.perform(get("/api/briefing/architect/" + briefingId)
                         .header("Authorization", "Bearer " + ARCHITECT_TOKEN))
@@ -997,6 +1009,200 @@ class BriefingReviewIntegrationTest {
         assertThat(storedFileCount()).isEqualTo(storedBefore);
     }
 
+    @Test
+    void officialFormAnswersAreSavedPerQuestionAndShownToTheAssignedArchitect() throws Exception {
+        String token = "official-form-token";
+        releasedCharge("poc:ana", "unit-official-form", token);
+        Cookie browser = verifiedBrowser(token);
+
+        mvc.perform(get(briefingPath(token) + "/api/form").cookie(browser))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.formKey").value("decor-interiores"))
+                .andExpect(jsonPath("$.sections[0].number").value(1))
+                .andExpect(jsonPath("$.sections[1].number").value(3))
+                .andExpect(jsonPath("$.sections[0].questions").isEmpty())
+                .andExpect(jsonPath("$.sections[1].questions[0].id").value("s3-q1"))
+                .andExpect(jsonPath("$.sections[5].questions[0].options[0].imagePath")
+                        .value(containsString("/briefing-assets/forms/decor-interiores/")))
+                .andExpect(jsonPath("$.sections[5].questions[0].options[0].imageWidth").value(260))
+                .andExpect(jsonPath("$.theme.coverPath")
+                        .value("/briefing-assets/forms/decor-interiores/capa.png"));
+
+        saveDraft(token, browser, "Sala", 3.5, 4.2, "Porta à direita.");
+        upload(token, browser, "PHOTO", "sala.jpg", "image/jpeg", jpeg());
+        mvc.perform(get(briefingPath(token) + "/api/session").cookie(browser))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$['answers']['s3-q1'][0]").value("Ela / Dela (Feminino)"))
+                .andExpect(jsonPath("$['answers']['s6-q1'][0]").value("Clássico"))
+                .andExpect(jsonPath("$.formVersion", containsString("decor-interiores@")))
+                .andExpect(jsonPath("$.attachments[0].questionId").value("s5-q7"));
+
+        String briefingId = submit(token, browser)
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString()
+                .transform(this::briefingId);
+
+        mvc.perform(get("/api/briefing/architect/" + briefingId)
+                        .header("Authorization", "Bearer " + ARCHITECT_TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$['answers']['s3-q1'][0]").value("Ela / Dela (Feminino)"))
+                .andExpect(jsonPath("$.form.formKey").value("decor-interiores"))
+                .andExpect(jsonPath("$.form.sections[3].questions[0].label")
+                        .value("Quais destes estilos mais lhe agradam?"))
+                .andExpect(jsonPath("$.attachments[0].questionId").value("s5-q7"));
+    }
+
+    @Test
+    void officialFormImagesAreServedFromTheApplicationWithoutCustomerSession() throws Exception {
+        mvc.perform(get("/briefing-assets/forms/decor-interiores/capa.png"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType("image/png"));
+        mvc.perform(get("/briefing-assets/forms/decor-interiores/e7238786ed241884.png"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType("image/png"));
+    }
+
+    @Test
+    void submissionRequiresEveryVisibleOfficialAnswer() throws Exception {
+        String token = "official-incomplete-token";
+        releasedCharge("poc:ana", "unit-official-incomplete", token);
+        Cookie browser = verifiedBrowser(token);
+
+        // Legacy content is complete, but the official ficha is empty.
+        mvc.perform(put(briefingPath(token) + "/api/draft")
+                        .cookie(browser)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"environmentName":"Sala","widthMeters":3,"lengthMeters":4}
+                                """))
+                .andExpect(status().isOk());
+        // A legacy photo satisfies the old PHOTOS requirement but is not an
+        // answer to the official measurement upload.
+        mvc.perform(multipart(briefingPath(token) + "/api/files")
+                        .file(new MockMultipartFile("file", "sala.jpg", "image/jpeg", jpeg()))
+                        .param("kind", "PHOTO")
+                        .cookie(browser))
+                .andExpect(status().isCreated());
+
+        submit(token, browser)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("BRIEFING_INCOMPLETE"))
+                .andExpect(jsonPath("$.missingItems", hasItem("QUESTION:s3-q1")))
+                .andExpect(jsonPath("$.missingItems", hasItem("QUESTION:s5-q7")))
+                .andExpect(jsonPath("$.missingItems", not(hasItem("PHOTOS"))));
+        assertThat(internalEmails()).isEmpty();
+    }
+
+    @Test
+    void architectReleasesOneOfficialQuestionAndCustomerCorrectsOnlyThatAnswer() throws Exception {
+        String token = "official-correction-token";
+        releasedCharge("poc:ana", "unit-official-correction", token);
+        Cookie browser = verifiedBrowser(token);
+        saveDraft(token, browser, "Sala", 3.5, 4.2, null);
+        upload(token, browser, "PHOTO", "sala.jpg", "image/jpeg", jpeg());
+        String briefingId = submit(token, browser)
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString()
+                .transform(this::briefingId);
+
+        reviewWithQuestions(briefingId, "CHANGES_REQUESTED",
+                List.of("Confirme se gosta de mistura de estilos."),
+                List.of("FORM_ANSWERS"), List.of("s6-q2"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.correctionQuestionIds[0]").value("s6-q2"))
+                .andExpect(jsonPath("$.correctionFields[0]").value("FORM_ANSWERS"));
+
+        Map<String, List<String>> changed = new java.util.LinkedHashMap<>(
+                BriefingFormFixtures.requiredAnswers("DECOR_INTERIORES"));
+        changed.put("s6-q2", List.of("Não"));
+        changed.put("s9-q1", List.of("Mobiliário fechado"));
+        mvc.perform(put(briefingPath(token) + "/api/draft")
+                        .cookie(browser)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "environmentName", "Sala", "widthMeters", 3.5,
+                                "lengthMeters", 4.2, "answers", changed))))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("BRIEFING_FIELD_NOT_REQUESTED"))
+                .andExpect(jsonPath("$.fields[0]").value("answers.s9-q1"));
+
+        changed.remove("s9-q1");
+        mvc.perform(put(briefingPath(token) + "/api/draft")
+                        .cookie(browser)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "environmentName", "Sala", "widthMeters", 3.5,
+                                "lengthMeters", 4.2, "answers", changed))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$['answers']['s6-q2'][0]").value("Não"))
+                .andExpect(jsonPath("$['answers']['s9-q1'][0]").value("Mobiliário aberto"));
+
+        submit(token, browser)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("AWAITING_REVIEW"))
+                .andExpect(jsonPath("$.revision").value(2))
+                .andExpect(jsonPath("$.correctionQuestionIds").isEmpty());
+
+        mvc.perform(get("/api/briefing/architect/" + briefingId)
+                        .header("Authorization", "Bearer " + ARCHITECT_TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$['answers']['s6-q2'][0]").value("Não"))
+                .andExpect(jsonPath("$.revision").value(2));
+    }
+
+    @Test
+    void officialUploadQuestionAcceptsPdfAndKeepsItsQuestionScope() throws Exception {
+        String token = "official-pdf-token";
+        releasedCharge("poc:ana", "unit-official-pdf", token);
+        Cookie browser = verifiedBrowser(token);
+        saveDraft(token, browser, "Sala", 3.5, 4.2, null);
+
+        JsonNode document = upload(token, browser, "DOCUMENT", "planta.pdf",
+                "application/pdf", pdf());
+        assertThat(document.get("kind").asText()).isEqualTo("DOCUMENT");
+        assertThat(document.get("contentType").asText()).isEqualTo("application/pdf");
+        assertThat(document.get("questionId").asText()).isEqualTo("s5-q7");
+        upload(token, browser, "PHOTO", "sala.jpg", "image/jpeg", jpeg());
+
+        submit(token, browser).andExpect(status().isOk());
+
+        mvc.perform(get(briefingPath(token) + "/api/files/" + document.get("id").asText())
+                        .cookie(browser))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType("application/pdf"));
+    }
+
+    @Test
+    void correctingOneUploadQuestionDoesNotReleaseAnotherUpload() throws Exception {
+        String token = "official-upload-correction-token";
+        releasedCharge("poc:ana", "unit-official-upload-correction", token);
+        Cookie browser = verifiedBrowser(token);
+        saveDraft(token, browser, "Sala", 3.5, 4.2, null);
+        upload(token, browser, "PHOTO", "sala.jpg", "image/jpeg", jpeg());
+        String briefingId = submit(token, browser)
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString()
+                .transform(this::briefingId);
+
+        reviewWithQuestions(briefingId, "CHANGES_REQUESTED",
+                List.of("Atualize a planta com as medidas."),
+                List.of("FORM_ANSWERS"), List.of("s5-q7"))
+                .andExpect(status().isOk());
+
+        uploadAs(token, browser, "DOCUMENT", "s5-q7", "planta.pdf", "application/pdf", pdf())
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.questionId").value("s5-q7"));
+
+        uploadAs(token, browser, "PHOTO", "s5-q5", "referencia.jpg", "image/jpeg", jpeg())
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("BRIEFING_FIELD_NOT_REQUESTED"))
+                .andExpect(jsonPath("$.fields[0]").value("answers.s5-q5"));
+
+        submit(token, browser)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.revision").value(2));
+    }
+
     private ResultActions submit(String token, Cookie browser) throws Exception {
         return mvc.perform(post(briefingPath(token) + "/api/submission").cookie(browser));
     }
@@ -1022,6 +1228,20 @@ class BriefingReviewIntegrationTest {
         String body = objectMapper.writeValueAsString(Map.of(
                 "decision", decision, "missingItems", missingItems,
                 "correctionFields", correctionFields));
+        return mvc.perform(post("/api/briefing/architect/" + briefingId + "/review")
+                .header("Authorization", "Bearer " + ARCHITECT_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body));
+    }
+
+    private ResultActions reviewWithQuestions(String briefingId, String decision,
+                                              List<String> missingItems,
+                                              List<String> correctionFields,
+                                              List<String> correctionQuestionIds) throws Exception {
+        String body = objectMapper.writeValueAsString(Map.of(
+                "decision", decision, "missingItems", missingItems,
+                "correctionFields", correctionFields,
+                "correctionQuestionIds", correctionQuestionIds));
         return mvc.perform(post("/api/briefing/architect/" + briefingId + "/review")
                 .header("Authorization", "Bearer " + ARCHITECT_TOKEN)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -1058,7 +1278,9 @@ class BriefingReviewIntegrationTest {
         if (notes != null) {
             body.append(",\"notes\":\"").append(notes).append("\"");
         }
-        body.append("}");
+        body.append(",\"answers\":")
+                .append(BriefingFormFixtures.requiredAnswersJson(objectMapper, "DECOR_INTERIORES"))
+                .append("}");
         return mvc.perform(put(briefingPath(token) + "/api/draft")
                 .cookie(browser)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -1142,10 +1364,20 @@ class BriefingReviewIntegrationTest {
         MvcResult result = mvc.perform(multipart(briefingPath(token) + "/api/files")
                         .file(new MockMultipartFile("file", filename, contentType, bytes))
                         .param("kind", kind)
+                        .param("questionId", BriefingFormFixtures.measurementQuestionId())
                         .cookie(browser))
                 .andExpect(status().isCreated())
                 .andReturn();
         return objectMapper.readTree(result.getResponse().getContentAsString());
+    }
+
+    private ResultActions uploadAs(String token, Cookie browser, String kind, String questionId,
+                                   String filename, String contentType, byte[] bytes) throws Exception {
+        return mvc.perform(multipart(briefingPath(token) + "/api/files")
+                .file(new MockMultipartFile("file", filename, contentType, bytes))
+                .param("kind", kind)
+                .param("questionId", questionId)
+                .cookie(browser));
     }
 
     private JointCharge jointReleased(String firstToken, String secondToken) {
@@ -1189,6 +1421,11 @@ class BriefingReviewIntegrationTest {
     private static byte[] jpeg() {
         return new byte[]{(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0x00, 0x10, 'J', 'F', 'I',
                 'F', 0x00, 0x01};
+    }
+
+    private static byte[] pdf() {
+        return "%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n"
+                .getBytes(StandardCharsets.US_ASCII);
     }
 
     private static byte[] mp4() {

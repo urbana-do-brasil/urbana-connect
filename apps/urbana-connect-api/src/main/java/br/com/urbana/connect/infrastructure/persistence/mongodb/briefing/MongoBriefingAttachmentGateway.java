@@ -48,6 +48,11 @@ public final class MongoBriefingAttachmentGateway implements BriefingAttachmentG
     }
 
     @Override
+    public long countByBriefingIdAndQuestionId(String briefingId, String questionId) {
+        return repository.countByBriefingIdAndQuestionId(briefingId, questionId);
+    }
+
+    @Override
     public Optional<BriefingAttachment> replace(String id, long expectedVersion,
                                                 String expectedStorageKey,
                                                 BriefingAttachment replacement) {
@@ -83,6 +88,7 @@ public final class MongoBriefingAttachmentGateway implements BriefingAttachmentG
         document.setId(attachment.id());
         document.setBriefingId(attachment.briefingId());
         document.setKind(attachment.kind());
+        document.setQuestionId(attachment.questionId());
         document.setStorageKey(attachment.storageKey());
         document.setContentType(attachment.contentType());
         document.setSizeBytes(attachment.sizeBytes());
@@ -95,7 +101,7 @@ public final class MongoBriefingAttachmentGateway implements BriefingAttachmentG
     private BriefingAttachment toDomain(BriefingAttachmentDocument document) {
         return new BriefingAttachment(document.getId(), document.getBriefingId(), document.getKind(),
                 document.getStorageKey(), document.getContentType(), document.getSizeBytes(),
-                document.getCreatedAt(), document.getVersion(),
+                document.getCreatedAt(), document.getVersion(), document.getQuestionId(),
                 document.getSupersededStorageKeys() == null ? List.of()
                         : document.getSupersededStorageKeys());
     }

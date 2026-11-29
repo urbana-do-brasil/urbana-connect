@@ -28,7 +28,7 @@
     <header class="page-heading">
       <p class="eyebrow">Pagamento confirmado</p>
       <h1>Briefing privado</h1>
-      <p class="lead">Olá! Conte os detalhes do ambiente e salve aos poucos.
+      <p class="lead">Olá! Preencha a ficha oficial do serviço e salve aos poucos.
         Você pode voltar por este mesmo link neste navegador.</p>
     </header>
 
@@ -37,6 +37,16 @@
       <p class="review-state" id="review-state" role="status"></p>
       <ul class="missing-list" id="missing-list" aria-label="Itens pendentes" hidden></ul>
       <p class="hint" id="review-hint"></p>
+    </section>
+
+    <section id="official-form" hidden aria-label="Ficha oficial do serviço">
+      <img class="form-cover" id="form-cover" alt="" hidden>
+      <div class="card form-heading-card">
+        <p class="eyebrow" id="form-service"></p>
+        <h2 id="form-title"></h2>
+        <p class="hint" id="form-version"></p>
+      </div>
+      <div id="form-sections"></div>
     </section>
 
     <section class="card">
@@ -72,7 +82,7 @@
                     placeholder="Conte o que você sonha para o espaço, o que já existe e o que não pode mudar."></textarea>
         </label>
 
-        <button type="submit" class="button">Salvar rascunho</button>
+        <button type="submit" class="button">Salvar respostas</button>
         <p class="status" id="save-status" role="status"></p>
       </form>
     </section>
@@ -103,7 +113,7 @@
 
     <section class="card" id="submit-section">
       <h2 id="submit-title">Enviar para revisão</h2>
-      <p class="hint" id="submit-hint">Confira as medidas e as fotos antes de enviar. Depois do envio,
+      <p class="hint" id="submit-hint">Confira a ficha, as medidas e as fotos antes de enviar. Depois do envio,
         o briefing fica bloqueado para edição enquanto a arquiteta revisa.</p>
       <button type="button" class="button" id="submit-review">Enviar para revisão</button>
       <p class="status" id="submit-status" role="status"></p>

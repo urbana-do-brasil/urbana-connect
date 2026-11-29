@@ -5,6 +5,7 @@ import br.com.urbana.connect.domain.briefing.model.BriefingDraft;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 public interface BriefingDraftGateway {
@@ -22,7 +23,8 @@ public interface BriefingDraftGateway {
      */
     Optional<BriefingDraft> updateContent(String id, long expectedVersion, String environmentName,
                                           BigDecimal widthMeters, BigDecimal lengthMeters,
-                                          BigDecimal ceilingMeters, String notes, Instant now);
+                                          BigDecimal ceilingMeters, String notes,
+                                          Map<String, List<String>> answers, Instant now);
 
     /**
      * Conditional edit of a CHANGES_REQUESTED unit. The service has already
@@ -32,7 +34,8 @@ public interface BriefingDraftGateway {
     Optional<BriefingDraft> updateCorrectionContent(String id, long expectedVersion,
                                                     String environmentName, BigDecimal widthMeters,
                                                     BigDecimal lengthMeters, BigDecimal ceilingMeters,
-                                                    String notes, Instant now);
+                                                    String notes, Map<String, List<String>> answers,
+                                                    Instant now);
 
     /**
      * Atomic DRAFT -> AWAITING_REVIEW transition, once per submission, only
@@ -50,7 +53,7 @@ public interface BriefingDraftGateway {
     /** Atomic AWAITING_REVIEW -> APPROVED/CHANGES_REQUESTED transition. */
     Optional<BriefingDraft> recordReview(String id, String decision, String reviewerId,
                                          List<String> missingItems, List<String> correctionFields,
-                                         Instant now);
+                                         List<String> correctionQuestionIds, Instant now);
 
     /** Exact removal used only after a matching retention tombstone wins. */
     void deleteById(String id);

@@ -105,6 +105,7 @@ urbana:
     default-architect-id: ${BRIEFING_DEFAULT_ARCHITECT_ID:}
     max-photo-bytes: ${BRIEFING_MAX_PHOTO_BYTES:8388608}
     max-video-bytes: ${BRIEFING_MAX_VIDEO_BYTES:52428800}
+    max-document-bytes: ${BRIEFING_MAX_DOCUMENT_BYTES:20971520}
     # T05: private internal link used only in the architect review notice.
     review-base-url: ${BRIEFING_REVIEW_BASE_URL:http://localhost:4173}
     # Off by default. When enabled, the recipient is mandatory and the e-mail

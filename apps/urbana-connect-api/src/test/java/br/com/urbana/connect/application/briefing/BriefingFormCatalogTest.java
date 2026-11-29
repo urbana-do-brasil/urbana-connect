@@ -1,0 +1,110 @@
+package br.com.urbana.connect.application.briefing;
+
+import br.com.urbana.connect.domain.briefing.model.BriefingFormDefinition;
+import br.com.urbana.connect.domain.briefing.model.BriefingFormDefinition.Question;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+class BriefingFormCatalogTest {
+    private final BriefingFormCatalog catalog = new BriefingFormCatalog();
+
+    @Test
+    void readsTheOfficialInterioresFormWithoutTheCheckoutOnlyFiscalBlocks() {
+        BriefingFormDefinition form = catalog.formFor("DECOR_INTERIORES").orElseThrow();
+
+        assertThat(form.formKey()).isEqualTo("decor-interiores");
+        assertThat(form.version()).startsWith("decor-interiores@");
+        assertThat(form.sections()).extracting(BriefingFormDefinition.Section::number)
+                .containsExactly(1, 3, 5, 6, 7, 8, 9, 10, 11);
+        assertThat(form.visibleQuestions(Map.of())).hasSize(27);
+        assertThat(form.visibleQuestions(Map.of()).stream().filter(Question::required)).hasSize(24);
+        assertThat(form.visibleQuestions(Map.of()).stream().filter(question -> !question.required()))
+                .hasSize(3);
+        assertThat(form.visibleQuestions(Map.of()))
+                .noneMatch(question -> question.id().startsWith("s2-")
+                        || question.id().startsWith("s4-")
+                        || question.id().equals("s1-q1")
+                        || question.id().equals("s1-q2"));
+        assertThat(form.visibleQuestions(Map.of()).stream()
+                .flatMap(question -> question.options().stream())
+                .filter(option -> option.imagePath() != null))
+                .hasSize(82);
+        assertThat(form.visibleQuestions(Map.of()))
+                .anySatisfy(question -> {
+                    assertThat(question.id()).isEqualTo("s5-q6");
+                    assertThat(question.type()).isEqualTo(BriefingFormDefinition.QuestionType.VIDEO_GUIDANCE);
+                    assertThat(question.videoUrl()).isEqualTo("https://youtu.be/XYjfZPQwnbw");
+                });
+        assertThat(form.visibleQuestions(Map.of()))
+                .anySatisfy(question -> {
+                    assertThat(question.id()).isEqualTo("s5-q7");
+                    assertThat(question.type()).isEqualTo(BriefingFormDefinition.QuestionType.FILE_UPLOAD);
+                    assertThat(question.required()).isTrue();
+                    assertThat(question.fileSpec().maxFiles()).isEqualTo(10);
+                });
+        assertThat(form.visibleQuestions(Map.of()).get(0).label())
+                .isEqualTo("Como você prefere que a nossa equipe se refira a você?");
+    }
+
+    @Test
+    void keepsTheNonFiscalConditionalPathsOfTheOtherOfficialForms() {
+        BriefingFormDefinition fachada = catalog.formFor("DECOR_FACHADA").orElseThrow();
+        assertThat(fachada.visibleSections(Map.of())).extracting(BriefingFormDefinition.Section::number)
+                .containsExactly(1, 3, 5, 6, 7, 9, 10);
+
+        Question finish = fachada.question("s6-q4");
+        assertThat(finish.label()).isEqualTo("Você deseja aplicar revestimento ou pintura?");
+        assertThat(finish.options()).extracting(BriefingFormDefinition.Option::nextSection)
+                .containsExactly(8, 7);
+
+        assertThat(fachada.visibleSections(Map.of(finish.id(),
+                List.of("Revestimento (Alta durabilidade e custo) 💰💰"))))
+                .extracting(BriefingFormDefinition.Section::number)
+                .containsExactly(1, 3, 5, 6, 8, 9, 10);
+        assertThat(fachada.visibleSections(Map.of(finish.id(),
+                List.of("Pintura (Versátil e durável) 💰"))))
+                .extracting(BriefingFormDefinition.Section::number)
+                .containsExactly(1, 3, 5, 6, 7, 9, 10);
+
+        assertThat(catalog.formFor("DECOR_PINTURA")).isPresent();
+        assertThat(catalog.formFor("DECOR_REFORMA")).isPresent();
+        assertThat(catalog.formFor("UNKNOWN")).isEmpty();
+    }
+
+    @Test
+    void validatesAnswersAgainstTheOfficialQuestionsAndOptions() {
+        BriefingFormDefinition form = catalog.formFor("DECOR_INTERIORES").orElseThrow();
+
+        assertThat(form.normalizeAnswers(Map.of(
+                "s3-q1", List.of("  Ela / Dela (Feminino)  "),
+                "s6-q1", List.of("Clássico", "Moderno", "Clássico"))))
+                .containsEntry("s3-q1", List.of("Ela / Dela (Feminino)"))
+                .containsEntry("s6-q1", List.of("Clássico", "Moderno"));
+
+        assertThatThrownBy(() -> form.normalizeAnswers(Map.of("s9-q1", List.of("Inexistente"))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("not an option");
+        assertThatThrownBy(() -> form.normalizeAnswers(Map.of("s99-q1", List.of("x"))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("unknown briefing question");
+        assertThatThrownBy(() -> form.normalizeAnswers(Map.of("s5-q7", List.of("arquivo.pdf"))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("attachment");
+    }
+
+    @Test
+    void reportsEachMissingRequiredAnswerWithItsStableId() {
+        BriefingFormDefinition form = catalog.formFor("DECOR_INTERIORES").orElseThrow();
+
+        List<String> missing = form.missingRequiredAnswers(Map.of(), List.of());
+
+        assertThat(missing).contains("QUESTION:s3-q1", "QUESTION:s5-q1", "QUESTION:s5-q7",
+                "QUESTION:s11-q1");
+        assertThat(missing).hasSize(24);
+    }
+}

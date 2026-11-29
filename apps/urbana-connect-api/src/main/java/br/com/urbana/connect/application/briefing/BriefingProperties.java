@@ -20,6 +20,8 @@ public class BriefingProperties {
     private String defaultArchitectId = "";
     private long maxPhotoBytes = 8L * 1024 * 1024;
     private long maxVideoBytes = 50L * 1024 * 1024;
+    /** PDF drawing accepted by the official measurement upload. */
+    private long maxDocumentBytes = 20L * 1024 * 1024;
     private String reviewBaseUrl = "http://localhost:4173";
     private ReviewNotifications reviewNotifications = new ReviewNotifications();
     private CorrectionNotifications correctionNotifications = new CorrectionNotifications();
@@ -88,6 +90,14 @@ public class BriefingProperties {
 
     public void setMaxVideoBytes(long maxVideoBytes) {
         this.maxVideoBytes = maxVideoBytes;
+    }
+
+    public long getMaxDocumentBytes() {
+        return maxDocumentBytes;
+    }
+
+    public void setMaxDocumentBytes(long maxDocumentBytes) {
+        this.maxDocumentBytes = maxDocumentBytes;
     }
 
     public String getReviewBaseUrl() {

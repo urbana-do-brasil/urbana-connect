@@ -5,8 +5,10 @@ sob a especificação [#69](https://github.com/urbana-do-brasil/urbana-connect/i
 
 > Evolução: o [#74](https://github.com/urbana-do-brasil/urbana-connect/issues/74)
 > adiciona o envio para revisão, a fila da arquiteta e o aviso interno. Consulte
-> [`briefing-review-t05.md`](briefing-review-t05.md). O T04 permanece como
-> registro do recorte de preenchimento e retomada.
+> [`briefing-review-t05.md`](briefing-review-t05.md). Os formulários oficiais
+> passaram a substituir o provisório de Interiores; consulte
+> [`briefing-formularios-oficiais.md`](briefing-formularios-oficiais.md). O T04
+> permanece como registro do recorte de preenchimento e retomada.
 
 ## Escopo entregue
 
@@ -130,6 +132,7 @@ Variáveis principais:
 | `BRIEFING_ARCHITECT_TOKEN` | vazio | credencial local da arquiteta |
 | `BRIEFING_MAX_PHOTO_BYTES` | `8388608` | limite por foto |
 | `BRIEFING_MAX_VIDEO_BYTES` | `52428800` | limite do vídeo |
+| `BRIEFING_MAX_DOCUMENT_BYTES` | `20971520` | limite do PDF da ficha oficial |
 
 O controller só é registrado quando `urbana.payments.asaas.enabled=true`, como
 no recorte do T01. Nenhum provedor é chamado para abrir, salvar ou recuperar o

@@ -662,6 +662,7 @@ class BriefingPrivateIntegrationTest {
         MvcResult result = mvc.perform(multipart(briefingPath(token) + "/api/files")
                         .file(new MockMultipartFile("file", filename, contentType, bytes))
                         .param("kind", kind)
+                        .param("questionId", BriefingFormFixtures.measurementQuestionId())
                         .cookie(browser))
                 .andExpect(status().isCreated())
                 .andReturn();

@@ -17,6 +17,8 @@ public class BriefingAttachmentDocument {
     @Indexed
     private String briefingId;
     private BriefingAttachmentKind kind;
+    /** Official-form upload question that owns this file, when scoped. */
+    private String questionId;
     private String storageKey;
     private String contentType;
     private long sizeBytes;
