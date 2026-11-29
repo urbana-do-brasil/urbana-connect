@@ -26,6 +26,13 @@ public class SecurityConfig {
                 // checks; the controllers are only present when the feature is enabled.
                 auth.requestMatchers("/api/payments/asaas/webhook", "/briefing/**", "/briefing-assets/**")
                         .permitAll();
+                // The minors consent page is addressed by an unguessable locator
+                // and the API performs its own page/token and tombstone checks.
+                auth.requestMatchers("/consentimento-menores/**", "/consentimento-assets/**")
+                        .permitAll();
+                // Internal link issuance performs its own bearer-token check and
+                // is default-deny when no token is configured.
+                auth.requestMatchers("/internal/minors-consent/**").permitAll();
                 // Architect identity is enforced by the briefing controller; the
                 // operator panel token is deliberately not reused.
                 auth.requestMatchers("/api/briefing/architect/**").permitAll();

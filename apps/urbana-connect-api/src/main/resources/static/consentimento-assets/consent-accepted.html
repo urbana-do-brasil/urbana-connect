@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Consentimento registrado — Urbana do Brasil</title>
+  <link rel="stylesheet" href="/consentimento-assets/consent.css">
+</head>
+<body>
+  <main class="card">
+    <header>
+      <p class="eyebrow">Urbana do Brasil</p>
+      <h1>Consentimento registrado</h1>
+      <p class="context">{{SERVICE}} · {{ENVIRONMENT}}</p>
+    </header>
+
+    <section>
+      <p>O aceite do responsável legal foi registrado separadamente dos termos gerais.</p>
+      <dl>
+        <dt>CPF</dt><dd>{{CPF_MASKED}}</dd>
+        <dt>Registrado em</dt><dd>{{ACCEPTED_AT}}</dd>
+        <dt>Versão do termo</dt><dd>{{TERMS_VERSION}}</dd>
+        <dt>Hash do termo</dt><dd class="hash">{{TERMS_HASH}}</dd>
+      </dl>
+    </section>
+
+    <section class="contacts" aria-labelledby="contacts-title">
+      <h2 id="contacts-title">Canal oficial para exercer direitos</h2>
+      <p>E-mail: <a href="mailto:{{OFFICIAL_EMAIL}}">{{OFFICIAL_EMAIL}}</a></p>
+      <p>Telefone: {{OFFICIAL_PHONE}}</p>
+    </section>
+
+    <footer>
+      <p>Este registro é mantido como evidência contratual, fora do histórico da conversa.</p>
+      <p>Versão de teste para homologação interna. A liberação ao público depende da revisão jurídica do documento atualizado.</p>
+    </footer>
+  </main>
+</body>
+</html>

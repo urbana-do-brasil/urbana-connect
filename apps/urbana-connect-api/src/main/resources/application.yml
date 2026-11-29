@@ -93,6 +93,15 @@ urbana:
     poc-api:
       enabled: ${PAYMENTS_POC_API_ENABLED:false}
       token: ${PAYMENTS_POC_API_TOKEN:}
+  minors-consent:
+    # Private legal-guardian page for a minor's environment. The internal token
+    # is required only to issue a link; a blank value makes issuance default-deny.
+    # The public page remains a test version until legal review approves the term.
+    internal-token: ${MINORS_CONSENT_INTERNAL_TOKEN:}
+    token-ttl: ${MINORS_CONSENT_TOKEN_TTL:72h}
+    page-base-url: ${MINORS_CONSENT_PAGE_BASE_URL:}
+    terms-version: ${MINORS_CONSENT_TERMS_VERSION:2026-11-29-mvp-draft}
+    terms-resource: ${MINORS_CONSENT_TERMS_RESOURCE:consent/minor-consent-term.txt}
   briefing:
     # T04 is safe by default: private storage is off and every architect
     # request is denied until an explicit local demo identity is configured.
