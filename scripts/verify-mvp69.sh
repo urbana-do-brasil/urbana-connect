@@ -21,6 +21,12 @@ echo "== Backend (JUnit/Testcontainers)"
   JAVA_HOME="$JAVA_HOME" ./gradlew --no-daemon clean test -x jacocoTestReport
 )
 
+echo "== Hermes domain plugin"
+(
+  cd "$ROOT/integrations/hermes-agent/plugins/urbana-domain"
+  python3 -m unittest -q test_tools
+)
+
 echo "== Frontend (Vitest + build)"
 (
   cd "$ROOT/apps/poc-chat"
