@@ -4,18 +4,26 @@
 
 ## Integrado
 
-- `#71`/`#72`: cobrança conjunta com **cartão à vista** além de Pix, itens discriminados no Checkout do Asaas e liberação por unidade.
-- **Formulários oficiais:** página dinâmica, respostas por pergunta, uploads vinculados à pergunta, revisão por item e painel da arquiteta. As quatro fichas extraídas estão disponíveis; Interiores é o caminho coberto por testes de integração.
-- **Consentimento para menores:** backend, página privada, termo versionado/hasheado, CPF mascarado e gate reutilizável. O checkout ainda não chama o gate.
-- **Dados fiscais:** coleta em bloco após o aceite e antes da cobrança, validação de CPF/CNPJ, persistência separada e reutilização do tomador no Asaas. Nenhuma emissão automática de nota.
-- Documentação, JSONs e imagens dos formulários foram versionados.
+- `#70`–`#72`: Pix, cartão à vista e cobrança conjunta discriminada; a cobrança conjunta aceita cartão e mantém a liberação por unidade.
+- `#73`–`#75`: as quatro fichas oficiais estão habilitadas localmente, com respostas por pergunta, uploads vinculados, envio para revisão e correção por item. Interiores tem o caminho de integração coberto; os quatro JSONs e assets são carregados por teste.
+- `#76`–`#78`: atendimento humano, agendamento e avisos transacionais seguem implementados; o envio pago continua desligado.
+- `#79`–`#80`: retenção/expurgo e contingência de saldo seguem cobertos.
+- **Consentimento para menores:** API, página privada, termo versionado, CPF mascarado, gate e bloqueio de cobrança para unidades com pedido de consentimento. O fluxo conversacional ainda não cria esse pedido automaticamente.
+- **Dados fiscais:** coleta única por pedido, validação de CPF/CNPJ, tomador reutilizado no Asaas e bloqueio da cobrança sem perfil.
+- Documentação, JSONs e imagens dos formulários versionados.
 
-## Ainda não integrado
+## Pendências para o aceite
 
-- O checkout ainda não chama o gate de consentimento de menores nem guarda a resposta durável de “espaço para menor”.
-- O fluxo conversacional multiambiente pelo chat continua pendente; a cobrança conjunta existe pela API e aceita Pix ou cartão.
-- Os avisos têm textos e transporte, mas nenhum modelo foi submetido ou ativado na Meta.
-- O ensaio em homologação (#81) não foi executado e os pré-requisitos de Asaas sandbox, WhatsApp, agenda e acesso da arquiteta continuam pendentes.
-- A revisão jurídica dos termos e do consentimento continua necessária.
+- Fluxo conversacional multiambiente pelo chat (lista, adicionar/alterar/remover, novo resumo/aceite e roteamento para a cobrança conjunta).
+- Pergunta conversacional que abre o consentimento de menores antes dos termos.
+- Aprovação/custo dos modelos de aviso na Meta; envio pago desligado.
+- Ensaio em homologação com Asaas sandbox, WhatsApp, agenda e acesso da arquiteta.
+- Revisão jurídica dos termos e do consentimento.
+
+## Evidência local
+
+- Backend: `./gradlew clean test -x jacocoTestReport` → **790 testes, 0 falhas, 0 erros, 0 ignorados** em 130 classes, com MongoDB isolado em Testcontainers.
+- Formulários oficiais: teste de catálogo carrega as quatro fichas e confere a presença de cada imagem copiada.
+- Fiscal, consentimento, cobrança conjunta e checkout: suítes direcionadas passaram após a integração.
 
 Nenhuma cobrança real, nota fiscal, mensagem externa ou deploy foi executado.

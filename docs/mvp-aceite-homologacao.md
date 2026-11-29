@@ -16,14 +16,10 @@ Testes locais com simuladores não comprovam a operação em homologação. Usar
 
 ## Jornada principal
 
-A jornada de briefing e revisão pode ser demonstrada com o formulário
-provisório de **Decor Interiores**. Não há validação registrada dessas
-perguntas e materiais mínimos pela arquiteta. Os quatro formulários oficiais
-foram levantados e a CEO registrou [decisões de produto](mvp-decisoes-ceo.md),
-mas **Decor Pintura, Decor Fachada e Decor Reforma** ainda não têm formulário
-habilitado. O aceite depende de implementar e conferir a fidelidade aos quatro
-formulários oficiais — perguntas, fotos e consentimentos — aplicando as regras
-de envio e de aceite já aprovadas para o MVP.
+A jornada de briefing e revisão usa as quatro fichas oficiais extraídas, com
+[decisões de produto](mvp-decisoes-ceo.md) registradas. A implementação local
+está habilitada para Interiores, Pintura, Fachada e Reforma; a validação
+operacional pela arquiteta e o ensaio em homologação continuam pendentes.
 
 Quando os formulários forem aprovados, repetir a jornada com os quatro serviços.
 Distribuir Pix e cartão à vista entre os ensaios, cobrindo os dois meios no
