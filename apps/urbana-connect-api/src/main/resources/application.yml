@@ -96,7 +96,7 @@ urbana:
     fiscal-form:
       # Private page used by the chat only through an opaque link; the model
       # never receives the fiscal fields.
-      page-base-url: ${FISCAL_FORM_BASE_URL:}
+      page-base-url: ${FISCAL_FORM_BASE_URL:http://localhost:3000}
       ttl: ${FISCAL_FORM_TTL:24h}
   minors-consent:
     # Private legal-guardian page for a minor's environment. The internal token
