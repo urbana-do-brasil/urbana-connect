@@ -4,6 +4,10 @@ import br.com.urbana.connect.domain.payment.model.AsaasCustomer;
 import br.com.urbana.connect.domain.payment.model.AsaasCustomerRequest;
 import br.com.urbana.connect.domain.payment.model.FiscalDataLockedException;
 import br.com.urbana.connect.domain.payment.model.FiscalDataRequiredException;
+import br.com.urbana.connect.domain.minorsconsent.model.MinorConsentException;
+import br.com.urbana.connect.domain.minorsconsent.model.MinorConsentRequest;
+import br.com.urbana.connect.domain.minorsconsent.port.out.MinorConsentGate;
+import br.com.urbana.connect.domain.minorsconsent.port.out.MinorConsentRequestGateway;
 import br.com.urbana.connect.domain.payment.model.FiscalDataTooEarlyException;
 import br.com.urbana.connect.domain.payment.model.FiscalPersonType;
 import br.com.urbana.connect.domain.payment.model.FiscalProfile;
@@ -69,6 +73,24 @@ class FiscalDataServiceTest {
         assertThat(second.profile().asaasCustomerId()).isEqualTo("cus_1");
         assertThat(profiles.store).hasSize(1);
         verify(asaas).ensureCustomer(any(AsaasCustomerRequest.class));
+    }
+
+    @Test
+    void aKnownMinorRequestBlocksTheChargeUntilItsConsentIsAccepted() {
+        ReceptionConversation conversation = conversations.findByContactId(CONTACT_ID).orElseThrow();
+        service.submit(CONTACT_ID, input("Ana Souza", "52998224725"));
+        MinorConsentGate gate = mock(MinorConsentGate.class);
+        MinorConsentRequestGateway requests = mock(MinorConsentRequestGateway.class);
+        MinorConsentRequest request = mock(MinorConsentRequest.class);
+        when(request.contractingUnitId()).thenReturn("unit-1");
+        when(request.orderRevision()).thenReturn(7L);
+        when(requests.findLatestByContractingUnitId("unit-1")).thenReturn(Optional.of(request));
+        when(gate.requireAccepted("unit-1", 7L)).thenThrow(MinorConsentException.required());
+        service.setMinorConsent(gate, requests);
+
+        assertThatThrownBy(() -> service.requireReady(conversation))
+                .isInstanceOf(MinorConsentException.class);
+        verify(gate).requireAccepted("unit-1", 7L);
     }
 
     @Test

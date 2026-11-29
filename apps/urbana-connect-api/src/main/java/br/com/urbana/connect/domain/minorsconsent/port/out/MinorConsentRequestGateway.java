@@ -10,6 +10,8 @@ public interface MinorConsentRequestGateway {
     Optional<MinorConsentRequest> findByContractingUnitIdAndOrderRevision(String contractingUnitId,
                                                                            long orderRevision);
 
+    Optional<MinorConsentRequest> findLatestByContractingUnitId(String contractingUnitId);
+
     MinorConsentRequest create(MinorConsentRequest request);
 
     Optional<MinorConsentRequest> update(MinorConsentRequest request, long expectedVersion);

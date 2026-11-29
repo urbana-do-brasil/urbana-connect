@@ -3,6 +3,7 @@ package br.com.urbana.connect.interfaces.rest.poc;
 import br.com.urbana.connect.application.payment.JointChargeCheckoutRequest;
 import br.com.urbana.connect.application.payment.JointChargeResult;
 import br.com.urbana.connect.application.payment.JointChargeService;
+import br.com.urbana.connect.domain.minorsconsent.model.MinorConsentException;
 import br.com.urbana.connect.domain.payment.model.FiscalDataRequiredException;
 import br.com.urbana.connect.domain.payment.model.FreshAcceptanceRequiredException;
 import br.com.urbana.connect.domain.payment.model.JointChargeCancellationRequiresReviewException;
@@ -74,6 +75,9 @@ public class PocJointPaymentController {
         } catch (FiscalDataRequiredException required) {
             return ResponseEntity.status(HttpStatus.CONFLICT)
                     .body(Map.of("error", "FISCAL_DATA_REQUIRED"));
+        } catch (MinorConsentException consent) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(Map.of("error", "MINOR_CONSENT_REQUIRED", "reason", consent.code().name()));
         } catch (PaymentProviderUnavailableException unavailable) {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                     .body(Map.of("error", "PAYMENT_PROVIDER_UNAVAILABLE"));

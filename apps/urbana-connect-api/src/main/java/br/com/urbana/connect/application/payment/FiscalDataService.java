@@ -8,6 +8,9 @@ import br.com.urbana.connect.domain.payment.model.FiscalDataTooEarlyException;
 import br.com.urbana.connect.domain.payment.model.FiscalProfile;
 import br.com.urbana.connect.domain.payment.port.out.AsaasPaymentGateway;
 import br.com.urbana.connect.domain.payment.port.out.FiscalProfileGateway;
+import br.com.urbana.connect.domain.minorsconsent.model.MinorConsentException;
+import br.com.urbana.connect.domain.minorsconsent.port.out.MinorConsentGate;
+import br.com.urbana.connect.domain.minorsconsent.port.out.MinorConsentRequestGateway;
 import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
 import br.com.urbana.connect.domain.reception.model.TermsStatus;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
@@ -29,6 +32,8 @@ public class FiscalDataService implements PaymentReadinessGate {
     private final AsaasPaymentGateway asaas;
     private final ReceptionConversationGateway conversations;
     private final Clock clock;
+    private MinorConsentGate minorConsent;
+    private MinorConsentRequestGateway minorRequests;
 
     public FiscalDataService(FiscalProfileGateway profiles, AsaasPaymentGateway asaas,
                              ReceptionConversationGateway conversations, Clock clock) {
@@ -73,9 +78,30 @@ public class FiscalDataService implements PaymentReadinessGate {
         return new FiscalDataResult(resolveCustomer(saved, now), false);
     }
 
+    /** Optional boundary wired by the payment configuration when minors consent is enabled. */
+    public void setMinorConsent(MinorConsentGate gate, MinorConsentRequestGateway requests) {
+        this.minorConsent = gate;
+        this.minorRequests = requests;
+    }
+
     @Override
     public void requireReady(ReceptionConversation conversation) {
         requireForConversation(conversation);
+        requireMinorConsentIfRequested(conversation);
+    }
+
+    private void requireMinorConsentIfRequested(ReceptionConversation conversation) {
+        if (minorConsent == null || minorRequests == null || conversation.contractingUnitId() == null) {
+            return;
+        }
+        minorRequests.findLatestByContractingUnitId(conversation.contractingUnitId())
+                .ifPresent(request -> {
+                    try {
+                        minorConsent.requireAccepted(request.contractingUnitId(), request.orderRevision());
+                    } catch (MinorConsentException failure) {
+                        throw failure;
+                    }
+                });
     }
 
     public FiscalProfile requireForConversation(ReceptionConversation conversation) {

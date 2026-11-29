@@ -4,6 +4,8 @@ import br.com.urbana.connect.application.notice.OperationalNoticeService;
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
 import br.com.urbana.connect.application.reception.TermsAcceptanceUseCase;
 import br.com.urbana.connect.domain.briefing.port.out.BriefingRetentionGateway;
+import br.com.urbana.connect.domain.minorsconsent.port.out.MinorConsentGate;
+import br.com.urbana.connect.domain.minorsconsent.port.out.MinorConsentRequestGateway;
 import br.com.urbana.connect.domain.notice.port.out.BriefingLocatorVault;
 import br.com.urbana.connect.domain.payment.port.out.AsaasPaymentGateway;
 import br.com.urbana.connect.domain.payment.port.out.BriefingReleaseNoticeGateway;
@@ -83,8 +85,16 @@ public class PaymentConfiguration {
     public FiscalDataService fiscalDataService(FiscalProfileGateway profiles,
                                                AsaasPaymentGateway gateway,
                                                ReceptionConversationGateway conversations,
+                                               ObjectProvider<MinorConsentGate> minorConsent,
+                                               ObjectProvider<MinorConsentRequestGateway> minorRequests,
                                                Clock paymentClock) {
-        return new FiscalDataService(profiles, gateway, conversations, paymentClock);
+        FiscalDataService service = new FiscalDataService(profiles, gateway, conversations, paymentClock);
+        MinorConsentGate gate = minorConsent.getIfAvailable();
+        MinorConsentRequestGateway requests = minorRequests.getIfAvailable();
+        if (gate != null && requests != null) {
+            service.setMinorConsent(gate, requests);
+        }
+        return service;
     }
 
     @Bean

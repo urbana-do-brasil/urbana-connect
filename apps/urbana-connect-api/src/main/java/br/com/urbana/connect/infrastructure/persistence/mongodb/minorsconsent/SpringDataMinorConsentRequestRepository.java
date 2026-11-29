@@ -11,4 +11,7 @@ public interface SpringDataMinorConsentRequestRepository
 
     Optional<MinorConsentRequestDocument> findByContractingUnitIdAndOrderRevision(
             String contractingUnitId, long orderRevision);
+
+    Optional<MinorConsentRequestDocument> findFirstByContractingUnitIdOrderByOrderRevisionDesc(
+            String contractingUnitId);
 }

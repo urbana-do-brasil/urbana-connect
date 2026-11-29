@@ -35,6 +35,12 @@ public final class MongoMinorConsentRequestGateway implements MinorConsentReques
     }
 
     @Override
+    public Optional<MinorConsentRequest> findLatestByContractingUnitId(String contractingUnitId) {
+        return repository.findFirstByContractingUnitIdOrderByOrderRevisionDesc(contractingUnitId)
+                .map(this::toDomain);
+    }
+
+    @Override
     public MinorConsentRequest create(MinorConsentRequest request) {
         return toDomain(repository.insert(toDocument(request)));
     }
