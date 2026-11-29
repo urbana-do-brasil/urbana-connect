@@ -50,6 +50,90 @@ async function mobilePage(page: Page, api: (route: Route) => Promise<void>) {
 test.describe('briefing privado no celular', () => {
   test.skip(liveRun, 'fixture local do briefing não roda no modo live');
 
+  test('renderiza a ficha oficial e segue o caminho condicional de Fachada', async ({ page }) => {
+    const form = {
+      version: 'decor-fachada@test',
+      title: 'Fachada',
+      theme: {
+        accentColor: '#7e22ba',
+        backgroundColor: '#f2e9f8',
+        coverPath: '/briefing-assets/forms/decor-fachada/capa.png',
+      },
+      sections: [
+        {
+          number: 6,
+          title: 'Conheçendo o estilo',
+          description: '',
+          nextSection: 7,
+          questions: [{
+            id: 's6-q4',
+            number: 4,
+            type: 'SINGLE_CHOICE',
+            label: 'Você deseja aplicar revestimento ou pintura?',
+            description: '',
+            required: true,
+            options: [
+              { label: 'Revestimento (Alta durabilidade e custo) 💰💰', nextSection: 8 },
+              { label: 'Pintura (Versátil e durável) 💰', nextSection: 7 },
+            ],
+          }],
+        },
+        {
+          number: 7,
+          title: 'Pintura',
+          description: '',
+          nextSection: 9,
+          questions: [{
+            id: 's7-q1', number: 1, type: 'MULTIPLE_CHOICE', label: 'Quais padrões mais lhe agradam?',
+            description: '', required: true, options: [{ label: 'Liso' }],
+          }],
+        },
+        {
+          number: 8,
+          title: 'Revestimento',
+          description: '',
+          nextSection: 9,
+          questions: [{
+            id: 's8-q1', number: 1, type: 'MULTIPLE_CHOICE', label: 'Quais revestimentos mais lhe agradam?',
+            description: '', required: true, options: [{ label: 'Revestimento 3D' }],
+          }],
+        },
+        {
+          number: 9,
+          title: 'Plantas e Iluminação',
+          description: '',
+          nextSection: 10,
+          questions: [{
+            id: 's9-q1', number: 1, type: 'SINGLE_CHOICE', label: 'Você gostaria de ter plantas?',
+            description: '', required: true, options: [{ label: 'Sim, plantas REAIS' }, { label: 'Não' }],
+          }],
+        },
+      ],
+    };
+    const state = {
+      ...emptyState(),
+      serviceType: 'DECOR_FACHADA',
+      serviceName: 'Decor Fachada',
+      formVersion: form.version,
+      answers: {},
+      correctionQuestionIds: [] as string[],
+    };
+
+    await page.setExtraHTTPHeaders({ 'x-briefing-fixture-verified': 'true' });
+    await mobilePage(page, async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      await fulfilJson(route, 200, path.endsWith('/form') ? form : state);
+    });
+
+    await page.goto(`${briefingBaseURL}/briefing/official-facade`);
+    await expect(page.getByRole('heading', { name: 'Ficha oficial · Decor Fachada' })).toBeVisible();
+    await expect(page.locator('img[src$="/decor-fachada/capa.png"]')).toBeVisible();
+    await page.getByLabel(/Revestimento \(Alta durabilidade/).check();
+    await expect(page.getByText('Quais revestimentos mais lhe agradam?')).toBeVisible();
+    await expect(page.getByText('Quais padrões mais lhe agradam?')).toBeHidden();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+  });
+
   test('link encaminhado só oferece a prova pelo WhatsApp e não mostra rascunho', async ({ page }) => {
     await mobilePage(page, async (route) => {
       const path = new URL(route.request().url()).pathname;
