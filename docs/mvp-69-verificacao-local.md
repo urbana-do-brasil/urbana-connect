@@ -20,7 +20,7 @@ O script configura `DOCKER_HOST` para o soquete do Docker Desktop e usa `--maxWo
 
 | Verificação | Resultado |
 | --- | --- |
-| Backend com Testcontainers | 807 testes, 0 falhas, 0 erros, 0 ignorados |
+| Backend com Testcontainers | 808 testes, 0 falhas, 0 erros, 0 ignorados |
 | Catálogo das quatro fichas | carrega JSONs e confere a presença de todas as imagens copiadas |
 | Vitest | 105 testes, 0 falhas |
 | TypeScript + ESLint + build | passaram |
