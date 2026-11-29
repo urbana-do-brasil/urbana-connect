@@ -24,7 +24,7 @@ echo "== Backend (JUnit/Testcontainers)"
 echo "== Frontend (Vitest + build)"
 (
   cd "$ROOT/apps/poc-chat"
-  npm run test -- --run
+  npx vitest run --maxWorkers=2
   npm run build
 )
 
