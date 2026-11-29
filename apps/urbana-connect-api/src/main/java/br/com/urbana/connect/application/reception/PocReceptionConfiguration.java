@@ -4,6 +4,7 @@ import br.com.urbana.connect.application.operator.NotifyingHumanHandoffGateway;
 import br.com.urbana.connect.application.operator.OperatorEmailGateway;
 import br.com.urbana.connect.application.funds.AiFundsGate;
 import br.com.urbana.connect.application.payment.BriefingLinkDeliveryService;
+import br.com.urbana.connect.application.payment.FiscalDataService;
 import br.com.urbana.connect.application.payment.PixCheckoutService;
 import br.com.urbana.connect.application.reception.tools.DomainToolInvocationUseCase;
 import br.com.urbana.connect.application.notice.NoticePreferenceService;
@@ -86,12 +87,14 @@ public class PocReceptionConfiguration {
                                                        ReceptionTranscriptGateway transcript,
                                                        TermsAcceptanceUseCase termsAcceptance,
                                                        ObjectProvider<PixCheckoutService> pixCheckout,
+                                                       ObjectProvider<FiscalDataService> fiscalData,
                                                        ObjectProvider<NoticePreferenceService> noticePreferences,
                                                        @Qualifier("notifyingHandoffGateway")
                                                        HumanHandoffNotificationGateway handoffNotifications) {
         StatefulDomainToolService tools = new StatefulDomainToolService(policy, conversations, facts, transcript);
         tools.setTermsAcceptanceUseCase(termsAcceptance);
         tools.setPixCheckoutService(pixCheckout.getIfAvailable());
+        fiscalData.ifAvailable(tools::setFiscalDataService);
         noticePreferences.ifAvailable(tools::setNoticePreferenceService);
         tools.setHumanHandoffNotificationGateway(handoffNotifications);
         return tools;

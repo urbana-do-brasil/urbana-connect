@@ -15,6 +15,7 @@ from urllib import error, request
 
 try:  # package import during Hermes plugin discovery
     from .schemas import (
+        CollectFiscalDataInput,
         GetCustomerProfileInput,
         ListAvailableServicesInput,
         PreparePaymentInput,
@@ -24,6 +25,7 @@ try:  # package import during Hermes plugin discovery
     )
 except ImportError:  # direct import used by the local unittest command
     from schemas import (
+        CollectFiscalDataInput,
         GetCustomerProfileInput,
         ListAvailableServicesInput,
         PreparePaymentInput,
@@ -37,6 +39,7 @@ TOOL_NAMES = (
     "update_customer_fact",
     "list_available_services",
     "prepare_terms",
+    "collect_fiscal_data",
     "prepare_payment",
     "request_human_handoff",
 )
@@ -164,6 +167,8 @@ def _validate(tool_name: str, arguments: Mapping[str, Any]) -> None:
         ListAvailableServicesInput.from_payload(arguments)
     elif tool_name == "prepare_terms":
         PrepareTermsInput.from_payload(arguments)
+    elif tool_name == "collect_fiscal_data":
+        CollectFiscalDataInput.from_payload(arguments)
     elif tool_name == "prepare_payment":
         PreparePaymentInput.from_payload(arguments)
     elif tool_name == "request_human_handoff":

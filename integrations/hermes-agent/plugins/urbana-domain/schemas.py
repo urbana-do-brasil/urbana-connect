@@ -20,6 +20,15 @@ def _string(payload: Mapping[str, Any], key: str, *, required: bool = True) -> s
     return value.strip()
 
 
+def _optional_string(payload: Mapping[str, Any], key: str) -> str | None:
+    value = payload.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError(f"{key} must be a string")
+    return value.strip() or None
+
+
 @dataclass(frozen=True)
 class GetCustomerProfileInput:
     @classmethod
@@ -67,6 +76,43 @@ class PrepareTermsInput:
     def from_payload(cls, payload: Mapping[str, Any]) -> "PrepareTermsInput":
         _reject_identifiers(payload)
         return cls(_string(payload, "serviceType"))
+
+
+@dataclass(frozen=True)
+class CollectFiscalDataInput:
+    person_type: str
+    name: str
+    tax_id: str
+    email: str
+    postal_code: str
+    street: str
+    number: str
+    complement: str | None
+    district: str
+    city: str
+    state: str
+    country: str | None
+
+    @classmethod
+    def from_payload(cls, payload: Mapping[str, Any]) -> "CollectFiscalDataInput":
+        _reject_identifiers(payload)
+        person_type = _string(payload, "personType").upper()
+        if person_type not in {"PF", "PJ"}:
+            raise ValueError("personType must be PF or PJ")
+        return cls(
+            person_type,
+            _string(payload, "name"),
+            _string(payload, "taxId"),
+            _string(payload, "email"),
+            _string(payload, "postalCode"),
+            _string(payload, "street"),
+            _string(payload, "number"),
+            _optional_string(payload, "complement"),
+            _string(payload, "district"),
+            _string(payload, "city"),
+            _string(payload, "state"),
+            _optional_string(payload, "country"),
+        )
 
 
 @dataclass(frozen=True)

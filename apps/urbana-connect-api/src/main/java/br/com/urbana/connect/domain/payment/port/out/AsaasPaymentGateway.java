@@ -1,5 +1,7 @@
 package br.com.urbana.connect.domain.payment.port.out;
 
+import br.com.urbana.connect.domain.payment.model.AsaasCustomer;
+import br.com.urbana.connect.domain.payment.model.AsaasCustomerRequest;
 import br.com.urbana.connect.domain.payment.model.AsaasHostedCheckout;
 import br.com.urbana.connect.domain.payment.model.AsaasPixCharge;
 import br.com.urbana.connect.domain.payment.model.AsaasProviderPayment;
@@ -14,6 +16,16 @@ public interface AsaasPaymentGateway {
     boolean available();
 
     AsaasPixCharge createPixCharge(PixChargeRequest request);
+
+    /**
+     * Returns the provider customer for the validated fiscal identity, creating
+     * it only when no customer with the same CPF/CNPJ exists. The application
+     * never asks the payer to type fiscal data again on the provider page.
+     */
+    default AsaasCustomer ensureCustomer(AsaasCustomerRequest request) {
+        throw new PaymentProviderUnavailableException(
+                "Asaas customer registration is not supported by this adapter");
+    }
 
     /**
      * Creates the provider-hosted single-payment credit-card checkout. The

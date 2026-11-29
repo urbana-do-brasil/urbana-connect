@@ -56,6 +56,7 @@ public class JointChargeService {
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private BriefingLocatorVault locatorVault;
+    private FiscalDataService fiscalData;
     private final PaymentProperties properties;
     private final ReceptionConversationGateway conversations;
     private final TermsConsentAuditGateway audits;
@@ -79,6 +80,11 @@ public class JointChargeService {
     /** Additive T09 wiring; without a vault the charge flow is unchanged. */
     public void setBriefingLocatorVault(BriefingLocatorVault locatorVault) {
         this.locatorVault = locatorVault;
+    }
+
+    /** Fiscal collection is mandatory in the wired payment flow. */
+    public void setFiscalDataService(FiscalDataService fiscalData) {
+        this.fiscalData = fiscalData;
     }
 
     public boolean enabled() {
@@ -113,7 +119,6 @@ public class JointChargeService {
             throw new PaymentProviderUnavailableException("Asaas joint checkout is disabled");
         }
         PaymentMethod paymentMethod = PaymentMethod.from(method);
-        String customerId = requireConfigured(properties.getAsaas().getCustomerId(), "customerId");
         requireConfigured(properties.getAsaas().getApiKey(), "apiKey");
 
         List<JointChargeItemDraft> drafts = evidenceDrafts(conversation, termsPresentationIds, now);
@@ -147,6 +152,7 @@ public class JointChargeService {
             }
         }
 
+        String customerId = customerId(conversation, now);
         Map<String, String> rawTokens = new LinkedHashMap<>();
         Map<String, String> tokenHashes = new LinkedHashMap<>();
         for (JointChargeItemDraft draft : drafts) {
@@ -202,6 +208,12 @@ public class JointChargeService {
         recordDurableLocators(active, rawTokens, now);
         prepareConversationProjection(active, now);
         return result(active, rawTokens, false);
+    }
+
+    private String customerId(ReceptionConversation conversation, Instant now) {
+        return fiscalData == null
+                ? requireConfigured(properties.getAsaas().getCustomerId(), "customerId")
+                : fiscalData.resolveAsaasCustomerId(conversation, now);
     }
 
     private HostedCardCheckoutRequest cardCheckout(String customerId, JointCharge charge) {

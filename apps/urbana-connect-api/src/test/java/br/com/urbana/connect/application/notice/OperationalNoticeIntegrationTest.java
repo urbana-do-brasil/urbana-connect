@@ -16,10 +16,16 @@ import br.com.urbana.connect.domain.notice.model.NoticeStatus;
 import br.com.urbana.connect.domain.notice.model.OperationalNotice;
 import br.com.urbana.connect.domain.notice.model.OutboundNotice;
 import br.com.urbana.connect.domain.notice.port.out.BriefingLocatorVault;
+import br.com.urbana.connect.domain.payment.model.AsaasCustomer;
+import br.com.urbana.connect.domain.payment.model.AsaasCustomerRequest;
 import br.com.urbana.connect.domain.payment.model.AsaasPixCharge;
+import br.com.urbana.connect.domain.payment.model.FiscalAddress;
+import br.com.urbana.connect.domain.payment.model.FiscalPersonType;
+import br.com.urbana.connect.domain.payment.model.FiscalProfile;
 import br.com.urbana.connect.domain.payment.model.PaymentCharge;
 import br.com.urbana.connect.domain.payment.model.PixChargeRequest;
 import br.com.urbana.connect.domain.payment.port.out.AsaasPaymentGateway;
+import br.com.urbana.connect.domain.payment.port.out.FiscalProfileGateway;
 import br.com.urbana.connect.domain.payment.port.out.PaymentChargeGateway;
 import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
 import br.com.urbana.connect.domain.reception.model.ReceptionMessage;
@@ -144,6 +150,8 @@ class OperationalNoticeIntegrationTest {
     @Autowired
     private TermsConsentAuditGateway audits;
     @Autowired
+    private FiscalProfileGateway fiscalProfiles;
+    @Autowired
     private ChannelAddressGateway addresses;
     @Autowired
     private BriefingDraftGateway drafts;
@@ -169,7 +177,8 @@ class OperationalNoticeIntegrationTest {
     @BeforeEach
     void resetState() {
         for (String collection : new String[]{"payment_charges", "payment_events",
-                "briefing_release_notices", "terms_consent_audits", "reception_conversations",
+                "payment_fiscal_profiles", "briefing_release_notices", "terms_consent_audits",
+                "reception_conversations",
                 "reception_messages", "reception_channel_addresses", "briefing_drafts",
                 "briefing_attachments", "unit_scheduling_handoffs", "operational_notices",
                 "notice_preferences", "briefing_locators"}) {
@@ -352,7 +361,11 @@ class OperationalNoticeIntegrationTest {
         audits.acceptIfPresented(presentationId, "acceptance-event-" + presentationId,
                 "acceptance-message-" + presentationId, "Aceito os termos",
                 conversation.version(), START.plusSeconds(2));
-        conversations.save(conversation.acceptTerms(START.plusSeconds(2)));
+        ReceptionConversation current = conversations.save(conversation.acceptTerms(START.plusSeconds(2)));
+        fiscalProfiles.save(FiscalProfile.create("fiscal-" + presentationId, current.id(), CONTACT_A,
+                FiscalPersonType.INDIVIDUAL, "Ana Souza", "52998224725", "ana@example.com",
+                new FiscalAddress("01310-000", "Av. Paulista", "150", null, "Bela Vista",
+                        "São Paulo", "SP", "Brasil"), START));
         return unitId;
     }
 
@@ -502,6 +515,11 @@ class OperationalNoticeIntegrationTest {
         @Override
         public boolean available() {
             return true;
+        }
+
+        @Override
+        public AsaasCustomer ensureCustomer(AsaasCustomerRequest request) {
+            return new AsaasCustomer("cus_fiscal_1", request.name(), request.taxId());
         }
 
         @Override

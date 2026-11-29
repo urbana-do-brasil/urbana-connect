@@ -31,9 +31,16 @@ TOOL_DESCRIPTIONS = {
         "Prepara os termos de um serviço já escolhido para uma intenção clara de contratação. "
         "Use somente nesse momento; não use para dúvidas, explicações ou comparação de serviços."
     ),
+    "collect_fiscal_data": (
+        "Registra os dados fiscais do pedido em um único bloco, depois dos aceites aplicáveis e "
+        "antes de gerar Pix ou link de cartão. Peça nome completo ou razão social, CPF ou CNPJ, "
+        "e-mail e endereço com CEP. Não peça os mesmos dados novamente por ambiente: o mesmo "
+        "tomador vale para a cobrança conjunta. Não prometa emissão automática de nota fiscal."
+    ),
     "prepare_payment": (
         "Prepara o pagamento de um serviço somente depois de os termos terem sido apresentados "
-        "e aceitos de forma textual clara e de a pessoa escolher uma forma válida. "
+        "e aceitos de forma textual clara, de os dados fiscais estarem registrados e de a pessoa "
+        "escolher uma forma válida. "
         "As formas aceitas são PIX ou CARD (cartão de crédito). Se a forma não tiver sido "
         "informada, não use a ferramenta: pergunte se a pessoa prefere PIX ou cartão de crédito. "
         "Nunca use `link` como método; o link é a instrução retornada após o preparo. "
@@ -69,6 +76,23 @@ def _schema(tool_name: str) -> dict:
     elif tool_name == "prepare_terms":
         parameters["properties"] = {"serviceType": {"type": "string"}}
         parameters["required"] = ["serviceType"]
+    elif tool_name == "collect_fiscal_data":
+        parameters["properties"] = {
+            "personType": {"type": "string", "enum": ["PF", "PJ"]},
+            "name": {"type": "string"},
+            "taxId": {"type": "string"},
+            "email": {"type": "string"},
+            "postalCode": {"type": "string"},
+            "street": {"type": "string"},
+            "number": {"type": "string"},
+            "complement": {"type": "string"},
+            "district": {"type": "string"},
+            "city": {"type": "string"},
+            "state": {"type": "string"},
+            "country": {"type": "string"},
+        }
+        parameters["required"] = ["personType", "name", "taxId", "email", "postalCode",
+                                  "street", "number", "district", "city", "state"]
     elif tool_name == "prepare_payment":
         parameters["properties"] = {
             "serviceType": {"type": "string"},

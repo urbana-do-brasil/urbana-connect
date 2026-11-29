@@ -23,7 +23,7 @@ class FakeResponse:
 
 
 class PluginToolsTest(unittest.TestCase):
-    def test_official_register_exposes_only_the_six_domain_tools(self):
+    def test_official_register_exposes_only_the_seven_domain_tools(self):
         registered = []
 
         class Context:
@@ -42,11 +42,12 @@ class PluginToolsTest(unittest.TestCase):
                          ["factType", "value", "evidence", "confidence"])
         self.assertIn("ENVIRONMENT", update_schema["parameters"]["properties"]["factType"]["enum"])
 
-    def test_surface_contains_only_six_domain_tools(self):
-        self.assertEqual(len(TOOL_NAMES), 6)
+    def test_surface_contains_only_seven_domain_tools(self):
+        self.assertEqual(len(TOOL_NAMES), 7)
         self.assertEqual(set(TOOL_NAMES), {
             "get_customer_profile", "update_customer_fact", "list_available_services",
-            "prepare_terms", "prepare_payment", "request_human_handoff",
+            "prepare_terms", "collect_fiscal_data", "prepare_payment",
+            "request_human_handoff",
         })
 
     def test_tool_descriptions_make_informative_service_lookup_distinct_from_commercial_actions(self):
@@ -85,6 +86,64 @@ class PluginToolsTest(unittest.TestCase):
         self.assertEqual(method["enum"], ["PIX", "CARD"])
         self.assertIn("PIX", method["description"])
         self.assertIn("cartão de crédito", method["description"].lower())
+
+    def test_fiscal_schema_requires_one_complete_block(self):
+        registered = []
+
+        class Context:
+            def register_tool(self, **kwargs):
+                registered.append(kwargs)
+
+        plugin.register(Context())
+        fiscal = next(item["schema"] for item in registered
+                      if item["name"] == "collect_fiscal_data")
+
+        self.assertEqual(fiscal["parameters"]["required"], [
+            "personType", "name", "taxId", "email", "postalCode",
+            "street", "number", "district", "city", "state",
+        ])
+        self.assertEqual(fiscal["parameters"]["properties"]["personType"]["enum"], ["PF", "PJ"])
+        self.assertIn("nota fiscal", fiscal["description"].lower())
+
+    def test_fiscal_dispatch_forwards_only_the_business_block(self):
+        requests = []
+
+        def opener(req, timeout):
+            requests.append(json.loads(req.data.decode("utf-8")))
+            return FakeResponse({"ok": True, "result": {"status": "RECORDED"}})
+
+        result = dispatch_tool("collect_fiscal_data", {
+            "personType": "PF",
+            "name": "Ana Souza",
+            "taxId": "52998224725",
+            "email": "ana@example.com",
+            "postalCode": "01310000",
+            "street": "Av. Paulista",
+            "number": "150",
+            "district": "Bela Vista",
+            "city": "São Paulo",
+            "state": "SP",
+        }, {"task_id": "session-1"}, PluginClient("http://internal", "token", opener))
+
+        self.assertEqual(json.loads(result)["ok"], True)
+        self.assertEqual(requests[0]["arguments"]["taxId"], "52998224725")
+        self.assertNotIn("contactId", requests[0])
+
+    def test_fiscal_dispatch_rejects_an_unknown_person_type(self):
+        result = dispatch_tool("collect_fiscal_data", {
+            "personType": "OTHER",
+            "name": "Ana Souza",
+            "taxId": "52998224725",
+            "email": "ana@example.com",
+            "postalCode": "01310000",
+            "street": "Av. Paulista",
+            "number": "150",
+            "district": "Bela Vista",
+            "city": "São Paulo",
+            "state": "SP",
+        }, {"task_id": "session-1"}, None)
+
+        self.assertFalse(json.loads(result)["ok"])
 
     def test_soul_requires_progressive_replies_and_safe_payment_method_question(self):
         soul = (Path(__file__).resolve().parents[2] / "profile" / "SOUL.md").read_text()

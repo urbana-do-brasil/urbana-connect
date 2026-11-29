@@ -3,6 +3,7 @@ package br.com.urbana.connect.interfaces.rest.poc;
 import br.com.urbana.connect.application.payment.JointChargeCheckoutRequest;
 import br.com.urbana.connect.application.payment.JointChargeResult;
 import br.com.urbana.connect.application.payment.JointChargeService;
+import br.com.urbana.connect.domain.payment.model.FiscalDataRequiredException;
 import br.com.urbana.connect.domain.payment.model.FreshAcceptanceRequiredException;
 import br.com.urbana.connect.domain.payment.model.JointChargeCancellationRequiresReviewException;
 import br.com.urbana.connect.domain.payment.model.PaymentProviderUnavailableException;
@@ -70,6 +71,9 @@ public class PocJointPaymentController {
         } catch (JointChargeCancellationRequiresReviewException review) {
             return ResponseEntity.status(HttpStatus.CONFLICT)
                     .body(Map.of("error", "CHARGE_CANCELLATION_REQUIRES_REVIEW"));
+        } catch (FiscalDataRequiredException required) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(Map.of("error", "FISCAL_DATA_REQUIRED"));
         } catch (PaymentProviderUnavailableException unavailable) {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                     .body(Map.of("error", "PAYMENT_PROVIDER_UNAVAILABLE"));

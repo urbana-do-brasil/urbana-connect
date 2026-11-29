@@ -4,9 +4,15 @@ import br.com.urbana.connect.application.operator.OperatorPanelService;
 import br.com.urbana.connect.application.reception.ReceptionOrchestrator;
 import br.com.urbana.connect.application.reception.ReceptionTurnCoordinator;
 import br.com.urbana.connect.domain.conversation.port.out.WhatsAppMessageGateway;
+import br.com.urbana.connect.domain.payment.model.AsaasCustomer;
+import br.com.urbana.connect.domain.payment.model.AsaasCustomerRequest;
 import br.com.urbana.connect.domain.payment.model.AsaasPixCharge;
+import br.com.urbana.connect.domain.payment.model.FiscalAddress;
+import br.com.urbana.connect.domain.payment.model.FiscalPersonType;
+import br.com.urbana.connect.domain.payment.model.FiscalProfile;
 import br.com.urbana.connect.domain.payment.model.PixChargeRequest;
 import br.com.urbana.connect.domain.payment.port.out.AsaasPaymentGateway;
+import br.com.urbana.connect.domain.payment.port.out.FiscalProfileGateway;
 import br.com.urbana.connect.domain.reception.model.CommercialStage;
 import br.com.urbana.connect.domain.reception.model.PaymentStatus;
 import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
@@ -111,6 +117,9 @@ class PixBriefingIntegrationTest {
     private TermsConsentAuditGateway audits;
 
     @Autowired
+    private FiscalProfileGateway fiscalProfiles;
+
+    @Autowired
     private ReceptionTranscriptGateway transcript;
 
     @MockitoBean
@@ -123,6 +132,7 @@ class PixBriefingIntegrationTest {
     void resetState() {
         mongoTemplate.remove(new Query(), "payment_charges");
         mongoTemplate.remove(new Query(), "payment_events");
+        mongoTemplate.remove(new Query(), "payment_fiscal_profiles");
         mongoTemplate.remove(new Query(), "briefing_release_notices");
         mongoTemplate.remove(new Query(), "terms_consent_audits");
         mongoTemplate.remove(new Query(), "reception_conversations");
@@ -165,7 +175,7 @@ class PixBriefingIntegrationTest {
         assertThat(second.get("duplicate").asBoolean()).isTrue();
         assertThat(asaas.requests).hasSize(1);
         assertThat(asaas.requests.getFirst().value()).isEqualByComparingTo("400.00");
-        assertThat(asaas.requests.getFirst().customerId()).isEqualTo("cus_test_sandbox");
+        assertThat(asaas.requests.getFirst().customerId()).isEqualTo("cus_fiscal_1");
         assertThat(asaas.requests.getFirst().externalReference()).isEqualTo(first.get("chargeId").asText());
     }
 
@@ -418,7 +428,19 @@ class PixBriefingIntegrationTest {
                 "acceptance-event-" + presentationId, "acceptance-message-" + presentationId,
                 "Aceito os termos", conversation.version(), NOW.plusSeconds(5));
         assertThat(accepted.status()).isEqualTo(TermsConsentStatus.ACCEPTED);
-        conversations.save(conversation.acceptTerms(NOW.plusSeconds(5)));
+        ReceptionConversation current = conversations.save(conversation.acceptTerms(NOW.plusSeconds(5)));
+        seedFiscalProfile(current);
+    }
+
+    private void seedFiscalProfile(ReceptionConversation conversation) {
+        if (fiscalProfiles.findByConversationId(conversation.id()).isPresent()) {
+            return;
+        }
+        fiscalProfiles.save(FiscalProfile.create("fiscal-" + conversation.id(), conversation.id(),
+                conversation.contactId(), FiscalPersonType.INDIVIDUAL, "Ana Souza",
+                "52998224725", "ana@example.com",
+                new FiscalAddress("01310-000", "Av. Paulista", "150", null, "Bela Vista",
+                        "São Paulo", "SP", "Brasil"), NOW));
     }
 
     private void supersedeTerms(String presentationId) {
@@ -469,6 +491,11 @@ class PixBriefingIntegrationTest {
         @Override
         public boolean available() {
             return true;
+        }
+
+        @Override
+        public AsaasCustomer ensureCustomer(AsaasCustomerRequest request) {
+            return new AsaasCustomer("cus_fiscal_1", request.name(), request.taxId());
         }
 
         @Override

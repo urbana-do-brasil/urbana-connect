@@ -1,5 +1,7 @@
 package br.com.urbana.connect.infrastructure.payment.asaas;
 
+import br.com.urbana.connect.domain.payment.model.AsaasCustomer;
+import br.com.urbana.connect.domain.payment.model.AsaasCustomerRequest;
 import br.com.urbana.connect.domain.payment.model.AsaasHostedCheckout;
 import br.com.urbana.connect.domain.payment.model.AsaasPixCharge;
 import br.com.urbana.connect.domain.payment.model.AsaasProviderPayment;
@@ -203,6 +205,85 @@ public final class HttpAsaasPaymentGateway implements AsaasPaymentGateway {
                 .toList();
     }
 
+    /**
+     * Reuses a provider customer with the same CPF/CNPJ or creates one from the
+     * fiscal profile collected by Urbana. No fiscal data is trusted from the
+     * payer's browser.
+     */
+    @Override
+    public AsaasCustomer ensureCustomer(AsaasCustomerRequest request) {
+        CustomerListResponse existing;
+        try {
+            existing = client.get()
+                    .uri(builder -> builder.path("/v3/customers")
+                            .queryParam("cpfCnpj", request.taxId())
+                            .queryParam("limit", 100)
+                            .build())
+                    .retrieve()
+                    .body(CustomerListResponse.class);
+        } catch (RestClientException failure) {
+            throw new PaymentProviderUnavailableException(
+                    "Asaas did not answer the customer lookup", failure);
+        }
+        List<CustomerResponse> matches = existing == null || existing.data() == null
+                ? List.of()
+                : existing.data().stream()
+                .filter(customer -> customer != null && customer.id() != null
+                        && !customer.id().isBlank()
+                        && request.taxId().equals(digits(customer.cpfCnpj())))
+                .toList();
+        if (matches.size() > 1) {
+            throw new PaymentProviderUnavailableException(
+                    "more than one Asaas customer uses the same tax id and requires review");
+        }
+        if (matches.size() == 1) {
+            CustomerResponse customer = matches.getFirst();
+            return new AsaasCustomer(customer.id(),
+                    customer.name() == null || customer.name().isBlank()
+                            ? request.name() : customer.name(),
+                    request.taxId());
+        }
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("name", request.name());
+        body.put("cpfCnpj", request.taxId());
+        body.put("email", request.email());
+        body.put("personType", request.personType());
+        body.put("postalCode", request.postalCode());
+        body.put("address", request.street());
+        body.put("addressNumber", request.number());
+        if (request.complement() != null) {
+            body.put("complement", request.complement());
+        }
+        body.put("province", request.district());
+        body.put("city", request.city());
+        body.put("state", request.state());
+        body.put("country", request.country());
+
+        CustomerResponse created;
+        try {
+            created = client.post()
+                    .uri("/v3/customers")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(body)
+                    .retrieve()
+                    .body(CustomerResponse.class);
+        } catch (RestClientException failure) {
+            throw new PaymentProviderUnavailableException(
+                    "Asaas rejected the customer registration", failure);
+        }
+        if (created == null || created.id() == null || created.id().isBlank()) {
+            throw new PaymentProviderUnavailableException("Asaas returned no customer id");
+        }
+        if (!request.taxId().equals(digits(created.cpfCnpj()))) {
+            throw new PaymentProviderUnavailableException(
+                    "Asaas returned a customer with a different tax id");
+        }
+        return new AsaasCustomer(created.id(),
+                created.name() == null || created.name().isBlank() ? request.name() : created.name(),
+                request.taxId());
+    }
+
     @Override
     public AsaasPixCharge createPixCharge(PixChargeRequest request) {
         Map<String, Object> body = new LinkedHashMap<>();
@@ -256,6 +337,10 @@ public final class HttpAsaasPaymentGateway implements AsaasPaymentGateway {
                 pixPayload, encodedImage, expiresAt);
     }
 
+    private static String digits(String value) {
+        return value == null ? "" : value.replaceAll("\\D", "");
+    }
+
     private static Instant parseExpiration(String value) {
         if (value == null || value.isBlank()) {
             return null;
@@ -293,5 +378,14 @@ public final class HttpAsaasPaymentGateway implements AsaasPaymentGateway {
     @JsonIgnoreProperties(ignoreUnknown = true)
     record PaymentResponse(String id, String checkoutSession, String status, String billingType,
                            BigDecimal value, String externalReference, Boolean deleted) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record CustomerListResponse(String object, Boolean hasMore, Integer totalCount, Integer limit,
+                                Integer offset, List<CustomerResponse> data) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record CustomerResponse(String id, String name, String cpfCnpj, String email) {
     }
 }

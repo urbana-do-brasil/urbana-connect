@@ -50,6 +50,7 @@ public class PixCheckoutService {
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private BriefingLocatorVault locatorVault;
+    private FiscalDataService fiscalData;
     private final PaymentProperties properties;
     private final ReceptionConversationGateway conversations;
     private final TermsAcceptanceUseCase termsAcceptance;
@@ -78,6 +79,11 @@ public class PixCheckoutService {
         this.locatorVault = locatorVault;
     }
 
+    /** Fiscal collection is mandatory in the wired payment flow. */
+    public void setFiscalDataService(FiscalDataService fiscalData) {
+        this.fiscalData = fiscalData;
+    }
+
     public boolean enabled() {
         return properties.getAsaas().isEnabled() && gateway.available();
     }
@@ -99,7 +105,6 @@ public class PixCheckoutService {
             throw new PaymentProviderUnavailableException("Asaas unit checkout is disabled");
         }
         PaymentMethod paymentMethod = PaymentMethod.from(method);
-        String customerId = requireConfigured(properties.getAsaas().getCustomerId(), "customerId");
         requireConfigured(properties.getAsaas().getApiKey(), "apiKey");
 
         CurrentTerms terms = requireCurrentTerms(conversation);
@@ -130,6 +135,7 @@ public class PixCheckoutService {
         if (replacing && current.status() == PaymentChargeStatus.RELEASED) {
             throw new IllegalStateException("briefing is already released for this contracting unit");
         }
+        String customerId = customerId(conversation, now);
 
         String rawToken = newBriefingToken();
         PaymentCharge pending = PaymentCharge.pendingCreation(newChargeId,
@@ -170,6 +176,12 @@ public class PixCheckoutService {
             conversations.save(prepared);
         }
         return result(active, rawToken, false);
+    }
+
+    private String customerId(ReceptionConversation conversation, Instant now) {
+        return fiscalData == null
+                ? requireConfigured(properties.getAsaas().getCustomerId(), "customerId")
+                : fiscalData.resolveAsaasCustomerId(conversation, now);
     }
 
     private AsaasPixCharge pixCharge(String customerId, BigDecimal amount,

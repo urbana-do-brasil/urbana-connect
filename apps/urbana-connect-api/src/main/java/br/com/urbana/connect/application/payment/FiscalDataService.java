@@ -1,0 +1,116 @@
+package br.com.urbana.connect.application.payment;
+
+import br.com.urbana.connect.domain.payment.model.AsaasCustomer;
+import br.com.urbana.connect.domain.payment.model.AsaasCustomerRequest;
+import br.com.urbana.connect.domain.payment.model.FiscalDataLockedException;
+import br.com.urbana.connect.domain.payment.model.FiscalDataRequiredException;
+import br.com.urbana.connect.domain.payment.model.FiscalDataTooEarlyException;
+import br.com.urbana.connect.domain.payment.model.FiscalProfile;
+import br.com.urbana.connect.domain.payment.port.out.AsaasPaymentGateway;
+import br.com.urbana.connect.domain.payment.port.out.FiscalProfileGateway;
+import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
+import br.com.urbana.connect.domain.reception.model.TermsStatus;
+import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
+import org.springframework.dao.DuplicateKeyException;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.util.Objects;
+import java.util.UUID;
+
+/**
+ * Collects and validates the fiscal identity once per open order, after the
+ * applicable terms acceptance and before any Pix or card charge exists. The
+ * same Asaas customer is reused across the units of the order. It never issues
+ * an invoice: fiscal emission stays in Urbana's existing manual process.
+ */
+public class FiscalDataService implements PaymentReadinessGate {
+    private final FiscalProfileGateway profiles;
+    private final AsaasPaymentGateway asaas;
+    private final ReceptionConversationGateway conversations;
+    private final Clock clock;
+
+    public FiscalDataService(FiscalProfileGateway profiles, AsaasPaymentGateway asaas,
+                             ReceptionConversationGateway conversations, Clock clock) {
+        this.profiles = Objects.requireNonNull(profiles, "profiles");
+        this.asaas = Objects.requireNonNull(asaas, "asaas");
+        this.conversations = Objects.requireNonNull(conversations, "conversations");
+        this.clock = Objects.requireNonNull(clock, "clock");
+    }
+
+    public FiscalDataResult submit(String contactId, FiscalDataInput input) {
+        Objects.requireNonNull(input, "input");
+        ReceptionConversation conversation = conversations.findByContactId(contactId)
+                .orElseThrow(() -> new IllegalArgumentException("conversation does not exist"));
+        requireTermsAccepted(conversation);
+        Instant now = clock.instant();
+
+        FiscalProfile candidate = FiscalProfile.create(UUID.randomUUID().toString(),
+                conversation.id(), conversation.contactId(), input.personType(), input.name(),
+                input.taxId(), input.email(), input.toAddress(), now);
+
+        FiscalProfile existing = profiles.findByConversationId(conversation.id()).orElse(null);
+        if (existing != null) {
+            if (!existing.fiscalContentEquals(candidate)) {
+                throw new FiscalDataLockedException(
+                        "fiscal data is already recorded for this order; a correction requires human review");
+            }
+            return new FiscalDataResult(resolveCustomer(existing, now), true);
+        }
+
+        FiscalProfile saved;
+        try {
+            saved = profiles.save(candidate);
+        } catch (DuplicateKeyException race) {
+            FiscalProfile concurrent = profiles.findByConversationId(conversation.id())
+                    .orElseThrow(() -> race);
+            if (!concurrent.fiscalContentEquals(candidate)) {
+                throw new FiscalDataLockedException(
+                        "fiscal data is already recorded for this order; a correction requires human review");
+            }
+            return new FiscalDataResult(resolveCustomer(concurrent, now), true);
+        }
+        return new FiscalDataResult(resolveCustomer(saved, now), false);
+    }
+
+    @Override
+    public void requireReady(ReceptionConversation conversation) {
+        requireForConversation(conversation);
+    }
+
+    public FiscalProfile requireForConversation(ReceptionConversation conversation) {
+        Objects.requireNonNull(conversation, "conversation");
+        return profiles.findByConversationId(conversation.id())
+                .orElseThrow(() -> new FiscalDataRequiredException(
+                        "fiscal data is required before the payment charge is created"));
+    }
+
+    /**
+     * Provider id used by both single-unit and joint charges. A previously
+     * resolved customer is reused without another provider call.
+     */
+    public String resolveAsaasCustomerId(ReceptionConversation conversation, Instant now) {
+        return resolveCustomer(requireForConversation(conversation), now).asaasCustomerId();
+    }
+
+    private FiscalProfile resolveCustomer(FiscalProfile profile, Instant now) {
+        if (profile.asaasCustomerId() != null && !profile.asaasCustomerId().isBlank()) {
+            return profile;
+        }
+        AsaasCustomer customer = asaas.ensureCustomer(new AsaasCustomerRequest(profile.name(),
+                profile.taxId(), profile.email(), profile.personType().asaasValue(),
+                profile.address().postalCode(), profile.address().street(), profile.address().number(),
+                profile.address().complement(), profile.address().district(), profile.address().city(),
+                profile.address().state(), profile.address().country()));
+        return profiles.save(profile.withAsaasCustomer(customer.customerId(), now));
+    }
+
+    private static void requireTermsAccepted(ReceptionConversation conversation) {
+        if (conversation.termsStatus() != TermsStatus.ACCEPTED
+                || conversation.activeTermsConsentId() == null
+                || conversation.contractingUnitId() == null) {
+            throw new FiscalDataTooEarlyException(
+                    "fiscal data is collected only after the current terms acceptance");
+        }
+    }
+}

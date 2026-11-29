@@ -3,8 +3,15 @@ package br.com.urbana.connect.application.reception.tools;
 import br.com.urbana.connect.application.notice.NoticePreferenceService;
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
 import br.com.urbana.connect.application.reception.TermsAcceptanceUseCase;
+import br.com.urbana.connect.application.payment.FiscalDataInput;
+import br.com.urbana.connect.application.payment.FiscalDataResult;
+import br.com.urbana.connect.application.payment.FiscalDataService;
 import br.com.urbana.connect.application.payment.PixCheckoutResult;
 import br.com.urbana.connect.application.payment.PixCheckoutService;
+import br.com.urbana.connect.domain.payment.model.FiscalDataLockedException;
+import br.com.urbana.connect.domain.payment.model.FiscalDataRequiredException;
+import br.com.urbana.connect.domain.payment.model.FiscalDataTooEarlyException;
+import br.com.urbana.connect.domain.payment.model.FiscalPersonType;
 import br.com.urbana.connect.domain.payment.model.PaymentMethod;
 import br.com.urbana.connect.domain.payment.model.PaymentProviderUnavailableException;
 import br.com.urbana.connect.domain.reception.model.CustomerFact;
@@ -53,6 +60,8 @@ public final class StatefulDomainToolService implements DomainToolService {
     private static final String PAYMENT_MODE = "paymentMode";
     private static final String PAYMENT_MODE_PROVIDER = "PROVIDER";
     private static final String PAYMENT_MODE_LEGACY_PROOF = "LEGACY_PROOF";
+    private static final List<String> FISCAL_FIELDS = List.of("personType", "name", "taxId",
+            "email", "postalCode", "street", "number", "district", "city", "state");
     public static final String HUMAN_HANDOFF_ACK =
             "Vou encaminhar sua conversa para a arquiteta, que continuará com você por aqui.";
     private final CommercialPolicyService policy;
@@ -63,6 +72,7 @@ public final class StatefulDomainToolService implements DomainToolService {
     private HumanHandoffNotificationGateway handoffNotifications;
     private TermsAcceptanceUseCase termsAcceptance;
     private PixCheckoutService pixCheckout;
+    private FiscalDataService fiscalData;
     private NoticePreferenceService noticePreferences;
 
     public StatefulDomainToolService(CommercialPolicyService policy,
@@ -121,6 +131,11 @@ public final class StatefulDomainToolService implements DomainToolService {
     }
 
     @Autowired(required = false)
+    public void setFiscalDataService(FiscalDataService fiscalData) {
+        this.fiscalData = fiscalData;
+    }
+
+    @Autowired(required = false)
     public void setNoticePreferenceService(NoticePreferenceService noticePreferences) {
         this.noticePreferences = noticePreferences;
     }
@@ -153,6 +168,7 @@ public final class StatefulDomainToolService implements DomainToolService {
                 case UPDATE_CUSTOMER_FACT -> updateFact(contactId, args, context);
                 case LIST_AVAILABLE_SERVICES -> listServices();
                 case PREPARE_TERMS -> prepareTerms(contactId, args, context);
+                case COLLECT_FISCAL_DATA -> collectFiscalData(contactId, args);
                 case PREPARE_PAYMENT -> preparePayment(contactId, args, context);
                 case REQUEST_HUMAN_HANDOFF -> handoff(contactId, args, context);
             };
@@ -172,6 +188,9 @@ public final class StatefulDomainToolService implements DomainToolService {
             RuntimeException rejection) {
         return switch (toolName) {
             case PREPARE_PAYMENT -> {
+                if (rejection instanceof FiscalDataRequiredException) {
+                    yield fiscalDataRequiredRejection();
+                }
                 if (isMissingPaymentMethod(args) || isPaymentMethodRejection(rejection)) {
                     yield paymentMethodRejection(isMissingPaymentMethod(args) ? List.of("method") : List.of());
                 }
@@ -198,6 +217,22 @@ public final class StatefulDomainToolService implements DomainToolService {
                         "SERVICE_NOT_CONFIRMED", "CONFIRM_SERVICE", List.of("serviceType"),
                         "Preciso confirmar o serviço escolhido antes de apresentar os termos.");
             }
+            case COLLECT_FISCAL_DATA -> {
+                if (rejection instanceof FiscalDataTooEarlyException) {
+                    yield new DomainToolInvocationUseCase.DomainRejectionException(
+                            "FISCAL_DATA_TOO_EARLY", "ASK_FOR_CLEAR_ACCEPTANCE", List.of(),
+                            "Antes dos dados fiscais, preciso do seu aceite claro dos termos.");
+                }
+                if (rejection instanceof FiscalDataLockedException) {
+                    yield new DomainToolInvocationUseCase.DomainRejectionException(
+                            "FISCAL_DATA_LOCKED", "WAIT_OR_HANDOFF", List.of(),
+                            "Os dados fiscais deste pedido já foram registrados. Para corrigir, "
+                                    + "vou chamar a arquiteta.");
+                }
+                yield new DomainToolInvocationUseCase.DomainRejectionException(
+                        "FISCAL_DATA_INVALID", "ASK_FOR_FISCAL_DATA", FISCAL_FIELDS,
+                        "Preciso conferir os dados fiscais para continuar.");
+            }
             case UPDATE_CUSTOMER_FACT -> new DomainToolInvocationUseCase.DomainRejectionException(
                     "CUSTOMER_INFORMATION_INVALID", "ASK_FOR_CLARIFICATION", List.of(),
                     "Preciso confirmar essa informação antes de continuar.");
@@ -215,6 +250,13 @@ public final class StatefulDomainToolService implements DomainToolService {
         return new DomainToolInvocationUseCase.DomainRejectionException(
                 "PAYMENT_METHOD_INVALID", "ASK_FOR_PAYMENT_METHOD", missingFields,
                 "Para continuar, você prefere realizar o pagamento via PIX ou cartão de crédito?");
+    }
+
+    private static DomainToolInvocationUseCase.DomainRejectionException fiscalDataRequiredRejection() {
+        return new DomainToolInvocationUseCase.DomainRejectionException(
+                "FISCAL_DATA_REQUIRED", "ASK_FOR_FISCAL_DATA", FISCAL_FIELDS,
+                "Antes de gerar o pagamento, preciso dos dados fiscais em um único bloco: "
+                        + "nome ou razão social, CPF ou CNPJ, e-mail e endereço com CEP.");
     }
 
     private static DomainToolInvocationUseCase.DomainRejectionException termsRejection() {
@@ -376,6 +418,29 @@ public final class StatefulDomainToolService implements DomainToolService {
         return result;
     }
 
+    private Map<String, Object> collectFiscalData(String contactId, Map<String, Object> args) {
+        if (fiscalData == null) {
+            throw new IllegalStateException("fiscal data collection is unavailable");
+        }
+        String country = optionalStringArg(args, "country");
+        FiscalDataInput input = new FiscalDataInput(
+                FiscalPersonType.from(stringArg(args, "personType")),
+                stringArg(args, "name"), stringArg(args, "taxId"), stringArg(args, "email"),
+                stringArg(args, "postalCode"), stringArg(args, "street"), stringArg(args, "number"),
+                optionalStringArg(args, "complement"), stringArg(args, "district"),
+                stringArg(args, "city"), stringArg(args, "state"),
+                country == null ? "Brasil" : country);
+        FiscalDataResult result = fiscalData.submit(contactId, input);
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("status", result.duplicate() ? "ALREADY_RECORDED" : "RECORDED");
+        payload.put("personType", result.profile().personType().name());
+        payload.put("taxIdMasked", result.profile().maskedTaxId());
+        payload.put("nextAction", "PREPARE_PAYMENT");
+        payload.put(CUSTOMER_MESSAGE,
+                "Dados fiscais registrados. Agora posso gerar o Pix ou o link de cartão.");
+        return payload;
+    }
+
     private Map<String, Object> preparePayment(String contactId, Map<String, Object> args,
                                                 ToolExecutionContext context) {
         Instant now = context.now();
@@ -395,6 +460,9 @@ public final class StatefulDomainToolService implements DomainToolService {
         }
         termsAcceptance.requireAcceptedEvidence(conversation);
         String method = stringArg(args, "method");
+        if (pixCheckout != null && pixCheckout.enabled() && fiscalData != null) {
+            fiscalData.requireReady(conversation);
+        }
         if (pixCheckout != null && pixCheckout.enabled() && isHostedCheckoutMethod(method)) {
             return pixCheckoutResult(conversation, pixCheckout.createOrResume(conversation, method, now));
         }
@@ -740,6 +808,11 @@ public final class StatefulDomainToolService implements DomainToolService {
             throw new IllegalArgumentException(key + " is required");
         }
         return value.toString().trim();
+    }
+
+    private static String optionalStringArg(Map<String, Object> args, String key) {
+        Object value = args.get(key);
+        return value == null || value.toString().isBlank() ? null : value.toString().trim();
     }
 
     /**

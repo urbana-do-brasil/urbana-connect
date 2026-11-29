@@ -1,12 +1,18 @@
 package br.com.urbana.connect.application.payment;
 
 import br.com.urbana.connect.domain.conversation.port.out.WhatsAppMessageGateway;
+import br.com.urbana.connect.domain.payment.model.AsaasCustomer;
+import br.com.urbana.connect.domain.payment.model.AsaasCustomerRequest;
 import br.com.urbana.connect.domain.payment.model.AsaasHostedCheckout;
 import br.com.urbana.connect.domain.payment.model.AsaasPixCharge;
 import br.com.urbana.connect.domain.payment.model.AsaasProviderPayment;
+import br.com.urbana.connect.domain.payment.model.FiscalAddress;
+import br.com.urbana.connect.domain.payment.model.FiscalPersonType;
+import br.com.urbana.connect.domain.payment.model.FiscalProfile;
 import br.com.urbana.connect.domain.payment.model.HostedCardCheckoutRequest;
 import br.com.urbana.connect.domain.payment.model.PixChargeRequest;
 import br.com.urbana.connect.domain.payment.port.out.AsaasPaymentGateway;
+import br.com.urbana.connect.domain.payment.port.out.FiscalProfileGateway;
 import br.com.urbana.connect.domain.reception.model.CommercialStage;
 import br.com.urbana.connect.domain.reception.model.PaymentStatus;
 import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
@@ -107,6 +113,9 @@ class UnitCheckoutCatalogIntegrationTest {
     private TermsConsentAuditGateway audits;
 
     @Autowired
+    private FiscalProfileGateway fiscalProfiles;
+
+    @Autowired
     private ReceptionTranscriptGateway transcript;
 
     @Autowired
@@ -122,6 +131,7 @@ class UnitCheckoutCatalogIntegrationTest {
     void resetState() {
         mongoTemplate.remove(new Query(), "payment_charges");
         mongoTemplate.remove(new Query(), "payment_events");
+        mongoTemplate.remove(new Query(), "payment_fiscal_profiles");
         mongoTemplate.remove(new Query(), "briefing_release_notices");
         mongoTemplate.remove(new Query(), "terms_consent_audits");
         mongoTemplate.remove(new Query(), "reception_conversations");
@@ -152,7 +162,7 @@ class UnitCheckoutCatalogIntegrationTest {
                 assertThat(line.description()).contains(item.name(), "sala");
             });
             assertThat(request.externalReference()).isEqualTo(charge.get("chargeId").asText());
-            assertThat(request.customerId()).isEqualTo("cus_test_sandbox");
+            assertThat(request.customerId()).isEqualTo("cus_fiscal_1");
 
             String checkoutId = charge.get("providerChargeId").asText();
             asaas.paymentsByCheckout.put(checkoutId, List.of(cardPayment(checkoutId, "pay_card_1",
@@ -401,7 +411,11 @@ class UnitCheckoutCatalogIntegrationTest {
                 "acceptance-event-" + alias, "acceptance-message-" + alias, "Aceito os termos",
                 conversation.version(), NOW.plusSeconds(5));
         assertThat(accepted.status()).isEqualTo(TermsConsentStatus.ACCEPTED);
-        conversations.save(conversation.acceptTerms(NOW.plusSeconds(5)));
+        ReceptionConversation current = conversations.save(conversation.acceptTerms(NOW.plusSeconds(5)));
+        fiscalProfiles.save(FiscalProfile.create("fiscal-" + alias, current.id(), contactId,
+                FiscalPersonType.INDIVIDUAL, "Ana Souza", "52998224725", "ana@example.com",
+                new FiscalAddress("01310-000", "Av. Paulista", "150", null, "Bela Vista",
+                        "São Paulo", "SP", "Brasil"), NOW));
     }
 
     private JsonNode create(String alias, String method) throws Exception {
@@ -504,6 +518,11 @@ class UnitCheckoutCatalogIntegrationTest {
         @Override
         public boolean available() {
             return true;
+        }
+
+        @Override
+        public AsaasCustomer ensureCustomer(AsaasCustomerRequest request) {
+            return new AsaasCustomer("cus_fiscal_1", request.name(), request.taxId());
         }
 
         @Override

@@ -7,6 +7,7 @@ import br.com.urbana.connect.domain.briefing.port.out.BriefingRetentionGateway;
 import br.com.urbana.connect.domain.notice.port.out.BriefingLocatorVault;
 import br.com.urbana.connect.domain.payment.port.out.AsaasPaymentGateway;
 import br.com.urbana.connect.domain.payment.port.out.BriefingReleaseNoticeGateway;
+import br.com.urbana.connect.domain.payment.port.out.FiscalProfileGateway;
 import br.com.urbana.connect.domain.payment.port.out.JointChargeGateway;
 import br.com.urbana.connect.domain.payment.port.out.PaymentChargeGateway;
 import br.com.urbana.connect.domain.payment.port.out.PaymentEventGateway;
@@ -15,10 +16,12 @@ import br.com.urbana.connect.domain.reception.port.out.TermsConsentAuditGateway;
 import br.com.urbana.connect.infrastructure.payment.asaas.DisabledAsaasPaymentGateway;
 import br.com.urbana.connect.infrastructure.payment.asaas.HttpAsaasPaymentGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.payment.MongoBriefingReleaseNoticeGateway;
+import br.com.urbana.connect.infrastructure.persistence.mongodb.payment.MongoFiscalProfileGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.payment.MongoJointChargeGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.payment.MongoPaymentChargeGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.payment.MongoPaymentEventGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.payment.SpringDataBriefingReleaseNoticeRepository;
+import br.com.urbana.connect.infrastructure.persistence.mongodb.payment.SpringDataFiscalProfileRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.payment.SpringDataJointChargeRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.payment.SpringDataPaymentChargeRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.payment.SpringDataPaymentEventRepository;
@@ -66,8 +69,22 @@ public class PaymentConfiguration {
     }
 
     @Bean
+    public FiscalProfileGateway fiscalProfileGateway(
+            SpringDataFiscalProfileRepository repository) {
+        return new MongoFiscalProfileGateway(repository);
+    }
+
+    @Bean
     public Clock paymentClock() {
         return Clock.systemUTC();
+    }
+
+    @Bean
+    public FiscalDataService fiscalDataService(FiscalProfileGateway profiles,
+                                               AsaasPaymentGateway gateway,
+                                               ReceptionConversationGateway conversations,
+                                               Clock paymentClock) {
+        return new FiscalDataService(profiles, gateway, conversations, paymentClock);
     }
 
     @Bean
@@ -89,11 +106,13 @@ public class PaymentConfiguration {
                                                  PaymentChargeGateway charges,
                                                  BriefingReleaseNoticeGateway notices,
                                                  AsaasPaymentGateway gateway,
+                                                 FiscalDataService fiscalData,
                                                  ObjectProvider<BriefingLocatorVault> locatorVault,
                                                  Clock paymentClock) {
         PixCheckoutService service = new PixCheckoutService(properties, conversations, termsAcceptance,
                 policy, charges, notices, gateway, paymentClock);
         locatorVault.ifAvailable(service::setBriefingLocatorVault);
+        service.setFiscalDataService(fiscalData);
         return service;
     }
 
@@ -104,11 +123,13 @@ public class PaymentConfiguration {
                                                  CommercialPolicyService policy,
                                                  JointChargeGateway jointCharges,
                                                  AsaasPaymentGateway gateway,
+                                                 FiscalDataService fiscalData,
                                                  ObjectProvider<BriefingLocatorVault> locatorVault,
                                                  Clock paymentClock) {
         JointChargeService service = new JointChargeService(properties, conversations, audits, policy,
                 jointCharges, gateway, paymentClock);
         locatorVault.ifAvailable(service::setBriefingLocatorVault);
+        service.setFiscalDataService(fiscalData);
         return service;
     }
 

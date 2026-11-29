@@ -1,5 +1,7 @@
 package br.com.urbana.connect.infrastructure.payment.asaas;
 
+import br.com.urbana.connect.domain.payment.model.AsaasCustomer;
+import br.com.urbana.connect.domain.payment.model.AsaasCustomerRequest;
 import br.com.urbana.connect.domain.payment.model.AsaasHostedCheckout;
 import br.com.urbana.connect.domain.payment.model.AsaasPixCharge;
 import br.com.urbana.connect.domain.payment.model.AsaasProviderPayment;
@@ -205,6 +207,125 @@ class HttpAsaasPaymentGatewayTest {
 
         gateway.cancelCharge("pay_1");
         server.verify();
+    }
+
+    @Test
+    void createsTheAsaasCustomerWhenTheTaxIdIsNotRegisteredYet() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        HttpAsaasPaymentGateway gateway = new HttpAsaasPaymentGateway(builder,
+                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test",
+                Duration.ofSeconds(2));
+
+        server.expect(requestTo("https://api-sandbox.asaas.com/v3/customers"
+                        + "?cpfCnpj=52998224725&limit=100"))
+                .andExpect(method(HttpMethod.GET))
+                .andExpect(header("access_token", "sandbox-key"))
+                .andRespond(withSuccess("""
+                        {"object":"list","hasMore":false,"totalCount":0,"limit":100,"offset":0,
+                         "data":[]}
+                        """, MediaType.APPLICATION_JSON));
+        server.expect(requestTo("https://api-sandbox.asaas.com/v3/customers"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(jsonPath("$.name").value("Ana Souza"))
+                .andExpect(jsonPath("$.cpfCnpj").value("52998224725"))
+                .andExpect(jsonPath("$.email").value("ana@example.com"))
+                .andExpect(jsonPath("$.personType").value("FISICA"))
+                .andExpect(jsonPath("$.postalCode").value("01310000"))
+                .andExpect(jsonPath("$.address").value("Av. Paulista"))
+                .andExpect(jsonPath("$.addressNumber").value("150"))
+                .andExpect(jsonPath("$.complement").value("Sala 201"))
+                .andExpect(jsonPath("$.province").value("Bela Vista"))
+                .andExpect(jsonPath("$.city").value("São Paulo"))
+                .andExpect(jsonPath("$.state").value("SP"))
+                .andExpect(jsonPath("$.country").value("Brasil"))
+                .andRespond(withSuccess("""
+                        {"id":"cus_1","name":"Ana Souza","cpfCnpj":"52998224725",
+                         "email":"ana@example.com"}
+                        """, MediaType.APPLICATION_JSON));
+
+        AsaasCustomer customer = gateway.ensureCustomer(request());
+
+        assertThat(customer.customerId()).isEqualTo("cus_1");
+        assertThat(customer.taxId()).isEqualTo("52998224725");
+        assertThat(customer.name()).isEqualTo("Ana Souza");
+        server.verify();
+    }
+
+    @Test
+    void reusesAnExistingAsaasCustomerWithTheSameTaxId() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        HttpAsaasPaymentGateway gateway = new HttpAsaasPaymentGateway(builder,
+                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test",
+                Duration.ofSeconds(2));
+
+        server.expect(requestTo("https://api-sandbox.asaas.com/v3/customers"
+                        + "?cpfCnpj=52998224725&limit=100"))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("""
+                        {"object":"list","hasMore":false,"totalCount":1,"limit":100,"offset":0,
+                         "data":[{"id":"cus_existing","name":"Ana Souza",
+                                  "cpfCnpj":"52998224725","email":"ana@example.com"}]}
+                        """, MediaType.APPLICATION_JSON));
+
+        AsaasCustomer customer = gateway.ensureCustomer(request());
+
+        assertThat(customer.customerId()).isEqualTo("cus_existing");
+        server.verify();
+    }
+
+    @Test
+    void refusesToGuessWhenMoreThanOneAsaasCustomerUsesTheSameTaxId() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        HttpAsaasPaymentGateway gateway = new HttpAsaasPaymentGateway(builder,
+                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test",
+                Duration.ofSeconds(2));
+
+        server.expect(requestTo("https://api-sandbox.asaas.com/v3/customers"
+                        + "?cpfCnpj=52998224725&limit=100"))
+                .andRespond(withSuccess("""
+                        {"object":"list","hasMore":false,"totalCount":2,"limit":100,"offset":0,
+                         "data":[{"id":"cus_1","name":"Ana Souza","cpfCnpj":"52998224725"},
+                                 {"id":"cus_2","name":"Ana Souza","cpfCnpj":"52998224725"}]}
+                        """, MediaType.APPLICATION_JSON));
+
+        assertThatThrownBy(() -> gateway.ensureCustomer(request()))
+                .isInstanceOf(PaymentProviderUnavailableException.class)
+                .hasMessageContaining("more than one");
+        server.verify();
+    }
+
+    @Test
+    void rejectsACustomerResponseWithADifferentTaxId() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        HttpAsaasPaymentGateway gateway = new HttpAsaasPaymentGateway(builder,
+                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test",
+                Duration.ofSeconds(2));
+
+        server.expect(requestTo("https://api-sandbox.asaas.com/v3/customers"
+                        + "?cpfCnpj=52998224725&limit=100"))
+                .andRespond(withSuccess("""
+                        {"object":"list","hasMore":false,"totalCount":0,"limit":100,"offset":0,
+                         "data":[]}
+                        """, MediaType.APPLICATION_JSON));
+        server.expect(requestTo("https://api-sandbox.asaas.com/v3/customers"))
+                .andRespond(withSuccess("""
+                        {"id":"cus_1","name":"Ana Souza","cpfCnpj":"11222333000181"}
+                        """, MediaType.APPLICATION_JSON));
+
+        assertThatThrownBy(() -> gateway.ensureCustomer(request()))
+                .isInstanceOf(PaymentProviderUnavailableException.class)
+                .hasMessageContaining("different tax id");
+        server.verify();
+    }
+
+    private static AsaasCustomerRequest request() {
+        return new AsaasCustomerRequest("Ana Souza", "52998224725", "ana@example.com", "FISICA",
+                "01310000", "Av. Paulista", "150", "Sala 201", "Bela Vista", "São Paulo", "SP",
+                "Brasil");
     }
 
     @Test
