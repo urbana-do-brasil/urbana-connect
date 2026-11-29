@@ -130,7 +130,7 @@ class PluginToolsTest(unittest.TestCase):
 
         self.assertFalse(json.loads(result)["ok"])
 
-    def test_fiscal_schema_requires_one_complete_block(self):
+    def test_fiscal_schema_opens_private_form_without_model_fields(self):
         registered = []
 
         class Context:
@@ -141,52 +141,28 @@ class PluginToolsTest(unittest.TestCase):
         fiscal = next(item["schema"] for item in registered
                       if item["name"] == "collect_fiscal_data")
 
-        self.assertEqual(fiscal["parameters"]["required"], [
-            "personType", "name", "taxId", "email", "postalCode",
-            "street", "number", "district", "city", "state",
-        ])
-        self.assertEqual(fiscal["parameters"]["properties"]["personType"]["enum"], ["PF", "PJ"])
-        self.assertIn("nota fiscal", fiscal["description"].lower())
+        self.assertEqual(fiscal["parameters"]["required"], [])
+        self.assertEqual(fiscal["parameters"]["properties"], {})
+        self.assertIn("link privado", fiscal["description"].lower())
+        self.assertIn("não passam pelo modelo", fiscal["description"].lower())
 
-    def test_fiscal_dispatch_forwards_only_the_business_block(self):
+    def test_fiscal_dispatch_forwards_no_personal_data(self):
         requests = []
 
         def opener(req, timeout):
             requests.append(json.loads(req.data.decode("utf-8")))
-            return FakeResponse({"ok": True, "result": {"status": "RECORDED"}})
+            return FakeResponse({"ok": True, "result": {
+                "status": "PENDING", "pageUrl": "https://connect.test/pagamento/dados-fiscais/token",
+            }})
 
-        result = dispatch_tool("collect_fiscal_data", {
-            "personType": "PF",
-            "name": "Ana Souza",
-            "taxId": "52998224725",
-            "email": "ana@example.com",
-            "postalCode": "01310000",
-            "street": "Av. Paulista",
-            "number": "150",
-            "district": "Bela Vista",
-            "city": "São Paulo",
-            "state": "SP",
-        }, {"task_id": "session-1"}, PluginClient("http://internal", "token", opener))
+        result = dispatch_tool("collect_fiscal_data", {},
+                               {"task_id": "session-1"},
+                               PluginClient("http://internal", "token", opener))
 
         self.assertEqual(json.loads(result)["ok"], True)
-        self.assertEqual(requests[0]["arguments"]["taxId"], "52998224725")
+        self.assertEqual(requests[0]["arguments"], {})
         self.assertNotIn("contactId", requests[0])
-
-    def test_fiscal_dispatch_rejects_an_unknown_person_type(self):
-        result = dispatch_tool("collect_fiscal_data", {
-            "personType": "OTHER",
-            "name": "Ana Souza",
-            "taxId": "52998224725",
-            "email": "ana@example.com",
-            "postalCode": "01310000",
-            "street": "Av. Paulista",
-            "number": "150",
-            "district": "Bela Vista",
-            "city": "São Paulo",
-            "state": "SP",
-        }, {"task_id": "session-1"}, None)
-
-        self.assertFalse(json.loads(result)["ok"])
+        self.assertNotIn("taxId", json.dumps(requests[0]))
 
     def test_soul_requires_progressive_replies_and_safe_payment_method_question(self):
         soul = (Path(__file__).resolve().parents[2] / "profile" / "SOUL.md").read_text()

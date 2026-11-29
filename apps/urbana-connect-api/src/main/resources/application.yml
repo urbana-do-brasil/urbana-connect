@@ -93,6 +93,11 @@ urbana:
     poc-api:
       enabled: ${PAYMENTS_POC_API_ENABLED:false}
       token: ${PAYMENTS_POC_API_TOKEN:}
+    fiscal-form:
+      # Private page used by the chat only through an opaque link; the model
+      # never receives the fiscal fields.
+      page-base-url: ${FISCAL_FORM_BASE_URL:}
+      ttl: ${FISCAL_FORM_TTL:24h}
   minors-consent:
     # Private legal-guardian page for a minor's environment. The internal token
     # is required only to issue a link; a blank value makes issuance default-deny.

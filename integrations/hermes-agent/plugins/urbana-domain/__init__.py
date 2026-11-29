@@ -32,10 +32,10 @@ TOOL_DESCRIPTIONS = {
         "Use somente nesse momento; não use para dúvidas, explicações ou comparação de serviços."
     ),
     "collect_fiscal_data": (
-        "Registra os dados fiscais do pedido em um único bloco, depois dos aceites aplicáveis e "
-        "antes de gerar Pix ou link de cartão. Peça nome completo ou razão social, CPF ou CNPJ, "
-        "e-mail e endereço com CEP. Não peça os mesmos dados novamente por ambiente: o mesmo "
-        "tomador vale para a cobrança conjunta. Não prometa emissão automática de nota fiscal."
+        "Abre um link privado para o cliente preencher os dados fiscais do pedido. Use depois "
+        "dos aceites aplicáveis e antes de gerar Pix ou link de cartão. Não peça CPF, CNPJ, "
+        "e-mail ou endereço no chat: esses dados não passam pelo modelo. O mesmo tomador vale "
+        "para a cobrança conjunta. Não prometa emissão automática de nota fiscal."
     ),
     "get_open_order": (
         "Consulta o pedido em aberto da conversa com a lista numerada de serviço, ambiente, "
@@ -110,22 +110,8 @@ def _schema(tool_name: str) -> dict:
         parameters["properties"] = {"serviceType": {"type": "string"}}
         parameters["required"] = ["serviceType"]
     elif tool_name == "collect_fiscal_data":
-        parameters["properties"] = {
-            "personType": {"type": "string", "enum": ["PF", "PJ"]},
-            "name": {"type": "string"},
-            "taxId": {"type": "string"},
-            "email": {"type": "string"},
-            "postalCode": {"type": "string"},
-            "street": {"type": "string"},
-            "number": {"type": "string"},
-            "complement": {"type": "string"},
-            "district": {"type": "string"},
-            "city": {"type": "string"},
-            "state": {"type": "string"},
-            "country": {"type": "string"},
-        }
-        parameters["required"] = ["personType", "name", "taxId", "email", "postalCode",
-                                  "street", "number", "district", "city", "state"]
+        parameters["properties"] = {}
+        parameters["required"] = []
     elif tool_name == "add_order_item":
         parameters["properties"] = {
             "serviceType": {"type": "string"},

@@ -8,6 +8,7 @@ import br.com.urbana.connect.domain.minorsconsent.port.out.MinorConsentGate;
 import br.com.urbana.connect.domain.minorsconsent.port.out.MinorConsentRequestGateway;
 import br.com.urbana.connect.domain.notice.port.out.BriefingLocatorVault;
 import br.com.urbana.connect.domain.payment.port.out.AsaasPaymentGateway;
+import br.com.urbana.connect.domain.payment.port.out.FiscalFormGateway;
 import br.com.urbana.connect.domain.payment.port.out.BriefingReleaseNoticeGateway;
 import br.com.urbana.connect.domain.payment.port.out.FiscalProfileGateway;
 import br.com.urbana.connect.domain.payment.port.out.JointChargeGateway;
@@ -19,24 +20,29 @@ import br.com.urbana.connect.domain.reception.port.out.TermsConsentAuditGateway;
 import br.com.urbana.connect.infrastructure.payment.asaas.DisabledAsaasPaymentGateway;
 import br.com.urbana.connect.infrastructure.payment.asaas.HttpAsaasPaymentGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.payment.MongoBriefingReleaseNoticeGateway;
+import br.com.urbana.connect.infrastructure.persistence.mongodb.payment.MongoFiscalFormGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.payment.MongoFiscalProfileGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.payment.MongoJointChargeGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.payment.MongoPaymentChargeGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.payment.MongoPaymentEventGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.payment.SpringDataBriefingReleaseNoticeRepository;
+import br.com.urbana.connect.infrastructure.persistence.mongodb.payment.SpringDataFiscalFormRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.payment.SpringDataFiscalProfileRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.payment.SpringDataJointChargeRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.payment.SpringDataPaymentChargeRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.payment.SpringDataPaymentEventRepository;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
+import org.springframework.boot.convert.DurationStyle;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.web.client.RestClient;
 
 import java.time.Clock;
+import java.time.Duration;
 
 /**
  * Payment wiring is always present so the default-off flag is enforced in one
@@ -75,6 +81,23 @@ public class PaymentConfiguration {
     public FiscalProfileGateway fiscalProfileGateway(
             SpringDataFiscalProfileRepository repository) {
         return new MongoFiscalProfileGateway(repository);
+    }
+
+    @Bean
+    public FiscalFormGateway fiscalFormGateway(SpringDataFiscalFormRepository repository,
+                                               MongoTemplate template) {
+        return new MongoFiscalFormGateway(repository, template);
+    }
+
+    @Bean
+    public FiscalFormService fiscalFormService(FiscalFormGateway forms, FiscalDataService fiscalData,
+                                               Clock paymentClock,
+                                               @Value("${urbana.payments.fiscal-form.page-base-url:}")
+                                               String pageBaseUrl,
+                                               @Value("${urbana.payments.fiscal-form.ttl:24h}")
+                                               String ttl) {
+        return new FiscalFormService(forms, fiscalData, paymentClock, pageBaseUrl,
+                DurationStyle.detectAndParse(ttl));
     }
 
     @Bean

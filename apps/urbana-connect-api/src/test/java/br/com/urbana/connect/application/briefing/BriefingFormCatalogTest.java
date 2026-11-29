@@ -91,6 +91,28 @@ class BriefingFormCatalogTest {
     }
 
     @Test
+    void addsTheApprovedDrawingAndReformaInstructionsToTheRequiredUpload() {
+        for (String service : List.of("DECOR_INTERIORES", "DECOR_PINTURA", "DECOR_FACHADA", "DECOR_REFORMA")) {
+            BriefingFormDefinition form = catalog.formFor(service).orElseThrow();
+            assertThat(form.visibleQuestions(Map.of()).stream()
+                    .filter(question -> question.type() == BriefingFormDefinition.QuestionType.FILE_UPLOAD)
+                    .filter(BriefingFormDefinition.Question::required)
+                    .map(BriefingFormDefinition.Question::description))
+                    .anySatisfy(description -> assertThat(description).contains("desenho simples"));
+        }
+        assertThat(catalog.formFor("DECOR_REFORMA").orElseThrow().visibleQuestions(Map.of()).stream()
+                .filter(question -> question.type() == BriefingFormDefinition.QuestionType.FILE_UPLOAD)
+                .filter(BriefingFormDefinition.Question::required)
+                .map(BriefingFormDefinition.Question::description))
+                .anySatisfy(description -> assertThat(description).contains("tomadas", "interruptores"));
+        assertThat(catalog.formFor("DECOR_INTERIORES").orElseThrow().visibleQuestions(Map.of()).stream()
+                .filter(question -> question.type() == BriefingFormDefinition.QuestionType.FILE_UPLOAD)
+                .filter(BriefingFormDefinition.Question::required)
+                .map(BriefingFormDefinition.Question::description))
+                .anySatisfy(description -> assertThat(description).contains("reaproveitar móveis"));
+    }
+
+    @Test
     void validatesAnswersAgainstTheOfficialQuestionsAndOptions() {
         BriefingFormDefinition form = catalog.formFor("DECOR_INTERIORES").orElseThrow();
 

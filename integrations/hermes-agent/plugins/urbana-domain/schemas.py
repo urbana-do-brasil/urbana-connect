@@ -89,39 +89,14 @@ class PrepareTermsInput:
 
 @dataclass(frozen=True)
 class CollectFiscalDataInput:
-    person_type: str
-    name: str
-    tax_id: str
-    email: str
-    postal_code: str
-    street: str
-    number: str
-    complement: str | None
-    district: str
-    city: str
-    state: str
-    country: str | None
+    """No business fields: the model only asks the backend for a private link."""
 
     @classmethod
     def from_payload(cls, payload: Mapping[str, Any]) -> "CollectFiscalDataInput":
         _reject_identifiers(payload)
-        person_type = _string(payload, "personType").upper()
-        if person_type not in {"PF", "PJ"}:
-            raise ValueError("personType must be PF or PJ")
-        return cls(
-            person_type,
-            _string(payload, "name"),
-            _string(payload, "taxId"),
-            _string(payload, "email"),
-            _string(payload, "postalCode"),
-            _string(payload, "street"),
-            _string(payload, "number"),
-            _optional_string(payload, "complement"),
-            _string(payload, "district"),
-            _string(payload, "city"),
-            _string(payload, "state"),
-            _optional_string(payload, "country"),
-        )
+        if payload:
+            raise ValueError("fiscal data must be collected on the private form")
+        return cls()
 
 
 @dataclass(frozen=True)

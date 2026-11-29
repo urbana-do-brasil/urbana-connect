@@ -12,9 +12,11 @@ tomador no Asaas. **Nenhuma nota fiscal é emitida automaticamente.**
 
 ## Ponto de coleta
 
-- A coleta acontece em um único bloco, no passo de pagamento, depois de o
-  aceite atual dos termos estar registrado (`termsStatus=ACCEPTED` e
-  `activeTermsConsentId` preenchido).
+- A coleta acontece em uma **página privada** (`GET /pagamento/dados-fiscais/{token}`),
+  em um único bloco, no passo de pagamento, depois de o aceite atual dos termos
+  estar registrado (`termsStatus=ACCEPTED` e `activeTermsConsentId` preenchido).
+- A conversa recebe apenas o link opaco; o modelo não recebe CPF/CNPJ, e-mail
+  nem endereço. O token é de uso único, expira e não é gravado em claro.
 - A coleta é por pedido — na implementação atual, a conversa que mantém o
   pedido em aberto. O mesmo perfil vale para todas as unidades e para a
   cobrança conjunta; não se pede novamente por ambiente.
@@ -64,11 +66,11 @@ dados fiscais.
 
 ### Tool conversacional
 
-`collect_fiscal_data` recebe apenas os campos de negócio acima. O backend
-resolve contato, conversa e idempotência. Retorna `status`
-(`RECORDED`/`ALREADY_RECORDED`), `personType`, `taxIdMasked` e
-`nextAction=PREPARE_PAYMENT`. O documento completo não volta no histórico do
-modelo. `prepare_payment` recusa a criação da cobrança com
+`collect_fiscal_data` não aceita campos de negócio: abre o link privado e
+retorna `status=PENDING`, `pageUrl` e `nextAction=COMPLETE_FISCAL_FORM`. O
+backend resolve contato e conversa; nenhum dado fiscal entra no prompt, no
+transcript ou no histórico do modelo. A página envia os dados diretamente ao
+backend. `prepare_payment` recusa a criação da cobrança com
 `FISCAL_DATA_REQUIRED`/`ASK_FOR_FISCAL_DATA` enquanto o perfil não existir.
 
 ### API de demonstração

@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Dados para a nota fiscal — Urbana</title>
+  <link rel="stylesheet" href="/fiscal-assets/fiscal-form.css">
+</head>
+<body>
+<main>
+  <header>
+    <p class="eyebrow">Urbana do Brasil</p>
+    <h1>Dados para a nota fiscal</h1>
+    <p>Preencha uma vez por pedido. Esses dados não passam pelo atendimento automático e são usados para identificar o tomador do serviço.</p>
+  </header>
+
+  <section class="card" id="loading">Carregando…</section>
+
+  <section class="card" id="error" hidden>
+    <h2>Este link não está disponível</h2>
+    <p id="error-message">Peça um novo link pelo atendimento.</p>
+  </section>
+
+  <section class="card" id="success" hidden>
+    <h2>Dados registrados</h2>
+    <p>Você já pode voltar ao atendimento e concluir o pagamento.</p>
+    <p class="muted" id="success-detail"></p>
+  </section>
+
+  <form class="card" id="fiscal-form" hidden novalidate>
+    <div class="grid">
+      <label>Pessoa
+        <select name="personType" required>
+          <option value="PF">Pessoa Física</option>
+          <option value="PJ">Pessoa Jurídica</option>
+        </select>
+      </label>
+      <label>Nome completo ou razão social
+        <input name="name" required maxlength="200" autocomplete="name">
+      </label>
+      <label>CPF ou CNPJ
+        <input name="taxId" required inputmode="numeric" maxlength="18" placeholder="000.000.000-00">
+      </label>
+      <label>E-mail
+        <input name="email" required type="email" maxlength="254" autocomplete="email">
+      </label>
+      <label>CEP
+        <input name="postalCode" required inputmode="numeric" maxlength="9" placeholder="00000-000" autocomplete="postal-code">
+      </label>
+      <label>Rua
+        <input name="street" required maxlength="200" autocomplete="address-line1">
+      </label>
+      <label>Número
+        <input name="number" required maxlength="20">
+      </label>
+      <label>Complemento
+        <input name="complement" maxlength="100">
+      </label>
+      <label>Bairro
+        <input name="district" required maxlength="100">
+      </label>
+      <label>Cidade
+        <input name="city" required maxlength="100" autocomplete="address-level2">
+      </label>
+      <label>UF
+        <input name="state" required maxlength="2" placeholder="PB" autocomplete="address-level1">
+      </label>
+    </div>
+    <button type="submit">Salvar dados</button>
+    <p class="status" id="status" role="status"></p>
+  </form>
+
+  <footer>Dados pessoais tratados conforme a política de privacidade da Urbana do Brasil.</footer>
+</main>
+<script type="module" src="/fiscal-assets/fiscal-form.js"></script>
+</body>
+</html>

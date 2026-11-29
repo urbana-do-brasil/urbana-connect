@@ -1,8 +1,7 @@
 package br.com.urbana.connect.application.reception.tools;
 
 import br.com.urbana.connect.application.minorsconsent.MinorConsentService;
-import br.com.urbana.connect.application.payment.FiscalDataInput;
-import br.com.urbana.connect.application.payment.FiscalDataResult;
+import br.com.urbana.connect.application.payment.FiscalFormService;
 import br.com.urbana.connect.application.payment.FiscalDataService;
 import br.com.urbana.connect.application.payment.PixCheckoutService;
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
@@ -38,6 +37,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class StatefulDomainToolServiceFiscalTest {
@@ -61,26 +61,21 @@ class StatefulDomainToolServiceFiscalTest {
     }
 
     @Test
-    void collectsTheWholeFiscalBlockAsOneToolCall() {
+    void opensThePrivateFiscalFormWithoutAcceptingPersonalData() {
         Fixture fixture = new Fixture();
-        FiscalProfile profile = FiscalProfile.create("fiscal-1", "conversation-1", CONTACT_ID,
-                FiscalPersonType.INDIVIDUAL, "Ana Souza", "52998224725", "ana@example.com",
-                new FiscalAddress("01310000", "Av. Paulista", "150", "Sala 201", "Bela Vista",
-                        "São Paulo", "SP", "Brasil"), NOW);
-        when(fixture.fiscalData.submit(eq(CONTACT_ID), any()))
-                .thenReturn(new FiscalDataResult(profile, false));
+        when(fixture.fiscalForms.open(CONTACT_ID, "conversation-1"))
+                .thenReturn(new FiscalFormService.Link("request-1", "token",
+                        "/pagamento/dados-fiscais/token",
+                        "https://connect.test/pagamento/dados-fiscais/token", NOW.plusSeconds(3600)));
 
         Map<String, Object> result = fixture.tools.execute(DomainToolName.COLLECT_FISCAL_DATA,
-                CONTACT_ID, fiscalArguments(), fixture.context());
+                CONTACT_ID, Map.of(), fixture.context());
 
-        ArgumentCaptor<FiscalDataInput> input = ArgumentCaptor.forClass(FiscalDataInput.class);
-        verify(fixture.fiscalData).submit(eq(CONTACT_ID), input.capture());
-        assertThat(input.getValue().personType()).isEqualTo(FiscalPersonType.INDIVIDUAL);
-        assertThat(input.getValue().taxId()).isEqualTo("52998224725");
-        assertThat(input.getValue().country()).isEqualTo("Brasil");
-        assertThat(result).containsEntry("status", "RECORDED")
-                .containsEntry("taxIdMasked", "529.***.***-25")
-                .containsEntry("nextAction", "PREPARE_PAYMENT");
+        assertThat(result).containsEntry("status", "PENDING")
+                .containsEntry("pageUrl", "https://connect.test/pagamento/dados-fiscais/token")
+                .containsEntry("nextAction", "COMPLETE_FISCAL_FORM");
+        verify(fixture.fiscalForms).open(CONTACT_ID, "conversation-1");
+        verifyNoInteractions(fixture.fiscalData);
     }
 
     @Test
@@ -119,35 +114,6 @@ class StatefulDomainToolServiceFiscalTest {
                         });
     }
 
-    @Test
-    void fiscalDataCannotBeCollectedBeforeTheTermsAcceptance() {
-        Fixture fixture = new Fixture();
-        when(fixture.fiscalData.submit(eq(CONTACT_ID), any()))
-                .thenThrow(new FiscalDataTooEarlyException("terms first"));
-
-        assertThatThrownBy(() -> fixture.tools.execute(DomainToolName.COLLECT_FISCAL_DATA, CONTACT_ID,
-                fiscalArguments(), fixture.context()))
-                .isInstanceOfSatisfying(
-                        DomainToolInvocationUseCase.DomainRejectionException.class,
-                        rejection -> assertThat(rejection.code()).isEqualTo("FISCAL_DATA_TOO_EARLY"));
-    }
-
-    @Test
-    void changingTheFiscalIdentityOfAnOrderNeedsAHuman() {
-        Fixture fixture = new Fixture();
-        when(fixture.fiscalData.submit(eq(CONTACT_ID), any()))
-                .thenThrow(new FiscalDataLockedException("locked"));
-
-        assertThatThrownBy(() -> fixture.tools.execute(DomainToolName.COLLECT_FISCAL_DATA, CONTACT_ID,
-                fiscalArguments(), fixture.context()))
-                .isInstanceOfSatisfying(
-                        DomainToolInvocationUseCase.DomainRejectionException.class,
-                        rejection -> {
-                            assertThat(rejection.code()).isEqualTo("FISCAL_DATA_LOCKED");
-                            assertThat(rejection.nextAction()).isEqualTo("WAIT_OR_HANDOFF");
-                        });
-    }
-
     private static Map<String, Object> fiscalArguments() {
         return Map.ofEntries(
                 Map.entry("personType", "PF"),
@@ -168,6 +134,7 @@ class StatefulDomainToolServiceFiscalTest {
         private final ReceptionTranscriptGateway transcript = mock(ReceptionTranscriptGateway.class);
         private final PixCheckoutService pixCheckout = mock(PixCheckoutService.class);
         private final FiscalDataService fiscalData = mock(FiscalDataService.class);
+        private final FiscalFormService fiscalForms = mock(FiscalFormService.class);
         private final MinorConsentService minorConsent = mock(MinorConsentService.class);
         private final TermsAcceptanceUseCase termsAcceptance = mock(TermsAcceptanceUseCase.class);
         private final StatefulDomainToolService tools;
@@ -190,6 +157,7 @@ class StatefulDomainToolServiceFiscalTest {
                     transcript);
             tools.setPixCheckoutService(pixCheckout);
             tools.setFiscalDataService(fiscalData);
+            tools.setFiscalFormService(fiscalForms);
             tools.setMinorConsentService(minorConsent);
             tools.setTermsAcceptanceUseCase(termsAcceptance);
         }

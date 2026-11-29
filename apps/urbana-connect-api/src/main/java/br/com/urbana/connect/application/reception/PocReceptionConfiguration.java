@@ -6,6 +6,7 @@ import br.com.urbana.connect.application.funds.AiFundsGate;
 import br.com.urbana.connect.application.minorsconsent.MinorConsentService;
 import br.com.urbana.connect.application.payment.BriefingLinkDeliveryService;
 import br.com.urbana.connect.application.payment.FiscalDataService;
+import br.com.urbana.connect.application.payment.FiscalFormService;
 import br.com.urbana.connect.application.payment.OrderPaymentRouter;
 import br.com.urbana.connect.application.payment.PixCheckoutService;
 import br.com.urbana.connect.application.reception.tools.DomainToolInvocationUseCase;
@@ -108,6 +109,7 @@ public class PocReceptionConfiguration {
                                                        TermsAcceptanceUseCase termsAcceptance,
                                                        ObjectProvider<PixCheckoutService> pixCheckout,
                                                        ObjectProvider<FiscalDataService> fiscalData,
+                                                       ObjectProvider<FiscalFormService> fiscalForms,
                                                        ObjectProvider<MinorConsentService> minorConsent,
                                                        ObjectProvider<NoticePreferenceService> noticePreferences,
                                                        ObjectProvider<OpenOrderService> openOrders,
@@ -117,6 +119,7 @@ public class PocReceptionConfiguration {
         tools.setTermsAcceptanceUseCase(termsAcceptance);
         tools.setPixCheckoutService(pixCheckout.getIfAvailable());
         fiscalData.ifAvailable(tools::setFiscalDataService);
+        fiscalForms.ifAvailable(tools::setFiscalFormService);
         minorConsent.ifAvailable(tools::setMinorConsentService);
         noticePreferences.ifAvailable(tools::setNoticePreferenceService);
         openOrders.ifAvailable(tools::setOpenOrderService);

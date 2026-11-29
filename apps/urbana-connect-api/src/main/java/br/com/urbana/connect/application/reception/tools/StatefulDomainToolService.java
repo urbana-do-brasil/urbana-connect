@@ -5,8 +5,7 @@ import br.com.urbana.connect.application.reception.CommercialPolicyService;
 import br.com.urbana.connect.application.reception.OpenOrderService;
 import br.com.urbana.connect.application.reception.OrderToolException;
 import br.com.urbana.connect.application.reception.TermsAcceptanceUseCase;
-import br.com.urbana.connect.application.payment.FiscalDataInput;
-import br.com.urbana.connect.application.payment.FiscalDataResult;
+import br.com.urbana.connect.application.payment.FiscalFormService;
 import br.com.urbana.connect.application.minorsconsent.MinorConsentService;
 import br.com.urbana.connect.application.payment.FiscalDataService;
 import br.com.urbana.connect.application.payment.OrderPaymentResult;
@@ -16,7 +15,7 @@ import br.com.urbana.connect.domain.payment.model.FiscalDataLockedException;
 import br.com.urbana.connect.domain.minorsconsent.model.MinorConsentException;
 import br.com.urbana.connect.domain.payment.model.FiscalDataRequiredException;
 import br.com.urbana.connect.domain.payment.model.FiscalDataTooEarlyException;
-import br.com.urbana.connect.domain.payment.model.FiscalPersonType;
+
 import br.com.urbana.connect.domain.payment.model.JointChargeCancellationRequiresReviewException;
 import br.com.urbana.connect.domain.payment.model.PaymentMethod;
 import br.com.urbana.connect.domain.payment.model.PaymentProviderUnavailableException;
@@ -79,6 +78,7 @@ public final class StatefulDomainToolService implements DomainToolService {
     private TermsAcceptanceUseCase termsAcceptance;
     private PixCheckoutService pixCheckout;
     private FiscalDataService fiscalData;
+    private FiscalFormService fiscalForms;
     private NoticePreferenceService noticePreferences;
     private OpenOrderService openOrders;
     private MinorConsentService minorConsent;
@@ -141,6 +141,11 @@ public final class StatefulDomainToolService implements DomainToolService {
     @Autowired(required = false)
     public void setFiscalDataService(FiscalDataService fiscalData) {
         this.fiscalData = fiscalData;
+    }
+
+    @Autowired(required = false)
+    public void setFiscalFormService(FiscalFormService fiscalForms) {
+        this.fiscalForms = fiscalForms;
     }
 
     @Autowired(required = false)
@@ -484,25 +489,18 @@ public final class StatefulDomainToolService implements DomainToolService {
     }
 
     private Map<String, Object> collectFiscalData(String contactId, Map<String, Object> args) {
-        if (fiscalData == null) {
+        if (fiscalForms == null) {
             throw new IllegalStateException("fiscal data collection is unavailable");
         }
-        String country = optionalStringArg(args, "country");
-        FiscalDataInput input = new FiscalDataInput(
-                FiscalPersonType.from(stringArg(args, "personType")),
-                stringArg(args, "name"), stringArg(args, "taxId"), stringArg(args, "email"),
-                stringArg(args, "postalCode"), stringArg(args, "street"), stringArg(args, "number"),
-                optionalStringArg(args, "complement"), stringArg(args, "district"),
-                stringArg(args, "city"), stringArg(args, "state"),
-                country == null ? "Brasil" : country);
-        FiscalDataResult result = fiscalData.submit(contactId, input);
+        ReceptionConversation conversation = conversation(contactId);
+        FiscalFormService.Link link = fiscalForms.open(contactId, conversation.id());
         Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("status", result.duplicate() ? "ALREADY_RECORDED" : "RECORDED");
-        payload.put("personType", result.profile().personType().name());
-        payload.put("taxIdMasked", result.profile().maskedTaxId());
-        payload.put("nextAction", "PREPARE_PAYMENT");
+        payload.put("status", "PENDING");
+        payload.put("pageUrl", link.pageUrl());
+        payload.put("nextAction", "COMPLETE_FISCAL_FORM");
         payload.put(CUSTOMER_MESSAGE,
-                "Dados fiscais registrados. Agora posso gerar o Pix ou o link de cartão.");
+                "Envie este link para preencher os dados fiscais. Eles não passam pelo atendimento "
+                        + "automático; depois do envio, posso gerar o Pix ou o link de cartão.");
         return payload;
     }
 

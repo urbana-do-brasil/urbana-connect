@@ -155,8 +155,19 @@ public final class BriefingFormCatalog {
                 if (EXCLUDED_QUESTIONS.contains(question.id())) {
                     continue;
                 }
+                String description = question.description();
+                if (question.type() == QuestionType.FILE_UPLOAD && question.required()) {
+                    description = (description == null || description.isBlank() ? "" : description + " ")
+                            + "Envie fotos e um desenho simples com as medidas (pode ser feito à mão).";
+                    if ("decor-reforma".equals(formKey)) {
+                        description += " Inclua as tomadas e a localização dos interruptores no desenho.";
+                    }
+                    if ("decor-interiores".equals(formKey) || "decor-reforma".equals(formKey)) {
+                        description += " Se for reaproveitar móveis, envie também as medidas e fotos deles.";
+                    }
+                }
                 questions.add(new Question(question.id(), question.number(), question.type(),
-                        question.label(), question.description(), question.required(),
+                        question.label(), description, question.required(),
                         question.options().stream()
                                 .map(option -> new Option(option.label(), asset(formKey, option.imagePath()),
                                         option.imageWidth(), option.imageHeight(),
