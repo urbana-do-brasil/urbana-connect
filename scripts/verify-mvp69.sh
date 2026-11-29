@@ -3,6 +3,12 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 JAVA_HOME="${JAVA_HOME:-$HOME/.sdkman/candidates/java/21.0.12-tem}"
+if [[ -x "$JAVA_HOME/bin/java" ]]; then
+  JAVA_VERSION="$("$JAVA_HOME/bin/java" -version 2>&1 | head -1)"
+  if [[ "$JAVA_VERSION" != *'"21.'* ]]; then
+    JAVA_HOME="$HOME/.sdkman/candidates/java/21.0.12-tem"
+  fi
+fi
 export DOCKER_HOST="${DOCKER_HOST:-unix://$HOME/.docker/run/docker.sock}"
 export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE="${TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE:-/var/run/docker.sock}"
 
