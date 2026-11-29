@@ -14,8 +14,11 @@
 
 ## Pendências para o aceite
 
+- Dados fiscais: a coleta ainda usa a ferramenta conversacional (o modelo recebe o bloco). Para cumprir “não passam pela Urba”, falta uma página privada de pagamento ou o uso exclusivo do Checkout hospedado.
+- Fidelidade fina das fichas: limites de 10 arquivos/100 MB por pergunta, exigência explícita do desenho, tomadas/interruptores de Reforma e móveis reaproveitados ainda não são validados pelo backend.
+- Caminho PF/PJ original não é apresentado no briefing porque os blocos fiscais foram movidos ao checkout; revisar se isso é aceitável na validação com a arquiteta.
 - Aprovação/custo dos modelos de aviso na Meta; envio pago desligado.
-- Ensaio conversacional multiambiente em homologação com Asaas sandbox, WhatsApp, agenda e acesso da arquiteta.
+- Ensaio em homologação com Asaas sandbox, WhatsApp, agenda e acesso da arquiteta.
 - Revisão jurídica dos termos e do consentimento.
 - Cenário Playwright dedicado à ficha oficial completa.
 
