@@ -21,7 +21,7 @@
 
 ## Evidência local
 
-- Backend: **790 testes, 0 falhas, 0 erros, 0 ignorados** em 130 classes antes da integração multiambiente; testes direcionados do pedido multiambiente, catálogo, consentimento, fiscal e pagamento passaram depois.
+- Backend: **805 testes, 0 falhas, 0 erros, 0 ignorados** em 133 classes, incluindo multiambiente, consentimento, fiscal, formulários e pagamento.
 - Frontend: **105 testes, 0 falhas**; `typecheck`, `lint` e build de produção passaram.
 - Navegador: **19 cenários, 0 falhas** no Playwright com workers=1; 2 smoke live ignorados por exigirem stack externo.
 
