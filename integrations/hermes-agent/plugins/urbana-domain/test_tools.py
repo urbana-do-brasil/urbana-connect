@@ -234,6 +234,17 @@ class PluginToolsTest(unittest.TestCase):
         self.assertIsInstance(payload["error"], dict)
         self.assertEqual(payload["error"]["code"], "TEMPORARILY_UNAVAILABLE")
 
+    def test_open_minor_consent_has_no_model_arguments_and_is_dispatchable(self):
+        def opener(_req, timeout):
+            return FakeResponse({"ok": True, "result": {"status": "PENDING"}})
+
+        payload = json.loads(dispatch_tool(
+            "open_minor_consent", {}, {"task_id": "session-1"},
+            PluginClient("http://internal", "token", opener)))
+
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["result"]["status"], "PENDING")
+
     def test_handler_catches_missing_runtime_session(self):
         payload = json.loads(dispatch_tool("list_available_services", {}, {}, None))
         self.assertFalse(payload["ok"])
