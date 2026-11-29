@@ -2,6 +2,7 @@ package br.com.urbana.connect.application.payment;
 
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
 import br.com.urbana.connect.domain.payment.model.PaymentProviderUnavailableException;
+import br.com.urbana.connect.domain.payment.model.TermsNotAcceptedException;
 import br.com.urbana.connect.domain.payment.port.out.AsaasPaymentGateway;
 import br.com.urbana.connect.domain.payment.port.out.JointChargeGateway;
 import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
@@ -39,7 +40,7 @@ class JointChargeServiceTest {
     }
 
     @Test
-    void cardRemainsOutsideTheJointPixSlice() {
+    void cardRequiresTheSameIndividualAcceptanceAsPix() {
         PaymentProperties properties = new PaymentProperties();
         properties.getAsaas().setEnabled(true);
         properties.getAsaas().setCustomerId("cus_test");
@@ -55,7 +56,7 @@ class JointChargeServiceTest {
         assertThatThrownBy(() -> service.createOrResume(
                 ReceptionConversation.start("conversation-1", "contact-1", NOW),
                 List.of("terms-a", "terms-b"), "CARD", NOW))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("only PIX");
+                .isInstanceOf(TermsNotAcceptedException.class)
+                .hasMessageContaining("evidence is missing");
     }
 }

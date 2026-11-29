@@ -111,12 +111,6 @@ public final class HttpAsaasPaymentGateway implements AsaasPaymentGateway {
         callback.put("cancelUrl", request.cancelUrl());
         callback.put("expiredUrl", request.expiredUrl());
 
-        Map<String, Object> item = new LinkedHashMap<>();
-        item.put("name", request.itemName());
-        item.put("description", request.description());
-        item.put("quantity", 1);
-        item.put("value", request.value());
-
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("billingTypes", List.of("CREDIT_CARD"));
         body.put("chargeTypes", List.of("DETACHED"));
@@ -124,7 +118,17 @@ public final class HttpAsaasPaymentGateway implements AsaasPaymentGateway {
         body.put("customer", request.customerId());
         body.put("externalReference", request.externalReference());
         body.put("callback", callback);
-        body.put("items", List.of(item));
+        body.put("items", request.items().stream().map(line -> {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("name", line.name());
+            item.put("description", line.description());
+            item.put("quantity", 1);
+            item.put("value", line.value());
+            if (line.externalReference() != null) {
+                item.put("externalReference", line.externalReference());
+            }
+            return item;
+        }).toList());
 
         CheckoutResponse checkout;
         try {
