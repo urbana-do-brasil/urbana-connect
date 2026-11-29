@@ -23,7 +23,7 @@ class FakeResponse:
 
 
 class PluginToolsTest(unittest.TestCase):
-    def test_official_register_exposes_only_the_seven_domain_tools(self):
+    def test_official_register_exposes_only_the_twelve_domain_tools(self):
         registered = []
 
         class Context:
@@ -42,12 +42,13 @@ class PluginToolsTest(unittest.TestCase):
                          ["factType", "value", "evidence", "confidence"])
         self.assertIn("ENVIRONMENT", update_schema["parameters"]["properties"]["factType"]["enum"])
 
-    def test_surface_contains_only_seven_domain_tools(self):
-        self.assertEqual(len(TOOL_NAMES), 7)
+    def test_surface_contains_only_twelve_domain_tools(self):
+        self.assertEqual(len(TOOL_NAMES), 12)
         self.assertEqual(set(TOOL_NAMES), {
             "get_customer_profile", "update_customer_fact", "list_available_services",
             "prepare_terms", "collect_fiscal_data", "prepare_payment",
-            "request_human_handoff",
+            "get_open_order", "add_order_item", "change_order_item", "remove_order_item",
+            "prepare_order_payment", "request_human_handoff",
         })
 
     def test_tool_descriptions_make_informative_service_lookup_distinct_from_commercial_actions(self):
@@ -86,6 +87,48 @@ class PluginToolsTest(unittest.TestCase):
         self.assertEqual(method["enum"], ["PIX", "CARD"])
         self.assertIn("PIX", method["description"])
         self.assertIn("cartão de crédito", method["description"].lower())
+
+    def test_order_schemas_are_business_only_and_require_a_number_to_change_or_remove(self):
+        registered = []
+
+        class Context:
+            def register_tool(self, **kwargs):
+                registered.append(kwargs)
+
+        plugin.register(Context())
+        add = next(item["schema"] for item in registered if item["name"] == "add_order_item")
+        change = next(item["schema"] for item in registered if item["name"] == "change_order_item")
+        remove = next(item["schema"] for item in registered if item["name"] == "remove_order_item")
+        pay = next(item["schema"] for item in registered if item["name"] == "prepare_order_payment")
+
+        self.assertEqual(add["parameters"]["required"], ["serviceType", "environment"])
+        self.assertEqual(change["parameters"]["required"], ["itemNumber"])
+        self.assertEqual(remove["parameters"]["required"], ["itemNumber"])
+        self.assertEqual(pay["parameters"]["properties"]["method"]["enum"], ["PIX", "CARD"])
+        self.assertTrue(all(item["schema"]["parameters"]["additionalProperties"] is False
+                            for item in registered))
+
+    def test_order_dispatch_forwards_only_the_number_and_business_fields(self):
+        requests = []
+
+        def opener(req, timeout):
+            requests.append(json.loads(req.data.decode("utf-8")))
+            return FakeResponse({"ok": True, "result": {"status": "ITEM_CHANGED"}})
+
+        result = dispatch_tool("change_order_item", {
+            "itemNumber": 2,
+            "environment": "varanda",
+        }, {"task_id": "session-1"}, PluginClient("http://internal", "token", opener))
+
+        self.assertEqual(json.loads(result)["ok"], True)
+        self.assertEqual(requests[0]["arguments"], {"itemNumber": 2, "environment": "varanda"})
+        self.assertNotIn("contactId", requests[0])
+
+    def test_change_order_item_rejects_an_ambiguous_call_without_a_change(self):
+        result = dispatch_tool("change_order_item", {"itemNumber": 1},
+                               {"task_id": "session-1"}, None)
+
+        self.assertFalse(json.loads(result)["ok"])
 
     def test_fiscal_schema_requires_one_complete_block(self):
         registered = []

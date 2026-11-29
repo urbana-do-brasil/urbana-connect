@@ -25,6 +25,9 @@ public class DefaultDomainToolService implements DomainToolService {
                     "personType", arguments.get("personType"));
             case PREPARE_PAYMENT -> Map.of("status", "PREPARED", "serviceType", arguments.get("serviceType"),
                     "instruction", "fixture: pagamento não transacional");
+            case GET_OPEN_ORDER -> Map.of("status", "OPEN", "items", List.of(), "total", "0.00");
+            case ADD_ORDER_ITEM, CHANGE_ORDER_ITEM, REMOVE_ORDER_ITEM, PREPARE_ORDER_PAYMENT ->
+                    throw new IllegalStateException("open order tools require the stateful service");
             case REQUEST_HUMAN_HANDOFF -> Map.of("status", "HUMAN_MODE", "reason", arguments.get("reason"));
         };
     }

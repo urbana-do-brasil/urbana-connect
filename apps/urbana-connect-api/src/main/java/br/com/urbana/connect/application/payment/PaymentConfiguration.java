@@ -144,6 +144,18 @@ public class PaymentConfiguration {
     }
 
     @Bean
+    public OrderPaymentRouter orderPaymentRouter(PixCheckoutService pixCheckout,
+                                                 JointChargeService jointChargeService,
+                                                 PaymentChargeGateway charges,
+                                                 JointChargeGateway jointCharges,
+                                                 AsaasPaymentGateway asaas,
+                                                 ReceptionConversationGateway conversations,
+                                                 Clock paymentClock) {
+        return new OrderPaymentRouter(pixCheckout, jointChargeService, charges, jointCharges,
+                asaas, conversations, paymentClock);
+    }
+
+    @Bean
     public AsaasWebhookService asaasWebhookService(PaymentEventGateway events,
                                                    PaymentChargeGateway charges,
                                                    ReceptionConversationGateway conversations,

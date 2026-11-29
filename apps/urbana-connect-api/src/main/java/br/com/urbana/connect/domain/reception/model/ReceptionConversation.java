@@ -115,6 +115,74 @@ public record ReceptionConversation(
                 resumeDecisionAction, resumeDecisionMessage, resumeFailureCode, unitId, label, sourceMessageId, null);
     }
 
+    /**
+     * Clears the single-unit commercial projection when the durable open order
+     * changes. Every previous acceptance is intentionally not reused: the new
+     * summary must be presented and accepted again, item by item.
+     */
+    public ReceptionConversation resetForOrderReview(Instant now) {
+        if (mode != ReceptionMode.AI) {
+            throw new IllegalStateException("human conversation cannot review an open order");
+        }
+        return new ReceptionConversation(id, contactId, mode, CommercialStage.DISCOVERY, null,
+                TermsStatus.NOT_PRESENTED, PaymentStatus.NOT_STARTED, handoffReason, createdAt,
+                Objects.requireNonNull(now, "now"), version + 1, resumeStatus, resumeId,
+                resumeIdempotencyKey, resumeChecksum, resumeBoundarySequence, resumeDecisionAction,
+                resumeDecisionMessage, resumeFailureCode, null, null, null, null);
+    }
+
+    /**
+     * Rebuilds the one-unit projection used by the existing unit checkout from
+     * an order item that already has durable accepted evidence.
+     */
+    public ReceptionConversation projectAcceptedOrderItem(String unitId, String label,
+                                                          String sourceMessageId, String service,
+                                                          String consentId, Instant now) {
+        require(unitId, "contractingUnitId");
+        require(label, "environmentLabel");
+        require(sourceMessageId, "environmentSourceMessageId");
+        require(service, "selectedService");
+        require(consentId, "activeTermsConsentId");
+        if (mode != ReceptionMode.AI) {
+            throw new IllegalStateException("human conversation cannot prepare payment");
+        }
+        if (Objects.equals(contractingUnitId, unitId)
+                && Objects.equals(environmentLabel, label)
+                && Objects.equals(environmentSourceMessageId, sourceMessageId)
+                && Objects.equals(selectedService, service)
+                && Objects.equals(activeTermsConsentId, consentId)
+                && termsStatus == TermsStatus.ACCEPTED) {
+            return this;
+        }
+        return new ReceptionConversation(id, contactId, mode, CommercialStage.PAYMENT, service,
+                TermsStatus.ACCEPTED, PaymentStatus.NOT_STARTED, handoffReason, createdAt,
+                Objects.requireNonNull(now, "now"), version + 1, resumeStatus, resumeId,
+                resumeIdempotencyKey, resumeChecksum, resumeBoundarySequence, resumeDecisionAction,
+                resumeDecisionMessage, resumeFailureCode, unitId, label, sourceMessageId, consentId);
+    }
+
+    /**
+     * Binds the conversation to the next order item and clears any previous
+     * presentation so the item must receive new, item-scoped acceptance
+     * evidence before payment.
+     */
+    public ReceptionConversation resetForOrderItem(String unitId, String label,
+                                                   String sourceMessageId, String service,
+                                                   Instant now) {
+        require(unitId, "contractingUnitId");
+        require(label, "environmentLabel");
+        require(sourceMessageId, "environmentSourceMessageId");
+        require(service, "selectedService");
+        if (mode != ReceptionMode.AI) {
+            throw new IllegalStateException("human conversation cannot review an open order");
+        }
+        return new ReceptionConversation(id, contactId, mode, CommercialStage.DISCOVERY, service,
+                TermsStatus.NOT_PRESENTED, PaymentStatus.NOT_STARTED, handoffReason, createdAt,
+                Objects.requireNonNull(now, "now"), version + 1, resumeStatus, resumeId,
+                resumeIdempotencyKey, resumeChecksum, resumeBoundarySequence, resumeDecisionAction,
+                resumeDecisionMessage, resumeFailureCode, unitId, label, sourceMessageId, null);
+    }
+
     public ReceptionConversation activateTermsConsent(String consentId, Instant now) {
         require(consentId, "activeTermsConsentId");
         return new ReceptionConversation(id, contactId, mode, commercialStage, selectedService, termsStatus,

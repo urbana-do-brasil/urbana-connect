@@ -127,10 +127,9 @@ public class JointChargeService {
 
         JointCharge current = charges.findCurrentByContactId(conversation.contactId()).orElse(null);
         if (current != null) {
-            if (current.sameItems(drafts)) {
-                if (!paymentMethod.matchesProviderBillingType(current.billingType())) {
-                    throw new IllegalStateException("a charge for another payment method already exists");
-                }
+            boolean sameItems = current.sameItems(drafts);
+            boolean sameMethod = paymentMethod.matchesProviderBillingType(current.billingType());
+            if (sameItems && sameMethod) {
                 return existing(current);
             }
             if (current.status() == JointChargeStatus.RELEASED) {
@@ -140,7 +139,9 @@ public class JointChargeService {
                 throw new IllegalStateException(
                         "current joint charge requires human review before a new charge");
             }
-            requireFreshAcceptance(current, drafts);
+            if (!sameItems) {
+                requireFreshAcceptance(current, drafts);
+            }
             if (!asaas.supportsCancellation()) {
                 throw new PaymentProviderUnavailableException(
                         "the payment provider cannot deactivate the superseded joint charge");

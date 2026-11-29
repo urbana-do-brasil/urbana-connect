@@ -43,6 +43,48 @@ Input: `serviceType`, `method`.
 
 Exige ICP completo, serviço confirmado e termos aceitos. Retorna instrução fixture não transacional.
 
+## `get_open_order`
+
+Leitura do pedido em aberto durável da conversa. Retorna `items` numerados com
+`serviceType`, `serviceName`, `environment`, `price`, `accepted`,
+`termsPresentationId` e `acceptedAt`, além de `summary`, `total`, `allAccepted`,
+`nextAcceptanceItemNumber` e `revision`. Não cria cobrança e não altera aceite.
+
+## `add_order_item`
+
+Input: `serviceType`, `environment`.
+
+Exige que o serviço exista no catálogo aprovado e que o ambiente seja
+suportado por mensagem do turno atual. Cria uma nova revisão do pedido e
+invalida todos os aceites anteriores. Retorna a lista numerada e o total.
+
+## `change_order_item`
+
+Input: `itemNumber`, `serviceType` opcional, `environment` opcional.
+
+Pelo menos um campo de alteração é obrigatório. O número é o da lista atual.
+A alteração preserva o identificador do item, recalcula o preço de catálogo,
+invalida todos os aceites e devolve um novo resumo. Número ausente ou
+ambíguo recebe pergunta de esclarecimento.
+
+## `remove_order_item`
+
+Input: `itemNumber`.
+
+Remove o item, renumera a lista, invalida os aceites restantes e devolve o novo
+resumo.
+
+## `prepare_order_payment`
+
+Input: `method` (`PIX` ou `CARD`).
+
+Exige todos os itens com aceite atual. Se faltar aceite, retorna
+`ACCEPTANCE_REQUIRED` com `itemNumber`, `termsUrl` e o resumo; não cria
+cobrança. Com um item, usa a cobrança unitária existente; com dois ou mais,
+usa a cobrança conjunta discriminada. Mantém uma única cobrança ativa,
+substitui a anterior quando a composição, o preço ou o método mudam e devolve
+`mode`, `status`, `nextAction`, `paymentMode`, valores e links.
+
 ## `request_human_handoff`
 
 Input: `reason`.

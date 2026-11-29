@@ -169,6 +169,22 @@ public record PaymentCharge(
                 require(reason, "reason"), supersededByChargeId, createdAt, now, releasedAt, version + 1);
     }
 
+    /**
+     * Leaves the charge non-current after a failed replacement. The provider
+     * charge must already have been removed or be explicitly blocked; the
+     * caller never assumes an abandoned charge is still payable.
+     */
+    public PaymentCharge abandon(String reason, Instant now) {
+        if (status == PaymentChargeStatus.RELEASED) {
+            throw new IllegalStateException("a released charge cannot be abandoned");
+        }
+        return new PaymentCharge(id, provider, providerChargeId, conversationId, contactId, contractingUnitId,
+                serviceType, termsPresentationId, termsResource, expectedAmount, billingType,
+                PaymentChargeStatus.CREATION_FAILED, false, externalReference, idempotencyKey, invoiceUrl,
+                pixPayload, pixEncodedImage, pixExpiresAt, providerStatus, briefingTokenHash, true,
+                require(reason, "reason"), supersededByChargeId, createdAt, now, releasedAt, version + 1);
+    }
+
     public PaymentCharge recordProviderStatus(String providerStatus, Instant now) {
         if (status != PaymentChargeStatus.AWAITING_PAYMENT) {
             return this;

@@ -37,6 +37,34 @@ TOOL_DESCRIPTIONS = {
         "e-mail e endereço com CEP. Não peça os mesmos dados novamente por ambiente: o mesmo "
         "tomador vale para a cobrança conjunta. Não prometa emissão automática de nota fiscal."
     ),
+    "get_open_order": (
+        "Consulta o pedido em aberto da conversa com a lista numerada de serviço, ambiente, "
+        "preço e total. Use sempre que a pessoa pedir o resumo ou antes de alterar um item. "
+        "Não invente itens, números ou preços."
+    ),
+    "add_order_item": (
+        "Adiciona um par serviço/ambiente ao único pedido em aberto e devolve a lista numerada "
+        "atualizada. Use somente quando a pessoa disser claramente o serviço e o ambiente. "
+        "Toda mudança de composição invalida os aceites anteriores; não prometa pagamento antes "
+        "de novo aceite por item."
+    ),
+    "change_order_item": (
+        "Altera o serviço ou o ambiente de um item pelo número da lista. Se a pessoa não disser "
+        "o número ou o que mudar, pergunte antes de chamar a ferramenta. A alteração gera novo "
+        "resumo e invalida todos os aceites anteriores."
+    ),
+    "remove_order_item": (
+        "Remove um item pelo número da lista e devolve o resumo atualizado. Se o número não "
+        "existir ou não for informado, peça esclarecimento sem adivinhar."
+    ),
+    "prepare_order_payment": (
+        "Prepara o pagamento do pedido em aberto depois que todos os itens tiverem aceite atual. "
+        "Se faltar aceite, a ferramenta devolve o próximo item e o link dos termos; apresente "
+        "somente esse item e peça o aceite. Quando houver dois ou mais itens, usa a cobrança "
+        "conjunta discriminada; com um item, usa a cobrança de uma unidade. Aceita PIX ou CARD. "
+        "Nunca chame sem a forma escolhida; pergunte PIX ou cartão de crédito primeiro. "
+        "Depois do preparo, siga o nextAction e o paymentMode retornados."
+    ),
     "prepare_payment": (
         "Prepara o pagamento de um serviço somente depois de os termos terem sido apresentados "
         "e aceitos de forma textual clara, de os dados fiscais estarem registrados e de a pessoa "
@@ -61,7 +89,7 @@ TOOL_DESCRIPTIONS = {
 
 def _schema(tool_name: str) -> dict:
     parameters = {"type": "object", "additionalProperties": False, "properties": {}}
-    if tool_name in {"get_customer_profile", "list_available_services"}:
+    if tool_name in {"get_customer_profile", "list_available_services", "get_open_order"}:
         return _function_schema(tool_name, parameters)
     if tool_name == "update_customer_fact":
         parameters["properties"] = {
@@ -93,6 +121,33 @@ def _schema(tool_name: str) -> dict:
         }
         parameters["required"] = ["personType", "name", "taxId", "email", "postalCode",
                                   "street", "number", "district", "city", "state"]
+    elif tool_name == "add_order_item":
+        parameters["properties"] = {
+            "serviceType": {"type": "string"},
+            "environment": {"type": "string"},
+        }
+        parameters["required"] = ["serviceType", "environment"]
+    elif tool_name == "change_order_item":
+        parameters["properties"] = {
+            "itemNumber": {"type": "integer", "minimum": 1},
+            "serviceType": {"type": "string"},
+            "environment": {"type": "string"},
+        }
+        parameters["required"] = ["itemNumber"]
+    elif tool_name == "remove_order_item":
+        parameters["properties"] = {
+            "itemNumber": {"type": "integer", "minimum": 1},
+        }
+        parameters["required"] = ["itemNumber"]
+    elif tool_name == "prepare_order_payment":
+        parameters["properties"] = {
+            "method": {
+                "type": "string",
+                "enum": ["PIX", "CARD"],
+                "description": "Forma válida: PIX ou cartão de crédito.",
+            },
+        }
+        parameters["required"] = ["method"]
     elif tool_name == "prepare_payment":
         parameters["properties"] = {
             "serviceType": {"type": "string"},
@@ -118,7 +173,7 @@ def _function_schema(tool_name: str, parameters: dict) -> dict:
 
 
 def register(ctx) -> None:
-    """Register exactly the six typed Urbana tools with Hermes' registry."""
+    """Register the typed Urbana tools with Hermes' registry."""
     for name in TOOL_NAMES:
         def handler(arguments, _name=name, **runtime):
             return dispatch_tool(_name, arguments, runtime)

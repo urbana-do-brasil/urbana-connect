@@ -254,13 +254,13 @@ public final class ReceptionTurnReconciliationService {
             return conversation;
         }
         Optional<DomainToolInvocation> invocation = invocations.findByTurnId(turn.id()).stream()
-                .filter(value -> value.toolName() == DomainToolName.PREPARE_TERMS)
+                .filter(value -> value.toolName() == DomainToolName.PREPARE_TERMS
+                        || value.toolName() == DomainToolName.PREPARE_ORDER_PAYMENT)
                 .filter(value -> value.status() == DomainToolInvocationStatus.SUCCEEDED)
                 .reduce((first, last) -> last);
         if (invocation.isEmpty()) return conversation;
         Object payload = invocation.get().resultPayload();
-        String resource = payload instanceof Map<?, ?> map && map.get("url") != null
-                ? map.get("url").toString() : null;
+        String resource = TermsPresentationResources.resource(payload);
         if (resource == null || resource.isBlank() || outbound.text() == null
                 || !outbound.text().contains(resource)) return conversation;
         String presentationId = "terms:" + conversation.id() + ":" + conversation.contractingUnitId()

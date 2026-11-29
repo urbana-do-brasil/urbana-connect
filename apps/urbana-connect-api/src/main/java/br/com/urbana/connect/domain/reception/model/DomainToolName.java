@@ -9,6 +9,11 @@ public enum DomainToolName {
     PREPARE_TERMS("prepare_terms"),
     COLLECT_FISCAL_DATA("collect_fiscal_data"),
     PREPARE_PAYMENT("prepare_payment"),
+    GET_OPEN_ORDER("get_open_order"),
+    ADD_ORDER_ITEM("add_order_item"),
+    CHANGE_ORDER_ITEM("change_order_item"),
+    REMOVE_ORDER_ITEM("remove_order_item"),
+    PREPARE_ORDER_PAYMENT("prepare_order_payment"),
     REQUEST_HUMAN_HANDOFF("request_human_handoff");
 
     private final String wireName;

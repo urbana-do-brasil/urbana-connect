@@ -1,0 +1,752 @@
+package br.com.urbana.connect.application.reception;
+
+import br.com.urbana.connect.application.payment.AsaasWebhookEvent;
+import br.com.urbana.connect.application.payment.AsaasWebhookService;
+import br.com.urbana.connect.application.payment.JointChargeService;
+import br.com.urbana.connect.application.payment.OrderPaymentResult;
+import br.com.urbana.connect.application.payment.OrderPaymentRouter;
+import br.com.urbana.connect.application.payment.PaymentProperties;
+import br.com.urbana.connect.application.payment.PixCheckoutService;
+import br.com.urbana.connect.application.reception.tools.DomainToolInvocationUseCase;
+import br.com.urbana.connect.application.reception.tools.StatefulDomainToolService;
+import br.com.urbana.connect.application.reception.tools.ToolExecutionContext;
+import br.com.urbana.connect.domain.payment.model.AsaasCustomer;
+import br.com.urbana.connect.domain.payment.model.AsaasCustomerRequest;
+import br.com.urbana.connect.domain.payment.model.AsaasHostedCheckout;
+import br.com.urbana.connect.domain.payment.model.AsaasPixCharge;
+import br.com.urbana.connect.domain.payment.model.AsaasProviderPayment;
+import br.com.urbana.connect.domain.payment.model.BriefingReleaseNotice;
+import br.com.urbana.connect.domain.payment.model.HostedCardCheckoutRequest;
+import br.com.urbana.connect.domain.payment.model.JointCharge;
+import br.com.urbana.connect.domain.payment.model.JointChargeStatus;
+import br.com.urbana.connect.domain.payment.model.PaymentCharge;
+import br.com.urbana.connect.domain.payment.model.PaymentChargeStatus;
+import br.com.urbana.connect.domain.payment.model.PaymentEventRecord;
+import br.com.urbana.connect.domain.payment.model.PixChargeRequest;
+import br.com.urbana.connect.domain.payment.port.out.AsaasPaymentGateway;
+import br.com.urbana.connect.domain.payment.port.out.BriefingReleaseNoticeGateway;
+import br.com.urbana.connect.domain.payment.port.out.JointChargeGateway;
+import br.com.urbana.connect.domain.payment.port.out.PaymentChargeGateway;
+import br.com.urbana.connect.domain.payment.port.out.PaymentEventGateway;
+import br.com.urbana.connect.domain.reception.model.ContractingOrder;
+import br.com.urbana.connect.domain.reception.model.ActiveTurnLease;
+import br.com.urbana.connect.domain.reception.model.ActiveTurnLeaseStatus;
+import br.com.urbana.connect.domain.reception.model.CustomerFact;
+import br.com.urbana.connect.domain.reception.model.DomainToolName;
+import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
+import br.com.urbana.connect.domain.reception.model.ReceptionMessage;
+import br.com.urbana.connect.domain.reception.model.ReceptionMessageDirection;
+import br.com.urbana.connect.domain.reception.model.ReceptionMessageSender;
+import br.com.urbana.connect.domain.reception.model.ReceptionMessageType;
+import br.com.urbana.connect.domain.reception.model.TermsConsentAudit;
+import br.com.urbana.connect.domain.reception.model.TermsConsentStatus;
+import br.com.urbana.connect.domain.reception.port.out.ContractingOrderGateway;
+import br.com.urbana.connect.domain.reception.port.out.CustomerFactGateway;
+import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
+import br.com.urbana.connect.domain.reception.port.out.ReceptionTranscriptGateway;
+import br.com.urbana.connect.domain.reception.port.out.TermsConsentAuditGateway;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/**
+ * Integration seam for the conversational multi-environment MVP: durable open
+ * order, item-scoped acceptance, numbered summary, one active charge, route
+ * changes between single-unit and joint checkout, Pix/card and late payment.
+ */
+class OpenOrderServiceIntegrationTest {
+    private static final Instant NOW = Instant.parse("2026-11-29T12:00:00Z");
+    private static final String CONTACT = "contact-1";
+    private static final String CONVERSATION = "conversation-1";
+
+    private final CommercialPolicyService policy = new CommercialPolicyService();
+    private final MemoryConversations conversations = new MemoryConversations();
+    private final MemoryOrders orders = new MemoryOrders();
+    private final MemoryAudits audits = new MemoryAudits();
+    private final MemoryFacts facts = new MemoryFacts();
+    private final MemoryPaymentCharges unitCharges = new MemoryPaymentCharges();
+    private final MemoryJointCharges jointCharges = new MemoryJointCharges();
+    private final MemoryEvents events = new MemoryEvents();
+    private final NoopNotices notices = new NoopNotices();
+    private final FakeAsaas asaas = new FakeAsaas();
+
+    private PaymentProperties properties;
+    private PixCheckoutService pixCheckout;
+    private OpenOrderService service;
+    private AsaasWebhookService webhook;
+
+    @BeforeEach
+    void setUp() {
+        conversations.save(ReceptionConversation.start(CONVERSATION, CONTACT, NOW));
+        properties = new PaymentProperties();
+        properties.getAsaas().setEnabled(true);
+        properties.getAsaas().setTransport("fake");
+        properties.getAsaas().setApiKey("test-key");
+        properties.getAsaas().setCustomerId("cus_test");
+        properties.setBriefingBaseUrl("http://localhost:8080");
+
+        Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
+        TermsAcceptanceUseCase acceptance = new TermsAcceptanceUseCase(audits, conversations);
+        pixCheckout = new PixCheckoutService(properties, conversations, acceptance, policy,
+                unitCharges, notices, asaas, clock);
+        JointChargeService jointService = new JointChargeService(properties, conversations, audits,
+                policy, jointCharges, asaas, clock);
+        OrderPaymentRouter router = new OrderPaymentRouter(pixCheckout, jointService, unitCharges,
+                jointCharges, asaas, conversations, clock);
+        service = new OpenOrderService(policy, orders, conversations, audits, facts, clock);
+        service.setPaymentRouter(router);
+        service.setPixCheckoutService(pixCheckout);
+        webhook = new AsaasWebhookService(events, unitCharges, conversations, policy, notices, clock,
+                jointCharges, asaas);
+    }
+
+    @Test
+    void durableOrderDrivesNumberedSummaryItemAcceptanceJointChargeAndReplacement() {
+        OpenOrderService.OrderView first = service.addItem(CONTACT, "DECOR_INTERIORES",
+                "Decor Interiores", "sala", "message-sala", unit("message-sala", "sala"), NOW);
+        assertThat(first.summary()).startsWith("1. Decor Interiores — sala — R$ 400,00")
+                .endsWith("Total: R$ 400,00");
+
+        OpenOrderService.OrderView second = service.addItem(CONTACT, "DECOR_PINTURA",
+                "Decor Pintura", "quarto", "message-quarto", unit("message-quarto", "quarto"),
+                NOW.plusSeconds(1));
+        assertThat(second.items()).hasSize(2);
+        assertThat(second.summary())
+                .startsWith("1. Decor Interiores — sala — R$ 400,00")
+                .contains("2. Decor Pintura — quarto — R$ 250,00")
+                .endsWith("Total: R$ 650,00");
+        assertThat(second.items()).allSatisfy(item -> assertThat(item.accepted()).isFalse());
+
+        OpenOrderService.PaymentOutcome needsItemOne = service.preparePayment(CONTACT, "PIX",
+                NOW.plusSeconds(2));
+        assertThat(needsItemOne.status()).isEqualTo("ACCEPTANCE_REQUIRED");
+        assertThat(needsItemOne.itemNumber()).isEqualTo(1);
+        assertThat(needsItemOne.termsUrl()).contains("decor-interiores");
+        acceptPresentedItem("presentation-sala-1", NOW.plusSeconds(3));
+
+        OpenOrderService.PaymentOutcome needsItemTwo = service.preparePayment(CONTACT, "PIX",
+                NOW.plusSeconds(4));
+        assertThat(needsItemTwo.status()).isEqualTo("ACCEPTANCE_REQUIRED");
+        assertThat(needsItemTwo.itemNumber()).isEqualTo(2);
+        assertThat(needsItemTwo.termsUrl()).contains("decor-pintura");
+        acceptPresentedItem("presentation-quarto-1", NOW.plusSeconds(5));
+
+        OpenOrderService.PaymentOutcome paid = service.preparePayment(CONTACT, "PIX",
+                NOW.plusSeconds(6));
+        assertThat(paid.status()).isEqualTo("AWAITING_PAYMENT");
+        assertThat(paid.payment().mode()).isEqualTo("JOINT");
+        assertThat(paid.payment().amount()).isEqualByComparingTo("650.00");
+        assertThat(paid.payment().items()).hasSize(2);
+        assertThat(asaas.pixRequests).hasSize(1);
+        JointCharge firstJoint = jointCharges.findCurrentByContactId(CONTACT).orElseThrow();
+        assertThat(firstJoint.itemizedSummary()).contains("sala", "quarto", "Total: R$ 650,00");
+
+        OpenOrderService.OrderView changed = service.changeItem(CONTACT, 2, "DECOR_PINTURA",
+                "Decor Pintura", "varanda", "message-varanda", unit("message-varanda", "varanda"),
+                NOW.plusSeconds(7));
+        assertThat(changed.summary()).contains("2. Decor Pintura — varanda — R$ 250,00");
+        assertThat(changed.items()).allSatisfy(item -> assertThat(item.accepted()).isFalse());
+
+        assertThat(service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(8)).itemNumber())
+                .isEqualTo(1);
+        acceptPresentedItem("presentation-sala-2", NOW.plusSeconds(9));
+        assertThat(service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(10)).itemNumber())
+                .isEqualTo(2);
+        acceptPresentedItem("presentation-varanda-2", NOW.plusSeconds(11));
+
+        OpenOrderService.PaymentOutcome replacement = service.preparePayment(CONTACT, "PIX",
+                NOW.plusSeconds(12));
+        assertThat(replacement.payment().amount()).isEqualByComparingTo("650.00");
+        assertThat(asaas.canceledProviderIds).containsExactly(firstJoint.providerChargeId());
+        assertThat(asaas.pixRequests).hasSize(2);
+        JointCharge secondJoint = jointCharges.findCurrentByContactId(CONTACT).orElseThrow();
+        assertThat(secondJoint.id()).isNotEqualTo(firstJoint.id());
+        assertThat(jointCharges.findById(firstJoint.id()).orElseThrow().status())
+                .isEqualTo(JointChargeStatus.SUPERSEDED);
+
+        AsaasWebhookService.Result late = webhook.process(new AsaasWebhookEvent("evt-late",
+                "PAYMENT_RECEIVED", new AsaasWebhookEvent.Payment(firstJoint.providerChargeId(),
+                "cus_test", new BigDecimal("650.00"), "PIX", "RECEIVED", firstJoint.id(), false)),
+                "payload-late");
+        assertThat(late).isEqualTo(AsaasWebhookService.Result.SUPERSEDED_REVIEW);
+        JointCharge paidOld = jointCharges.findById(firstJoint.id()).orElseThrow();
+        assertThat(paidOld.status()).isEqualTo(JointChargeStatus.PAID_ON_SUPERSEDED);
+        assertThat(paidOld.paidAmount()).isEqualByComparingTo("650.00");
+        assertThat(jointCharges.findCurrentByContactId(CONTACT).orElseThrow().status())
+                .isEqualTo(JointChargeStatus.AWAITING_PAYMENT);
+        assertThat(asaas.refundRequests).isZero();
+
+        OpenOrderService.OrderView single = service.removeItem(CONTACT, 2, NOW.plusSeconds(13));
+        assertThat(single.items()).singleElement()
+                .satisfies(item -> assertThat(item.serviceName()).isEqualTo("Decor Interiores"));
+        assertThat(service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(14)).itemNumber())
+                .isEqualTo(1);
+        acceptPresentedItem("presentation-sala-3", NOW.plusSeconds(15));
+
+        OpenOrderService.PaymentOutcome unitRoute = service.preparePayment(CONTACT, "PIX",
+                NOW.plusSeconds(16));
+        assertThat(unitRoute.payment().mode()).isEqualTo("SINGLE_UNIT");
+        assertThat(unitRoute.payment().amount()).isEqualByComparingTo("400.00");
+        assertThat(unitCharges.findAll().stream()
+                .filter(charge -> charge.current() && charge.status() == PaymentChargeStatus.AWAITING_PAYMENT))
+                .hasSize(1);
+        assertThat(asaas.canceledProviderIds).contains(secondJoint.providerChargeId());
+        assertThat(jointCharges.findCurrentByContactId(CONTACT)).isEmpty();
+    }
+
+    @Test
+    void theSameOrderCanSwitchFromPixToHostedCardWithoutTwoActiveCharges() {
+        service.addItem(CONTACT, "DECOR_INTERIORES", "Decor Interiores", "sala",
+                "message-sala", unit("message-sala", "sala"), NOW);
+        service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(1));
+        acceptPresentedItem("presentation-sala-card", NOW.plusSeconds(2));
+        OpenOrderService.PaymentOutcome pix = service.preparePayment(CONTACT, "PIX",
+                NOW.plusSeconds(3));
+        assertThat(pix.payment().mode()).isEqualTo("SINGLE_UNIT");
+        PaymentCharge pixCharge = unitCharges.findCurrentByContractingUnitId(
+                unit("message-sala", "sala")).orElseThrow();
+
+        OpenOrderService.PaymentOutcome card = service.preparePayment(CONTACT, "CARD",
+                NOW.plusSeconds(4));
+        assertThat(card.payment().mode()).isEqualTo("SINGLE_UNIT");
+        assertThat(card.payment().billingType()).isEqualTo("CREDIT_CARD");
+        assertThat(asaas.cardRequests).hasSize(1);
+        assertThat(asaas.canceledProviderIds).containsExactly(pixCharge.providerChargeId());
+        assertThat(unitCharges.findAll().stream()
+                .filter(charge -> charge.current() && charge.status() == PaymentChargeStatus.AWAITING_PAYMENT))
+                .singleElement()
+                .extracting(PaymentCharge::billingType).isEqualTo("CREDIT_CARD");
+    }
+
+    @Test
+    void conversationalToolsExposeTheNumberedOrderAndSafeClarificationRejections() {
+        MemoryTranscript transcript = new MemoryTranscript();
+        transcript.add(message("message-sala", "Quero Decor Interiores para a sala."));
+        transcript.add(message("message-quarto", "Também quero Decor Pintura no quarto."));
+        transcript.add(message("message-varanda", "Na verdade, troque o quarto pela varanda."));
+        StatefulDomainToolService tools = new StatefulDomainToolService(policy, conversations, facts,
+                transcript);
+        tools.setOpenOrderService(service);
+
+        Map<String, Object> added = tools.execute(DomainToolName.ADD_ORDER_ITEM, CONTACT,
+                Map.of("serviceType", "Decor Interiores", "environment", "sala"),
+                context("message-sala"));
+        assertThat(added).containsEntry("status", "ITEM_ADDED");
+        assertThat(added.get("summary").toString())
+                .startsWith("1. Decor Interiores — sala — R$ 400,00");
+
+        tools.execute(DomainToolName.ADD_ORDER_ITEM, CONTACT,
+                Map.of("serviceType", "Decor Pintura", "environment", "quarto"),
+                context("message-quarto"));
+        Map<String, Object> current = tools.execute(DomainToolName.GET_OPEN_ORDER, CONTACT,
+                Map.of(), context("message-quarto"));
+        assertThat(current.get("summary").toString())
+                .contains("1. Decor Interiores — sala — R$ 400,00")
+                .contains("2. Decor Pintura — quarto — R$ 250,00")
+                .contains("Total: R$ 650,00");
+        assertThat(current).containsEntry("allAccepted", false)
+                .containsEntry("nextAcceptanceItemNumber", 1);
+
+        Map<String, Object> changed = tools.execute(DomainToolName.CHANGE_ORDER_ITEM, CONTACT,
+                Map.of("itemNumber", 2, "environment", "varanda"),
+                context("message-varanda"));
+        assertThat(changed).containsEntry("status", "ITEM_CHANGED");
+        assertThat(changed.get("summary").toString())
+                .contains("2. Decor Pintura — varanda — R$ 250,00");
+
+        Map<String, Object> removed = tools.execute(DomainToolName.REMOVE_ORDER_ITEM, CONTACT,
+                Map.of("itemNumber", 1), context("message-varanda"));
+        assertThat(removed).containsEntry("status", "ITEM_REMOVED");
+        assertThat(removed.get("summary").toString())
+                .startsWith("1. Decor Pintura — varanda — R$ 250,00");
+
+        assertThatThrownBy(() -> tools.execute(DomainToolName.REMOVE_ORDER_ITEM, CONTACT,
+                Map.of(), context("message-varanda")))
+                .isInstanceOf(DomainToolInvocationUseCase.DomainRejectionException.class)
+                .satisfies(error -> assertThat(
+                        ((DomainToolInvocationUseCase.DomainRejectionException) error).code())
+                        .isEqualTo("ORDER_ITEM_REQUIRED"));
+        assertThatThrownBy(() -> tools.execute(DomainToolName.PREPARE_ORDER_PAYMENT, CONTACT,
+                Map.of(), context("message-varanda")))
+                .isInstanceOf(DomainToolInvocationUseCase.DomainRejectionException.class)
+                .satisfies(error -> assertThat(
+                        ((DomainToolInvocationUseCase.DomainRejectionException) error).code())
+                        .isEqualTo("PAYMENT_METHOD_INVALID"));
+    }
+
+    @Test
+    void addingASecondItemReplacesTheUnitChargeWithOneJointChargeAndLatePaymentNeedsReview() {
+        service.addItem(CONTACT, "DECOR_INTERIORES", "Decor Interiores", "sala",
+                "message-sala", unit("message-sala", "sala"), NOW);
+        service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(1));
+        acceptPresentedItem("presentation-sala-joint", NOW.plusSeconds(2));
+        service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(3));
+        PaymentCharge oldUnit = unitCharges.findCurrentByContractingUnitId(
+                unit("message-sala", "sala")).orElseThrow();
+
+        service.addItem(CONTACT, "DECOR_PINTURA", "Decor Pintura", "quarto",
+                "message-quarto", unit("message-quarto", "quarto"), NOW.plusSeconds(4));
+        assertThat(service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(5)).itemNumber())
+                .isEqualTo(1);
+        acceptPresentedItem("presentation-sala-joint-2", NOW.plusSeconds(6));
+        assertThat(service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(7)).itemNumber())
+                .isEqualTo(2);
+        acceptPresentedItem("presentation-quarto-joint-2", NOW.plusSeconds(8));
+
+        OpenOrderService.PaymentOutcome joint = service.preparePayment(CONTACT, "PIX",
+                NOW.plusSeconds(9));
+        assertThat(joint.payment().mode()).isEqualTo("JOINT");
+        assertThat(asaas.canceledProviderIds).contains(oldUnit.providerChargeId());
+        assertThat(unitCharges.findCurrentByContractingUnitId(unit("message-sala", "sala")))
+                .isEmpty();
+        assertThat(unitCharges.findById(oldUnit.id()).orElseThrow().status())
+                .isEqualTo(PaymentChargeStatus.SUPERSEDED);
+        JointCharge currentJoint = jointCharges.findCurrentByContactId(CONTACT).orElseThrow();
+        assertThat(currentJoint.items()).hasSize(2);
+
+        AsaasWebhookService.Result late = webhook.process(new AsaasWebhookEvent("evt-late-unit",
+                "PAYMENT_RECEIVED", new AsaasWebhookEvent.Payment(oldUnit.providerChargeId(),
+                "cus_test", new BigDecimal("400.00"), "PIX", "RECEIVED", oldUnit.id(), false)),
+                "payload-late-unit");
+        assertThat(late).isEqualTo(AsaasWebhookService.Result.SUPERSEDED_REVIEW);
+        assertThat(unitCharges.findById(oldUnit.id()).orElseThrow().status())
+                .isEqualTo(PaymentChargeStatus.PAID_ON_SUPERSEDED);
+        assertThat(jointCharges.findCurrentByContactId(CONTACT).orElseThrow().id())
+                .isEqualTo(currentJoint.id());
+    }
+
+    @Test
+    void changingTheOrderWhileAChargeIsPayableRequiresFreshAcceptanceBeforeReplacement() {
+        service.addItem(CONTACT, "DECOR_INTERIORES", "Decor Interiores", "sala",
+                "message-sala", unit("message-sala", "sala"), NOW);
+        service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(1));
+        acceptPresentedItem("presentation-sala-first", NOW.plusSeconds(2));
+        service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(3));
+        PaymentCharge original = unitCharges.findAll().getFirst();
+
+        service.changeItem(CONTACT, 1, null, null, "sala de estar", "message-sala-nova",
+                unit("message-sala-nova", "sala de estar"), NOW.plusSeconds(4));
+        OpenOrderService.PaymentOutcome pending = service.preparePayment(CONTACT, "PIX",
+                NOW.plusSeconds(5));
+        assertThat(pending.status()).isEqualTo("ACCEPTANCE_REQUIRED");
+        assertThat(pending.itemNumber()).isEqualTo(1);
+        assertThat(asaas.pixRequests).hasSize(1);
+        assertThat(original.status()).isEqualTo(PaymentChargeStatus.AWAITING_PAYMENT);
+    }
+
+    private static ToolExecutionContext context(String sourceMessageId) {
+        return new ToolExecutionContext(new ActiveTurnLease("session-1", "turn-1", CONTACT,
+                sourceMessageId, ActiveTurnLeaseStatus.RUNNING, NOW, NOW.plusSeconds(30), null, 0,
+                "claim-1", List.of(sourceMessageId)), NOW);
+    }
+
+    private static ReceptionMessage message(String id, String text) {
+        return new ReceptionMessage(id, id, "correlation-1", CONVERSATION, CONTACT,
+                ReceptionMessageDirection.INBOUND, ReceptionMessageSender.CONTACT,
+                ReceptionMessageType.TEXT, text, null, id, NOW);
+    }
+
+    private String unit(String sourceMessageId, String label) {
+        return OpenOrderService.contractingUnitId(CONVERSATION, sourceMessageId, label);
+    }
+
+    private void acceptPresentedItem(String presentationId, Instant acceptedAt) {
+        ReceptionConversation conversation = conversations.findByContactId(CONTACT).orElseThrow();
+        assertThat(conversation.termsStatus())
+                .isEqualTo(br.com.urbana.connect.domain.reception.model.TermsStatus.PRESENTED);
+        String resource = policy.termsUrl(conversation.selectedService());
+        Instant presentedAt = acceptedAt.minusSeconds(1);
+        TermsConsentAudit presentation = new TermsConsentAudit(presentationId, conversation.id(),
+                CONTACT, "turn-" + presentationId, conversation.contractingUnitId(),
+                conversation.environmentLabel(), conversation.environmentSourceMessageId(),
+                conversation.selectedService(), resource, "v1", "invoke-" + presentationId,
+                "outbound-" + presentationId, presentedAt, null, null, null, null, presentedAt,
+                TermsConsentStatus.PRESENTED, conversation.version(), null);
+        audits.savePresentationIfAbsent(presentation);
+        audits.acceptIfPresented(presentationId, "event-" + presentationId,
+                "message-" + presentationId, "Aceito os termos", conversation.version(), acceptedAt);
+        conversations.save(conversation.activateTermsConsent(presentationId, presentedAt)
+                .acceptTerms(acceptedAt));
+    }
+
+    private static final class MemoryTranscript implements ReceptionTranscriptGateway {
+        private final Map<String, ReceptionMessage> messages = new LinkedHashMap<>();
+
+        void add(ReceptionMessage message) {
+            messages.put(message.eventId(), message);
+        }
+
+        @Override
+        public boolean appendIfAbsent(ReceptionMessage message) {
+            return messages.putIfAbsent(message.eventId(), message) == null;
+        }
+
+        @Override
+        public Optional<ReceptionMessage> findByEventId(String eventId) {
+            return Optional.ofNullable(messages.get(eventId));
+        }
+
+        @Override
+        public List<ReceptionMessage> findByConversationId(String conversationId) {
+            return messages.values().stream()
+                    .filter(message -> message.conversationId().equals(conversationId)).toList();
+        }
+    }
+
+    private static final class MemoryConversations implements ReceptionConversationGateway {
+        private final Map<String, ReceptionConversation> byContact = new LinkedHashMap<>();
+
+        @Override
+        public Optional<ReceptionConversation> findByContactId(String contactId) {
+            return Optional.ofNullable(byContact.get(contactId));
+        }
+
+        @Override
+        public ReceptionConversation save(ReceptionConversation conversation) {
+            byContact.put(conversation.contactId(), conversation);
+            return conversation;
+        }
+
+        @Override
+        public ReceptionConversation saveExpected(ReceptionConversation conversation,
+                                                  long expectedVersion) {
+            ReceptionConversation current = byContact.get(conversation.contactId());
+            if (current == null || current.version() != expectedVersion) {
+                throw new IllegalStateException("reception conversation changed concurrently");
+            }
+            return save(conversation);
+        }
+    }
+
+    private static final class MemoryOrders implements ContractingOrderGateway {
+        private final Map<String, ContractingOrder> byId = new LinkedHashMap<>();
+
+        @Override
+        public Optional<ContractingOrder> findById(String id) {
+            return Optional.ofNullable(byId.get(id));
+        }
+
+        @Override
+        public Optional<ContractingOrder> findByConversationId(String conversationId) {
+            return byId.values().stream()
+                    .filter(order -> order.conversationId().equals(conversationId)).findFirst();
+        }
+
+        @Override
+        public Optional<ContractingOrder> findByContactId(String contactId) {
+            return byId.values().stream()
+                    .filter(order -> order.contactId().equals(contactId)).findFirst();
+        }
+
+        @Override
+        public ContractingOrder save(ContractingOrder order) {
+            byId.put(order.id(), order);
+            return order;
+        }
+
+        @Override
+        public ContractingOrder saveExpected(ContractingOrder order, long expectedVersion) {
+            ContractingOrder current = byId.get(order.id());
+            if (current == null || current.version() != expectedVersion) {
+                throw new IllegalStateException("contracting order changed concurrently");
+            }
+            return save(order);
+        }
+    }
+
+    private static final class MemoryAudits implements TermsConsentAuditGateway {
+        private final Map<String, TermsConsentAudit> byId = new LinkedHashMap<>();
+
+        @Override
+        public Optional<TermsConsentAudit> findByPresentationId(String presentationId) {
+            return Optional.ofNullable(byId.get(presentationId));
+        }
+
+        @Override
+        public Optional<TermsConsentAudit> findPresented(String conversationId,
+                                                         String contractingUnitId) {
+            return byId.values().stream()
+                    .filter(audit -> audit.conversationId().equals(conversationId))
+                    .filter(audit -> audit.contractingUnitId().equals(contractingUnitId))
+                    .filter(audit -> audit.status() == TermsConsentStatus.PRESENTED)
+                    .max((left, right) -> left.presentedAt().compareTo(right.presentedAt()));
+        }
+
+        @Override
+        public Optional<TermsConsentAudit> findLatestAccepted(String conversationId,
+                                                              String contractingUnitId) {
+            return byId.values().stream()
+                    .filter(audit -> audit.conversationId().equals(conversationId))
+                    .filter(audit -> audit.contractingUnitId().equals(contractingUnitId))
+                    .filter(audit -> audit.status() == TermsConsentStatus.ACCEPTED)
+                    .max((left, right) -> left.acceptedAt().compareTo(right.acceptedAt()));
+        }
+
+        @Override
+        public TermsConsentAudit savePresentationIfAbsent(TermsConsentAudit audit) {
+            byId.putIfAbsent(audit.presentationId(), audit);
+            return byId.get(audit.presentationId());
+        }
+
+        @Override
+        public TermsConsentAudit acceptIfPresented(String presentationId, String acceptanceEventId,
+                                                   String acceptanceMessageId,
+                                                   String acceptanceTextExact,
+                                                   long conversationVersion, Instant acceptedAt) {
+            TermsConsentAudit current = byId.get(presentationId);
+            if (current == null) {
+                throw new IllegalStateException("terms presentation evidence is missing");
+            }
+            TermsConsentAudit accepted = current.accept(acceptanceMessageId, acceptanceEventId,
+                    acceptanceTextExact, acceptedAt, conversationVersion);
+            byId.put(presentationId, accepted);
+            return accepted;
+        }
+    }
+
+    private static final class MemoryFacts implements CustomerFactGateway {
+        private final List<CustomerFact> values = new ArrayList<>();
+
+        @Override
+        public List<CustomerFact> findCurrentByContactId(String contactId, Instant at) {
+            return values;
+        }
+
+        @Override
+        public List<CustomerFact> findByContactId(String contactId) {
+            return values;
+        }
+
+        @Override
+        public CustomerFact save(CustomerFact fact) {
+            values.add(fact);
+            return fact;
+        }
+    }
+
+    private static final class MemoryPaymentCharges implements PaymentChargeGateway {
+        private final Map<String, PaymentCharge> byId = new LinkedHashMap<>();
+
+        List<PaymentCharge> findAll() {
+            return List.copyOf(byId.values());
+        }
+
+        @Override
+        public Optional<PaymentCharge> findById(String id) {
+            return Optional.ofNullable(byId.get(id));
+        }
+
+        @Override
+        public Optional<PaymentCharge> findByIdempotencyKey(String idempotencyKey) {
+            return byId.values().stream()
+                    .filter(charge -> charge.idempotencyKey().equals(idempotencyKey)).findFirst();
+        }
+
+        @Override
+        public Optional<PaymentCharge> findCurrentByContractingUnitId(String contractingUnitId) {
+            return byId.values().stream()
+                    .filter(charge -> charge.current()
+                            && charge.contractingUnitId().equals(contractingUnitId))
+                    .findFirst();
+        }
+
+        @Override
+        public Optional<PaymentCharge> findByProviderChargeId(String providerChargeId) {
+            return byId.values().stream()
+                    .filter(charge -> providerChargeId.equals(charge.providerChargeId())).findFirst();
+        }
+
+        @Override
+        public Optional<PaymentCharge> findByBriefingTokenHash(String briefingTokenHash) {
+            return byId.values().stream()
+                    .filter(charge -> briefingTokenHash.equals(charge.briefingTokenHash())).findFirst();
+        }
+
+        @Override
+        public List<PaymentCharge> findByConversationId(String conversationId) {
+            return byId.values().stream()
+                    .filter(charge -> charge.conversationId().equals(conversationId)).toList();
+        }
+
+        @Override
+        public PaymentCharge create(PaymentCharge charge) {
+            byId.put(charge.id(), charge);
+            return charge;
+        }
+
+        @Override
+        public PaymentCharge save(PaymentCharge charge) {
+            byId.put(charge.id(), charge);
+            return charge;
+        }
+
+        @Override
+        public boolean markReleased(String chargeId, String providerStatus, Instant now) {
+            PaymentCharge current = byId.get(chargeId);
+            if (current == null || current.status() != PaymentChargeStatus.AWAITING_PAYMENT
+                    || !current.current()) {
+                return false;
+            }
+            byId.put(chargeId, current.release(providerStatus, now));
+            return true;
+        }
+    }
+
+    private static final class MemoryJointCharges implements JointChargeGateway {
+        private final Map<String, JointCharge> byId = new LinkedHashMap<>();
+
+        @Override
+        public Optional<JointCharge> findById(String id) {
+            return Optional.ofNullable(byId.get(id));
+        }
+
+        @Override
+        public Optional<JointCharge> findByIdempotencyKey(String idempotencyKey) {
+            return byId.values().stream()
+                    .filter(charge -> charge.idempotencyKey().equals(idempotencyKey)).findFirst();
+        }
+
+        @Override
+        public Optional<JointCharge> findCurrentByContactId(String contactId) {
+            return byId.values().stream()
+                    .filter(charge -> charge.current() && charge.contactId().equals(contactId))
+                    .findFirst();
+        }
+
+        @Override
+        public Optional<JointCharge> findByProviderChargeId(String providerChargeId) {
+            return byId.values().stream()
+                    .filter(charge -> providerChargeId.equals(charge.providerChargeId())).findFirst();
+        }
+
+        @Override
+        public Optional<JointCharge> findByBriefingTokenHash(String briefingTokenHash) {
+            return byId.values().stream()
+                    .filter(charge -> charge.items().stream().anyMatch(item ->
+                            briefingTokenHash.equals(item.briefingTokenHash())))
+                    .findFirst();
+        }
+
+        @Override
+        public List<JointCharge> findByContactId(String contactId) {
+            return byId.values().stream()
+                    .filter(charge -> charge.contactId().equals(contactId)).toList();
+        }
+
+        @Override
+        public JointCharge create(JointCharge charge) {
+            byId.put(charge.id(), charge);
+            return charge;
+        }
+
+        @Override
+        public JointCharge save(JointCharge charge) {
+            byId.put(charge.id(), charge);
+            return charge;
+        }
+
+        @Override
+        public boolean markReleased(String chargeId, String providerStatus, Instant now) {
+            JointCharge current = byId.get(chargeId);
+            if (current == null || !current.awaitingPayment()) {
+                return false;
+            }
+            byId.put(chargeId, current.release(now));
+            return true;
+        }
+    }
+
+    private static final class MemoryEvents implements PaymentEventGateway {
+        private final Map<String, PaymentEventRecord> values = new HashMap<>();
+
+        @Override
+        public boolean recordIfAbsent(PaymentEventRecord event) {
+            return values.putIfAbsent(event.eventId(), event) == null;
+        }
+    }
+
+    private static final class NoopNotices implements BriefingReleaseNoticeGateway {
+        private final Map<String, BriefingReleaseNotice> values = new LinkedHashMap<>();
+
+        @Override
+        public BriefingReleaseNotice recordIfAbsent(BriefingReleaseNotice notice) {
+            return values.computeIfAbsent(notice.chargeId(), ignored -> notice);
+        }
+
+        @Override
+        public Optional<BriefingReleaseNotice> findByChargeId(String chargeId) {
+            return Optional.ofNullable(values.get(chargeId));
+        }
+
+        @Override
+        public long countByChargeId(String chargeId) {
+            return values.containsKey(chargeId) ? 1 : 0;
+        }
+    }
+
+    private static final class FakeAsaas implements AsaasPaymentGateway {
+        private final List<PixChargeRequest> pixRequests = new ArrayList<>();
+        private final List<HostedCardCheckoutRequest> cardRequests = new ArrayList<>();
+        private final List<String> canceledProviderIds = new ArrayList<>();
+        private int sequence;
+        private int refundRequests;
+
+        @Override
+        public boolean available() {
+            return true;
+        }
+
+        @Override
+        public AsaasPixCharge createPixCharge(PixChargeRequest request) {
+            pixRequests.add(request);
+            sequence++;
+            String providerId = "pay_" + sequence;
+            return new AsaasPixCharge(providerId, "PENDING", "https://sandbox.asaas.com/i/" + providerId,
+                    "000201010212PIX-COPY-PASTE", "encoded", Instant.parse("2026-11-30T23:59:59Z"));
+        }
+
+        @Override
+        public AsaasHostedCheckout createCardCheckout(HostedCardCheckoutRequest request) {
+            cardRequests.add(request);
+            sequence++;
+            return new AsaasHostedCheckout("checkout_" + sequence, "ACTIVE",
+                    "https://sandbox.asaas.com/checkout/checkout_" + sequence,
+                    request.externalReference());
+        }
+
+        @Override
+        public List<AsaasProviderPayment> findCheckoutPayments(String checkoutId) {
+            return List.of();
+        }
+
+        @Override
+        public AsaasCustomer ensureCustomer(AsaasCustomerRequest request) {
+            return new AsaasCustomer("cus_fiscal_1", request.name(), request.taxId());
+        }
+
+        @Override
+        public boolean supportsCancellation() {
+            return true;
+        }
+
+        @Override
+        public void cancelCharge(String providerChargeId) {
+            if (!canceledProviderIds.contains(providerChargeId)) {
+                canceledProviderIds.add(providerChargeId);
+            }
+        }
+    }
+}

@@ -2,16 +2,20 @@ package br.com.urbana.connect.application.reception.tools;
 
 import br.com.urbana.connect.application.notice.NoticePreferenceService;
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
+import br.com.urbana.connect.application.reception.OpenOrderService;
+import br.com.urbana.connect.application.reception.OrderToolException;
 import br.com.urbana.connect.application.reception.TermsAcceptanceUseCase;
 import br.com.urbana.connect.application.payment.FiscalDataInput;
 import br.com.urbana.connect.application.payment.FiscalDataResult;
 import br.com.urbana.connect.application.payment.FiscalDataService;
+import br.com.urbana.connect.application.payment.OrderPaymentResult;
 import br.com.urbana.connect.application.payment.PixCheckoutResult;
 import br.com.urbana.connect.application.payment.PixCheckoutService;
 import br.com.urbana.connect.domain.payment.model.FiscalDataLockedException;
 import br.com.urbana.connect.domain.payment.model.FiscalDataRequiredException;
 import br.com.urbana.connect.domain.payment.model.FiscalDataTooEarlyException;
 import br.com.urbana.connect.domain.payment.model.FiscalPersonType;
+import br.com.urbana.connect.domain.payment.model.JointChargeCancellationRequiresReviewException;
 import br.com.urbana.connect.domain.payment.model.PaymentMethod;
 import br.com.urbana.connect.domain.payment.model.PaymentProviderUnavailableException;
 import br.com.urbana.connect.domain.reception.model.CustomerFact;
@@ -74,6 +78,7 @@ public final class StatefulDomainToolService implements DomainToolService {
     private PixCheckoutService pixCheckout;
     private FiscalDataService fiscalData;
     private NoticePreferenceService noticePreferences;
+    private OpenOrderService openOrders;
 
     public StatefulDomainToolService(CommercialPolicyService policy,
                                      ReceptionConversationGateway conversations,
@@ -140,6 +145,11 @@ public final class StatefulDomainToolService implements DomainToolService {
         this.noticePreferences = noticePreferences;
     }
 
+    @Autowired(required = false)
+    public void setOpenOrderService(OpenOrderService openOrders) {
+        this.openOrders = openOrders;
+    }
+
     @Override
     public Map<String, Object> execute(DomainToolName toolName, String contactId, Map<String, Object> arguments) {
         throw new IllegalStateException("stateful domain tools require backend execution context");
@@ -170,10 +180,20 @@ public final class StatefulDomainToolService implements DomainToolService {
                 case PREPARE_TERMS -> prepareTerms(contactId, args, context);
                 case COLLECT_FISCAL_DATA -> collectFiscalData(contactId, args);
                 case PREPARE_PAYMENT -> preparePayment(contactId, args, context);
+                case GET_OPEN_ORDER -> getOpenOrder(contactId);
+                case ADD_ORDER_ITEM -> addOrderItem(contactId, args, context);
+                case CHANGE_ORDER_ITEM -> changeOrderItem(contactId, args, context);
+                case REMOVE_ORDER_ITEM -> removeOrderItem(contactId, args, context);
+                case PREPARE_ORDER_PAYMENT -> prepareOrderPayment(contactId, args, context);
                 case REQUEST_HUMAN_HANDOFF -> handoff(contactId, args, context);
             };
         } catch (DomainToolInvocationUseCase.DomainRejectionException rejection) {
             throw rejection;
+        } catch (OrderToolException rejection) {
+            throw new DomainToolInvocationUseCase.DomainRejectionException(rejection.code(),
+                    rejection.nextAction(), rejection.missingFields(), rejection.customerMessage());
+        } catch (JointChargeCancellationRequiresReviewException review) {
+            throw orderPaymentRejection(review);
         } catch (PaymentProviderUnavailableException unavailable) {
             throw new DomainToolInvocationUseCase.DomainRejectionException(
                     "PAYMENT_PROVIDER_UNAVAILABLE", "WAIT_OR_HANDOFF", List.of(),
@@ -236,6 +256,11 @@ public final class StatefulDomainToolService implements DomainToolService {
             case UPDATE_CUSTOMER_FACT -> new DomainToolInvocationUseCase.DomainRejectionException(
                     "CUSTOMER_INFORMATION_INVALID", "ASK_FOR_CLARIFICATION", List.of(),
                     "Preciso confirmar essa informação antes de continuar.");
+            case PREPARE_ORDER_PAYMENT -> orderPaymentRejection(rejection);
+            case GET_OPEN_ORDER, ADD_ORDER_ITEM, CHANGE_ORDER_ITEM, REMOVE_ORDER_ITEM ->
+                    new DomainToolInvocationUseCase.DomainRejectionException(
+                            "ORDER_NOT_AVAILABLE", "ASK_FOR_CLARIFICATION", List.of(),
+                            "Não consegui consultar o pedido agora. Posso tentar novamente.");
             case REQUEST_HUMAN_HANDOFF -> new DomainToolInvocationUseCase.DomainRejectionException(
                     "HANDOFF_REASON_REQUIRED", "ASK_FOR_HANDOFF_REASON", List.of("reason"),
                     "Posso chamar a arquiteta assim que você confirmar que deseja o atendimento humano.");
@@ -250,6 +275,34 @@ public final class StatefulDomainToolService implements DomainToolService {
         return new DomainToolInvocationUseCase.DomainRejectionException(
                 "PAYMENT_METHOD_INVALID", "ASK_FOR_PAYMENT_METHOD", missingFields,
                 "Para continuar, você prefere realizar o pagamento via PIX ou cartão de crédito?");
+    }
+
+    private static DomainToolInvocationUseCase.DomainRejectionException orderPaymentRejection(
+            RuntimeException rejection) {
+        if (rejection instanceof JointChargeCancellationRequiresReviewException) {
+            return new DomainToolInvocationUseCase.DomainRejectionException(
+                    "CHARGE_CANCELLATION_REQUIRES_REVIEW", "WAIT_OR_HANDOFF", List.of(),
+                    "Não consegui desativar a cobrança anterior com segurança. Vou encaminhar "
+                            + "para a arquiteta conferir antes de gerar outra cobrança.");
+        }
+        if (rejection instanceof FiscalDataRequiredException) {
+            return fiscalDataRequiredRejection();
+        }
+        String message = rejection.getMessage() == null ? ""
+                : rejection.getMessage().toLowerCase(Locale.ROOT);
+        if (message.contains("already released")) {
+            return new DomainToolInvocationUseCase.DomainRejectionException(
+                    "PAYMENT_ALREADY_CONFIRMED", "NONE", List.of(),
+                    "O pagamento deste pedido já foi confirmado e os briefings estão liberados.");
+        }
+        if (message.contains("human review") || message.contains("review before")) {
+            return new DomainToolInvocationUseCase.DomainRejectionException(
+                    "PAYMENT_REVIEW", "WAIT_OR_HANDOFF", List.of(),
+                    "O pagamento precisa de uma conferência antes de continuar.");
+        }
+        return new DomainToolInvocationUseCase.DomainRejectionException(
+                "BUSINESS_RULE_REJECTED", "ASK_FOR_CLARIFICATION", List.of(),
+                "Preciso confirmar uma informação do pedido antes de continuar.");
     }
 
     private static DomainToolInvocationUseCase.DomainRejectionException fiscalDataRequiredRejection() {
@@ -551,6 +604,254 @@ public final class StatefulDomainToolService implements DomainToolService {
                     PAYMENT_MODE, PAYMENT_MODE_LEGACY_PROOF,
                     CUSTOMER_MESSAGE, "Preciso confirmar essa etapa antes de continuar.");
         };
+    }
+
+    private Map<String, Object> getOpenOrder(String contactId) {
+        OpenOrderService.OrderView order = orderService().get(contactId);
+        Map<String, Object> payload = orderPayload("OPEN", order);
+        if (order.items().isEmpty()) {
+            payload.put("nextAction", "ASK_FOR_ITEM");
+            payload.put(CUSTOMER_MESSAGE,
+                    "O pedido ainda não tem itens. Me diga o serviço e o ambiente que você quer incluir.");
+        } else if (order.allAccepted()) {
+            payload.put("nextAction", "ASK_FOR_PAYMENT_METHOD");
+            payload.put(CUSTOMER_MESSAGE,
+                    "O resumo está pronto e todos os itens têm aceite. Você prefere pagar via PIX ou cartão de crédito?");
+        } else {
+            payload.put("nextAction", "REQUEST_TERMS_ACCEPTANCE");
+            payload.put(CUSTOMER_MESSAGE,
+                    "Aqui está a lista numerada do pedido. Antes do pagamento, vou pedir o aceite dos termos item a item.");
+        }
+        return payload;
+    }
+
+    private Map<String, Object> addOrderItem(String contactId, Map<String, Object> args,
+                                             ToolExecutionContext context) {
+        String requested = optionalStringArg(args, "serviceType");
+        if (requested == null) {
+            throw OrderToolException.serviceRequired();
+        }
+        CommercialPolicyService.ServiceFixture service = serviceFixture(requested);
+        requireServiceEvidence(service.serviceType(), context);
+        String environment = optionalStringArg(args, "environment");
+        if (environment == null) {
+            throw OrderToolException.environmentRequired();
+        }
+        String sourceMessageId = verifiedEnvironmentSource(environment, context);
+        ReceptionConversation conversation = conversation(contactId);
+        String unitId = OpenOrderService.contractingUnitId(conversation.id(), sourceMessageId,
+                environment);
+        OpenOrderService.OrderView order = orderService().addItem(contactId,
+                service.serviceType(), service.name(), environment, sourceMessageId, unitId,
+                context.now());
+        Map<String, Object> payload = orderPayload("ITEM_ADDED", order);
+        payload.put(CUSTOMER_MESSAGE, "Adicionei o item ao pedido. Este é o resumo atualizado:\n"
+                + order.summary()
+                + "\nSe quiser mudar algo, me diga o número do item.");
+        return payload;
+    }
+
+    private Map<String, Object> changeOrderItem(String contactId, Map<String, Object> args,
+                                                ToolExecutionContext context) {
+        int itemNumber = itemNumberArg(args);
+        String requested = optionalStringArg(args, "serviceType");
+        String environment = optionalStringArg(args, "environment");
+        if (requested == null && environment == null) {
+            throw OrderToolException.changeAmbiguous();
+        }
+        String serviceType = null;
+        String serviceName = null;
+        if (requested != null) {
+            CommercialPolicyService.ServiceFixture service = serviceFixture(requested);
+            requireServiceEvidence(service.serviceType(), context);
+            serviceType = service.serviceType();
+            serviceName = service.name();
+        }
+        String sourceMessageId = null;
+        String unitId = null;
+        if (environment != null) {
+            sourceMessageId = verifiedEnvironmentSource(environment, context);
+            ReceptionConversation conversation = conversation(contactId);
+            unitId = OpenOrderService.contractingUnitId(conversation.id(), sourceMessageId,
+                    environment);
+        }
+        OpenOrderService.OrderView order = orderService().changeItem(contactId, itemNumber,
+                serviceType, serviceName, environment, sourceMessageId, unitId, context.now());
+        Map<String, Object> payload = orderPayload("ITEM_CHANGED", order);
+        payload.put(CUSTOMER_MESSAGE, "Atualizei o item " + itemNumber
+                + ". O resumo mudou e os aceites anteriores não valem mais:\n" + order.summary()
+                + "\nVou pedir novo aceite por item antes do pagamento.");
+        return payload;
+    }
+
+    private Map<String, Object> removeOrderItem(String contactId, Map<String, Object> args,
+                                                ToolExecutionContext context) {
+        int itemNumber = itemNumberArg(args);
+        OpenOrderService.OrderView order = orderService().removeItem(contactId, itemNumber,
+                context.now());
+        Map<String, Object> payload = orderPayload("ITEM_REMOVED", order);
+        payload.put(CUSTOMER_MESSAGE, "Removi o item " + itemNumber
+                + " do pedido. Este é o resumo atualizado:\n" + order.summary()
+                + "\nSe a lista mudou, os aceites anteriores precisam ser refeitos.");
+        return payload;
+    }
+
+    private Map<String, Object> prepareOrderPayment(String contactId, Map<String, Object> args,
+                                                    ToolExecutionContext context) {
+        String method = optionalStringArg(args, "method");
+        if (method == null) {
+            throw OrderToolException.paymentMethodInvalid(true);
+        }
+        OpenOrderService.PaymentOutcome outcome = orderService().preparePayment(contactId, method,
+                context.now());
+        Map<String, Object> payload = orderPayload(outcome.status(), outcome.order());
+        payload.put("priceChanged", outcome.priceChanged());
+        if (outcome.payment() == null) {
+            payload.put("nextAction", "REQUEST_TERMS_ACCEPTANCE");
+            putIfNotNull(payload, "itemNumber", outcome.itemNumber());
+            putIfNotNull(payload, "termsUrl", outcome.termsUrl());
+            payload.put(CUSTOMER_MESSAGE, outcome.customerMessage());
+            return payload;
+        }
+        OrderPaymentResult payment = outcome.payment();
+        payload.put("mode", payment.mode());
+        payload.put(PAYMENT_MODE, PAYMENT_MODE_PROVIDER);
+        payload.put("chargeId", payment.chargeId());
+        putIfNotNull(payload, "providerChargeId", payment.providerChargeId());
+        putIfNotNull(payload, "amount", payment.amount() == null ? null
+                : payment.amount().toPlainString());
+        putIfNotNull(payload, "paymentMethod", payment.billingType());
+        putIfNotNull(payload, "paymentUrl", payment.invoiceUrl());
+        putIfNotNull(payload, "pixPayload", payment.pixPayload());
+        putIfNotNull(payload, "pixExpiresAt", payment.pixExpiresAt() == null ? null
+                : payment.pixExpiresAt().toString());
+        payload.put("items", paymentItems(payment));
+        if (payment.released()) {
+            payload.put("status", "CONFIRMED");
+            payload.put("nextAction", "NONE");
+        } else if (payment.requiresHumanReview()) {
+            payload.put("status", "PAYMENT_REVIEW");
+            payload.put("nextAction", "WAIT_OR_HANDOFF");
+        } else {
+            payload.put("status", "AWAITING_PAYMENT");
+            payload.put("nextAction", "AWAIT_PAYMENT_CONFIRMATION");
+        }
+        payload.put(CUSTOMER_MESSAGE, outcome.customerMessage());
+        return payload;
+    }
+
+    private List<Map<String, Object>> paymentItems(OrderPaymentResult payment) {
+        return payment.items().stream().map(item -> {
+            Map<String, Object> value = new LinkedHashMap<>();
+            value.put("number", item.number());
+            value.put("serviceType", item.serviceType());
+            value.put("serviceName", item.serviceName());
+            value.put("environment", item.environmentLabel());
+            value.put("price", item.amount() == null ? null : item.amount().toPlainString());
+            value.put("released", item.released());
+            putIfNotNull(value, "briefingUrl", item.briefingUrl());
+            return value;
+        }).toList();
+    }
+
+    private Map<String, Object> orderPayload(String status, OpenOrderService.OrderView order) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("status", status);
+        payload.put("summary", order.summary());
+        payload.put("total", order.total().toPlainString());
+        payload.put("allAccepted", order.allAccepted());
+        payload.put("revision", order.revision());
+        putIfNotNull(payload, "nextAcceptanceItemNumber", order.nextAcceptanceItemNumber());
+        payload.put("items", order.items().stream().map(item -> {
+            Map<String, Object> value = new LinkedHashMap<>();
+            value.put("number", item.number());
+            value.put("itemId", item.itemId());
+            value.put("serviceType", item.serviceType());
+            value.put("serviceName", item.serviceName());
+            value.put("environment", item.environmentLabel());
+            value.put("price", item.amount().toPlainString());
+            value.put("accepted", item.accepted());
+            putIfNotNull(value, "termsPresentationId", item.termsPresentationId());
+            putIfNotNull(value, "acceptedAt", item.acceptedAt() == null ? null
+                    : item.acceptedAt().toString());
+            return value;
+        }).toList());
+        return payload;
+    }
+
+    private OpenOrderService orderService() {
+        if (openOrders == null) {
+            throw new IllegalStateException("open order tools are unavailable");
+        }
+        return openOrders;
+    }
+
+    private CommercialPolicyService.ServiceFixture serviceFixture(String requested) {
+        try {
+            return policy.service(requested);
+        } catch (IllegalArgumentException invalid) {
+            throw new OrderToolException("SERVICE_NOT_CONFIRMED", "CONFIRM_SERVICE",
+                    List.of("serviceType"),
+                    "Preciso confirmar qual serviço você quer incluir neste pedido.");
+        }
+    }
+
+    private void requireServiceEvidence(String serviceType, ToolExecutionContext context) {
+        boolean supported = context.sourceMessageIds().stream()
+                .anyMatch(eventId -> serviceMentioned(serviceType, sourceText(eventId)));
+        if (!supported) {
+            throw new OrderToolException("SERVICE_NOT_CONFIRMED", "CONFIRM_SERVICE",
+                    List.of("serviceType"),
+                    "Preciso confirmar qual serviço você quer incluir neste ambiente.");
+        }
+    }
+
+    private static boolean serviceMentioned(String serviceType, String source) {
+        if (source == null || source.isBlank()) {
+            return false;
+        }
+        String normalizedSource = normalizeEvidence(source);
+        String normalizedType = normalizeEvidence(serviceType.replace('_', ' '));
+        if (containsWholePhrase(normalizedSource, normalizedType)) {
+            return true;
+        }
+        for (String token : normalizedType.split(" ")) {
+            if (token.length() > 3 && !"decor".equals(token)
+                    && containsWholePhrase(normalizedSource, token)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String verifiedEnvironmentSource(String environment, ToolExecutionContext context) {
+        String source = context.sourceMessageIds().stream()
+                .filter(eventId -> explicitlySupports(ENVIRONMENT, environment, sourceText(eventId)))
+                .reduce((first, last) -> last)
+                .orElse(null);
+        if (source == null) {
+            throw new OrderToolException("ENVIRONMENT_NOT_CONFIRMED", "ASK_FOR_ENVIRONMENT",
+                    List.of("environment"),
+                    "Preciso confirmar qual ambiente você quer incluir no pedido.");
+        }
+        return source;
+    }
+
+    private static int itemNumberArg(Map<String, Object> args) {
+        Object value = args.get("itemNumber");
+        if (value == null || value.toString().isBlank()) {
+            throw OrderToolException.itemNumberRequired();
+        }
+        try {
+            int number = value instanceof Number numberValue
+                    ? numberValue.intValue() : Integer.parseInt(value.toString().trim());
+            if (number < 1) {
+                throw OrderToolException.itemNumberRequired();
+            }
+            return number;
+        } catch (NumberFormatException invalid) {
+            throw OrderToolException.itemNumberRequired();
+        }
     }
 
     private Map<String, Object> handoff(String contactId, Map<String, Object> args,

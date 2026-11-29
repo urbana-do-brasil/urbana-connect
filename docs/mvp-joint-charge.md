@@ -141,45 +141,59 @@ durante atendimento humano sem mensagem de saída.
 
 ## Disponibilidade conversacional e dependências
 
-O backend do T02 está disponível pela API autenticada de demonstração e reutiliza
-a evidência durável de cada aceite. O caminho conversacional do Hermes continua
-no recorte de uma unidade do T01. Isso é uma limitação explícita, não uma
-aceitação implícita de várias unidades:
+O caminho conversacional multiambiente do #69 está implementado sobre o
+backend do T02. A conversa mantém **um único pedido em aberto durável** por
+conversa, com lista numerada de serviço, ambiente, preço e total. As ferramentas
+expostas ao Hermes são `get_open_order`, `add_order_item`,
+`change_order_item`, `remove_order_item` e `prepare_order_payment`; a coleta de
+perfil, termos, dados fiscais e handoff continua nas ferramentas existentes.
 
-- `ReceptionConversation` vincula exatamente uma unidade de contratação, um
-  serviço e um ambiente por vez.
-- A [regra de produto do fluxo conversacional](mvp-decisoes-ceo.md#termos-multiambiente-e-avisos)
-  já foi definida: um pedido em aberto, lista numerada, confirmação textual
-  individual por item e novo resumo e aceites quando a composição ou o preço
-  mudar antes do pagamento. A integração ao chat ainda não foi implementada.
-- O T02 não trata um `Aceito` como aceite de outra unidade. Cada
-  `termsPresentationId` da cobrança conjunta precisa ter sua própria evidência
-  aceita e atual; o servidor rejeita a composição se qualquer unidade faltar.
-- Até que essa conversa multiunidade seja implementada, o cliente que precisa de
-  várias unidades deve ser atendido pelo fluxo operacional/API do T02, sem
-  promessa de que o chat resolverá a composição sozinho.
+Regras implementadas:
 
-**Status:** backend, evidência por unidade, cobrança discriminada e histórico
-estão implementados e testados; a disponibilidade pelo chat permanece parcial
-e depende da integração ao chat. O critério de aceite do T02 continua pendente
-até que esse caminho seja implementado e validado.
+- adicionar, alterar ou remover item grava uma nova revisão do resumo e
+  **invalida todos os aceites anteriores**; o histórico de revisões e a
+  cobrança substituída permanecem consultáveis;
+- ao pedir para pagar, a ferramenta devolve `ACCEPTANCE_REQUIRED` com o próximo
+  item e o link dos termos. Cada item recebe apresentação e aceite próprios,
+  um de cada vez; nenhuma cobrança é emitida enquanto faltar aceite atual;
+- com todos os aceites, o roteador usa a cobrança de uma unidade quando o
+  pedido tem um item e a cobrança conjunta discriminada quando tem dois ou
+  mais;
+- uma mudança de composição, de método ou de preço antes do pagamento substitui
+  a cobrança ativa. A cobrança anterior é removida no provedor e fica como
+  histórico; se a remoção falhar, ela é bloqueada para revisão humana e a nova
+  tentativa é compensada;
+- Pix e cartão à vista são aceitos no mesmo roteador, inclusive na cobrança
+  conjunta;
+- pagamento tardio de cobrança substituída é registrado com valor e data,
+  marcado para regularização humana (`PAID_ON_SUPERSEDED`) e não libera o novo
+  pedido. Nenhum estorno é solicitado;
+- o pedido com um item usa o fluxo de uma unidade já existente; ao mudar a
+  composição para dois ou mais itens, a cobrança unitária anterior é encerrada
+  antes de a cobrança conjunta passar a ser a única ativa. A volta para um item
+  faz o caminho inverso.
 
-### Exemplos para validar pelo chat
+O valor continua sendo o preço vigente do catálogo no momento do preparo. Se o
+preço mudar antes do pagamento, o resumo é atualizado e todos os aceites são
+refeitos.
 
-- Sala + quarto: a Urba mostra os dois itens e o total; aceitar apenas a sala
-  não gera cobrança. Depois do aceite do quarto e da escolha do meio, gera uma
-  cobrança discriminada com as duas unidades.
-- Trocar ou remover um item depois do aceite muda o resumo e exige nova
-  confirmação por item. Se já houver cobrança pendente, usar a substituição
-  existente. Um pagamento tardio da cobrança anterior não libera o novo pedido.
-- Se o pedido ficar com uma unidade antes de cobrar, usar o fluxo de uma
-  unidade. Uma operação já iniciada deve continuar no fluxo de substituição
-  correspondente, sem gerar uma segunda cobrança ativa para o mesmo pedido.
-- O T02 atual só cobra via Pix. Para a jornada completa, reaproveitar o
-  checkout hospedado do T03 para cartão à vista também na cobrança conjunta,
-  mantendo a discriminação das unidades e a liberação após confirmação
-  integral. Cobrir Pix e cartão no ensaio; não considerar cartão conjunto
-  entregue apenas porque funciona para uma unidade.
+### Evidência automatizada do caminho conversacional
+
+```bash
+cd apps/urbana-connect-api
+./gradlew test --tests 'br.com.urbana.connect.domain.reception.model.ContractingOrderTest'
+./gradlew test --tests 'br.com.urbana.connect.application.reception.OpenOrderServiceIntegrationTest'
+./gradlew test --tests 'br.com.urbana.connect.application.reception.tools.StatefulDomainToolServiceTest'
+```
+
+O teste de integração cobre: resumo numerado, adicionar/alterar/remover,
+invalidação de aceite, aceite item a item, cobrança conjunta, substituição com
+remoção no provedor, pagamento tardio em cobrança substituída, roteamento
+unitário/conjunto, Pix/cartão e uma única cobrança ativa.
+
+**Status:** domínio do pedido, ferramentas conversacionais, roteamento e
+testes direcionados estão implementados. A validação em homologação, a revisão
+jurídica do aceite conjunto e o ensaio no Asaas sandbox continuam pendentes.
 
 ## Decisões em aberto e limites
 

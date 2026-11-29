@@ -5,6 +5,7 @@ import br.com.urbana.connect.application.operator.OperatorEmailGateway;
 import br.com.urbana.connect.application.funds.AiFundsGate;
 import br.com.urbana.connect.application.payment.BriefingLinkDeliveryService;
 import br.com.urbana.connect.application.payment.FiscalDataService;
+import br.com.urbana.connect.application.payment.OrderPaymentRouter;
 import br.com.urbana.connect.application.payment.PixCheckoutService;
 import br.com.urbana.connect.application.reception.tools.DomainToolInvocationUseCase;
 import br.com.urbana.connect.application.notice.NoticePreferenceService;
@@ -12,6 +13,7 @@ import br.com.urbana.connect.application.reception.tools.DomainToolService;
 import br.com.urbana.connect.application.reception.tools.StatefulDomainToolService;
 import br.com.urbana.connect.domain.conversation.port.out.WhatsAppMessageGateway;
 import br.com.urbana.connect.domain.reception.port.out.ChannelAddressGateway;
+import br.com.urbana.connect.domain.reception.port.out.ContractingOrderGateway;
 import br.com.urbana.connect.domain.reception.port.out.HumanHandoffNotificationGateway;
 import br.com.urbana.connect.domain.reception.port.out.ActiveTurnLeaseGateway;
 import br.com.urbana.connect.domain.reception.port.out.AgentSessionLinkGateway;
@@ -81,6 +83,23 @@ public class PocReceptionConfiguration {
     }
 
     @Bean
+    public OpenOrderService openOrderService(CommercialPolicyService policy,
+                                             ContractingOrderGateway orders,
+                                             ReceptionConversationGateway conversations,
+                                             TermsConsentAuditGateway audits,
+                                             CustomerFactGateway facts,
+                                             ObjectProvider<OrderPaymentRouter> payments,
+                                             ObjectProvider<PixCheckoutService> pixCheckout,
+                                             ObjectProvider<FiscalDataService> fiscalData) {
+        OpenOrderService service = new OpenOrderService(policy, orders, conversations, audits,
+                facts, Clock.systemUTC());
+        payments.ifAvailable(service::setPaymentRouter);
+        pixCheckout.ifAvailable(service::setPixCheckoutService);
+        fiscalData.ifAvailable(service::setFiscalDataService);
+        return service;
+    }
+
+    @Bean
     public DomainToolService statefulDomainToolService(CommercialPolicyService policy,
                                                        ReceptionConversationGateway conversations,
                                                        CustomerFactGateway facts,
@@ -89,6 +108,7 @@ public class PocReceptionConfiguration {
                                                        ObjectProvider<PixCheckoutService> pixCheckout,
                                                        ObjectProvider<FiscalDataService> fiscalData,
                                                        ObjectProvider<NoticePreferenceService> noticePreferences,
+                                                       ObjectProvider<OpenOrderService> openOrders,
                                                        @Qualifier("notifyingHandoffGateway")
                                                        HumanHandoffNotificationGateway handoffNotifications) {
         StatefulDomainToolService tools = new StatefulDomainToolService(policy, conversations, facts, transcript);
@@ -96,6 +116,7 @@ public class PocReceptionConfiguration {
         tools.setPixCheckoutService(pixCheckout.getIfAvailable());
         fiscalData.ifAvailable(tools::setFiscalDataService);
         noticePreferences.ifAvailable(tools::setNoticePreferenceService);
+        openOrders.ifAvailable(tools::setOpenOrderService);
         tools.setHumanHandoffNotificationGateway(handoffNotifications);
         return tools;
     }

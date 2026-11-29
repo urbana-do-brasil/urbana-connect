@@ -1,0 +1,351 @@
+package br.com.urbana.connect.application.reception;
+
+import br.com.urbana.connect.application.payment.FiscalDataService;
+import br.com.urbana.connect.application.payment.OrderPaymentResult;
+import br.com.urbana.connect.application.payment.OrderPaymentRouter;
+import br.com.urbana.connect.application.payment.PixCheckoutService;
+import br.com.urbana.connect.domain.payment.model.PaymentMethod;
+import br.com.urbana.connect.domain.payment.model.PaymentProviderUnavailableException;
+import br.com.urbana.connect.domain.reception.model.ContractingOrder;
+import br.com.urbana.connect.domain.reception.model.ContractingOrderItem;
+import br.com.urbana.connect.domain.reception.model.ContractingOrderRevision;
+import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
+import br.com.urbana.connect.domain.reception.model.TermsConsentAudit;
+import br.com.urbana.connect.domain.reception.model.TermsStatus;
+import br.com.urbana.connect.domain.reception.port.out.ContractingOrderGateway;
+import br.com.urbana.connect.domain.reception.port.out.CustomerFactGateway;
+import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
+import br.com.urbana.connect.domain.reception.port.out.TermsConsentAuditGateway;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+
+/**
+ * Durable open-order workflow for the conversation. The model never receives
+ * an identifier or a price it can choose: service names resolve through the
+ * approved catalog, the environment is bound to the inbound evidence chosen by
+ * the backend, and each item keeps its own acceptance evidence.
+ */
+public final class OpenOrderService {
+    private final CommercialPolicyService policy;
+    private final ContractingOrderGateway orders;
+    private final ReceptionConversationGateway conversations;
+    private final TermsConsentAuditGateway audits;
+    private final CustomerFactGateway facts;
+    private final Clock clock;
+    private OrderPaymentRouter payments;
+    private PixCheckoutService pixCheckout;
+    private FiscalDataService fiscalData;
+
+    public OpenOrderService(CommercialPolicyService policy, ContractingOrderGateway orders,
+                            ReceptionConversationGateway conversations,
+                            TermsConsentAuditGateway audits, CustomerFactGateway facts, Clock clock) {
+        this.policy = Objects.requireNonNull(policy, "policy");
+        this.orders = Objects.requireNonNull(orders, "orders");
+        this.conversations = Objects.requireNonNull(conversations, "conversations");
+        this.audits = Objects.requireNonNull(audits, "audits");
+        this.facts = Objects.requireNonNull(facts, "facts");
+        this.clock = Objects.requireNonNull(clock, "clock");
+    }
+
+    public void setPaymentRouter(OrderPaymentRouter payments) {
+        this.payments = payments;
+    }
+
+    public void setPixCheckoutService(PixCheckoutService pixCheckout) {
+        this.pixCheckout = pixCheckout;
+    }
+
+    public void setFiscalDataService(FiscalDataService fiscalData) {
+        this.fiscalData = fiscalData;
+    }
+
+    public OrderView get(String contactId) {
+        ReceptionConversation conversation = requireConversation(contactId);
+        ContractingOrder order = orders.findByConversationId(conversation.id())
+                .orElseGet(() -> ContractingOrder.open("order-" + conversation.id(),
+                        conversation.id(), contactId, clock.instant()));
+        return view(reconcile(order, conversation, clock.instant()));
+    }
+
+    public OrderView addItem(String contactId, String serviceType, String serviceName,
+                             String environmentLabel, String environmentSourceMessageId,
+                             String contractingUnitId, Instant now) {
+        ReceptionConversation conversation = requireConversation(contactId);
+        OrderDraft draft = requireOrderForMutation(conversation, now);
+        ContractingOrder order = draft.order();
+        try {
+            order = order.addItem(UUID.randomUUID().toString(), serviceType, serviceName,
+                    environmentLabel, environmentSourceMessageId, contractingUnitId,
+                    price(serviceType), now);
+        } catch (IllegalArgumentException rejection) {
+            throw new OrderToolException("ORDER_ITEM_ALREADY_EXISTS", "ASK_FOR_CLARIFICATION",
+                    List.of("environment"),
+                    "Esse ambiente já está na lista. Você quer alterar o item existente ou adicionar outro ambiente?");
+        }
+        ContractingOrder saved = draft.persisted()
+                ? orders.saveExpected(order, order.version() - 1)
+                : orders.save(order);
+        resetConversation(conversation, now);
+        return view(saved);
+    }
+
+    public OrderView changeItem(String contactId, int itemNumber, String serviceType,
+                                String serviceName, String environmentLabel,
+                                String environmentSourceMessageId, String contractingUnitId,
+                                Instant now) {
+        ReceptionConversation conversation = requireConversation(contactId);
+        ContractingOrder order = requireOrderForMutation(conversation, now).order();
+        if (itemNumber < 1 || itemNumber > order.items().size()) {
+            throw OrderToolException.itemNotFound(itemNumber);
+        }
+        ContractingOrderItem previous = order.items().get(itemNumber - 1);
+        String nextServiceType = serviceType == null ? previous.serviceType() : serviceType;
+        String nextServiceName = serviceName == null ? previous.serviceName() : serviceName;
+        String nextEnvironment = environmentLabel == null ? previous.environmentLabel() : environmentLabel;
+        String nextSource = environmentSourceMessageId == null
+                ? previous.environmentSourceMessageId() : environmentSourceMessageId;
+        String nextUnit = contractingUnitId == null ? previous.contractingUnitId() : contractingUnitId;
+        BigDecimal nextAmount = price(nextServiceType);
+        try {
+            order = order.changeItem(itemNumber, nextServiceType, nextServiceName,
+                    nextEnvironment, nextSource, nextUnit, nextAmount, now);
+        } catch (IllegalArgumentException rejection) {
+            throw new OrderToolException("ORDER_CHANGE_CONFLICT", "ASK_FOR_CLARIFICATION",
+                    List.of("itemNumber"),
+                    "Não consegui aplicar essa alteração. Pode confirmar o número do item e o ambiente?");
+        }
+        ContractingOrder saved = orders.saveExpected(order, order.version() - 1);
+        resetConversation(conversation, now);
+        return view(saved);
+    }
+
+    public OrderView removeItem(String contactId, int itemNumber, Instant now) {
+        ReceptionConversation conversation = requireConversation(contactId);
+        ContractingOrder order = requireOrderForMutation(conversation, now).order();
+        if (itemNumber < 1 || itemNumber > order.items().size()) {
+            throw OrderToolException.itemNotFound(itemNumber);
+        }
+        order = order.removeItem(itemNumber, now);
+        ContractingOrder saved = orders.saveExpected(order, order.version() - 1);
+        resetConversation(conversation, now);
+        return view(saved);
+    }
+
+    public PaymentOutcome preparePayment(String contactId, String method, Instant now) {
+        ReceptionConversation conversation = requireConversation(contactId);
+        ContractingOrder order = requireOrderForMutation(conversation, now).order();
+        if (order.empty()) {
+            throw OrderToolException.emptyOrder();
+        }
+        PaymentMethod paymentMethod = paymentMethod(method);
+        ContractingOrder repriced = refreshPrices(order, now);
+        boolean priceChanged = repriced != order;
+        order = reconcile(repriced, conversation, now);
+
+        if (!order.allAccepted()) {
+            TermsPresentation presentation = presentNextTerms(conversation, order, now);
+            String warning = priceChanged
+                    ? "O preço do catálogo mudou. Atualizei o resumo; preciso de novo aceite por item. "
+                    : "";
+            return new PaymentOutcome("ACCEPTANCE_REQUIRED", view(order), presentation.itemNumber(),
+                    presentation.termsUrl(), warning + presentation.customerMessage(), priceChanged, null);
+        }
+
+        if (payments == null || !payments.enabled()) {
+            throw new PaymentProviderUnavailableException("order payment is disabled");
+        }
+        if (pixCheckout != null && pixCheckout.enabled() && fiscalData != null) {
+            fiscalData.requireReady(conversation);
+        }
+        OrderPaymentResult result = payments.createOrResume(conversation, order,
+                paymentMethod.providerBillingType(), now);
+        return new PaymentOutcome(result.status(), view(order), null, null,
+                paymentCustomerMessage(result), false, result);
+    }
+
+    private TermsPresentation presentNextTerms(ReceptionConversation conversation,
+                                               ContractingOrder order, Instant now) {
+        int number = order.nextAcceptanceNumber().orElseThrow();
+        ContractingOrderItem item = order.items().get(number - 1);
+        ReceptionConversation bound = conversation.resetForOrderItem(item.contractingUnitId(),
+                item.environmentLabel(), item.environmentSourceMessageId(), item.serviceType(), now);
+        bound = conversations.saveExpected(bound, conversation.version());
+        ReceptionConversation presented = policy.presentTerms(bound,
+                facts.findByContactId(order.contactId()), now);
+        if (presented != bound) {
+            presented = conversations.saveExpected(presented, bound.version());
+        }
+        String url = policy.termsUrl(item.serviceType());
+        String message = "Antes de pagar, preciso do seu aceite dos termos do item " + number
+                + " (" + item.serviceName() + " — " + item.environmentLabel() + "). "
+                + "Leia em " + url + " e responda Aceito para este item.";
+        return new TermsPresentation(number, url, message);
+    }
+
+    private ContractingOrder reconcile(ContractingOrder order, ReceptionConversation conversation,
+                                       Instant now) {
+        List<ContractingOrder.Acceptance> acceptances = new ArrayList<>();
+        for (int index = 0; index < order.items().size(); index++) {
+            ContractingOrderItem item = order.items().get(index);
+            if (item.accepted()) {
+                continue;
+            }
+            Optional<TermsConsentAudit> found = audits.findLatestAccepted(conversation.id(),
+                    item.contractingUnitId());
+            if (found.isEmpty()) {
+                continue;
+            }
+            TermsConsentAudit audit = found.orElseThrow();
+            if (audit.acceptedAt() == null || audit.acceptedAt().isAfter(now)
+                    || audit.presentedAt() == null
+                    || audit.presentedAt().isBefore(item.acceptanceRequiredSince())
+                    || audit.acceptedAt().isBefore(item.acceptanceRequiredSince())
+                    || !item.serviceType().equals(audit.serviceType())
+                    || !item.environmentLabel().equals(audit.environmentLabelSnapshot())
+                    || !policy.termsUrl(item.serviceType()).equals(audit.termsResource())) {
+                continue;
+            }
+            acceptances.add(new ContractingOrder.Acceptance(index + 1, audit.presentationId(),
+                    audit.termsResource(), audit.acceptedAt()));
+        }
+        if (acceptances.isEmpty()) {
+            return order;
+        }
+        ContractingOrder accepted = order.acceptAll(acceptances, now);
+        return orders.saveExpected(accepted, order.version());
+    }
+
+    private ContractingOrder refreshPrices(ContractingOrder order, Instant now) {
+        Map<String, BigDecimal> prices = new LinkedHashMap<>();
+        for (ContractingOrderItem item : order.items()) {
+            prices.put(item.serviceType(), price(item.serviceType()));
+        }
+        ContractingOrder refreshed = order.reprice(prices, now);
+        if (refreshed == order) {
+            return order;
+        }
+        return orders.saveExpected(refreshed, order.version());
+    }
+
+    private OrderDraft requireOrderForMutation(ReceptionConversation conversation, Instant now) {
+        Optional<ContractingOrder> existing = orders.findByConversationId(conversation.id());
+        ContractingOrder order = existing.orElseGet(() -> ContractingOrder.open(
+                "order-" + conversation.id(), conversation.id(), conversation.contactId(), now));
+        return new OrderDraft(order, existing.isPresent());
+    }
+
+    private void resetConversation(ReceptionConversation conversation, Instant now) {
+        ReceptionConversation reset = conversation.resetForOrderReview(now);
+        conversations.saveExpected(reset, conversation.version());
+    }
+
+    private ReceptionConversation requireConversation(String contactId) {
+        return conversations.findByContactId(contactId)
+                .orElseThrow(() -> new IllegalStateException("conversation does not exist"));
+    }
+
+    private BigDecimal price(String serviceType) {
+        BigDecimal price = policy.service(serviceType).price();
+        if (price == null || price.signum() <= 0) {
+            throw new IllegalStateException("approved service price is not configured");
+        }
+        return price.setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private static PaymentMethod paymentMethod(String method) {
+        try {
+            return PaymentMethod.from(method);
+        } catch (IllegalArgumentException invalid) {
+            throw new OrderToolException("PAYMENT_METHOD_INVALID", "ASK_FOR_PAYMENT_METHOD",
+                    method == null || method.isBlank() ? List.of("method") : List.of(),
+                    "Para continuar, você prefere pagar via PIX ou cartão de crédito?");
+        }
+    }
+
+    private static String paymentCustomerMessage(OrderPaymentResult result) {
+        if (result.released()) {
+            return "O pagamento já foi confirmado e os briefings estão liberados.";
+        }
+        if (result.requiresHumanReview()) {
+            return "O pagamento precisa de uma conferência antes de continuar.";
+        }
+        return "Pagamento gerado para o resumo aprovado. A confirmação é automática; "
+                + "o briefing de cada item será liberado após o pagamento integral da cobrança.";
+    }
+
+    private OrderView view(ContractingOrder order) {
+        List<OrderView.Item> items = new ArrayList<>();
+        for (int index = 0; index < order.items().size(); index++) {
+            ContractingOrderItem item = order.items().get(index);
+            items.add(new OrderView.Item(index + 1, item.itemId(), item.serviceType(),
+                    item.serviceName(), item.environmentLabel(), item.amount(), item.accepted(),
+                    item.termsPresentationId(), item.acceptedAt()));
+        }
+        List<OrderView.Revision> history = order.history().stream()
+                .map(OpenOrderService::revision).toList();
+        return new OrderView(items, order.total(), order.summary(), order.allAccepted(),
+                order.nextAcceptanceNumber().isPresent()
+                        ? order.nextAcceptanceNumber().getAsInt() : null,
+                order.revision(), history);
+    }
+
+    private static OrderView.Revision revision(ContractingOrderRevision revision) {
+        return new OrderView.Revision(revision.revision(), revision.changeType(), revision.summary(),
+                revision.total(), revision.recordedAt());
+    }
+
+    public static String contractingUnitId(String conversationId, String sourceMessageId, String label) {
+        try {
+            String canonicalLabel = label == null ? "" : label.trim().toLowerCase(Locale.ROOT)
+                    .replaceAll("\\s+", " ");
+            byte[] hash = MessageDigest.getInstance("SHA-256").digest(
+                    (conversationId + ":" + sourceMessageId + ":" + canonicalLabel)
+                            .getBytes(StandardCharsets.UTF_8));
+            return "unit_" + java.util.HexFormat.of().formatHex(hash, 0, 16);
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException("SHA-256 is unavailable", impossible);
+        }
+    }
+
+    public record OrderView(
+            List<Item> items,
+            BigDecimal total,
+            String summary,
+            boolean allAccepted,
+            Integer nextAcceptanceItemNumber,
+            long revision,
+            List<Revision> history) {
+        public record Item(int number, String itemId, String serviceType, String serviceName,
+                           String environmentLabel, BigDecimal amount, boolean accepted,
+                           String termsPresentationId, Instant acceptedAt) { }
+
+        public record Revision(long revision, String changeType, String summary, BigDecimal total,
+                               Instant recordedAt) { }
+    }
+
+    public record PaymentOutcome(
+            String status,
+            OrderView order,
+            Integer itemNumber,
+            String termsUrl,
+            String customerMessage,
+            boolean priceChanged,
+            OrderPaymentResult payment) { }
+
+    private record TermsPresentation(int itemNumber, String termsUrl, String customerMessage) { }
+
+    private record OrderDraft(ContractingOrder order, boolean persisted) { }
+}
