@@ -8,13 +8,12 @@
 - `#73`–`#75`: as quatro fichas oficiais estão habilitadas localmente, com respostas por pergunta, uploads vinculados, envio para revisão e correção por item. O catálogo confere JSONs e imagens dos quatro serviços.
 - `#76`–`#78`: atendimento humano, agendamento e avisos transacionais; o envio pago continua desligado.
 - `#79`–`#80`: retenção/expurgo e contingência de saldo.
-- **Consentimento para menores:** API, página privada, termo versionado, CPF mascarado, gate e bloqueio de cobrança para unidades com pedido de consentimento. O checkout consulta o gate; o fluxo conversacional para abrir o pedido ainda falta.
+- **Consentimento para menores:** API, página privada, termo versionado, CPF mascarado, gate e bloqueio de cobrança. O fluxo conversacional abre o pedido com `open_minor_consent` antes dos termos, e o checkout consulta o gate.
 - **Dados fiscais:** coleta única por pedido, validação de CPF/CNPJ, tomador reutilizado no Asaas e bloqueio da cobrança sem perfil.
 - **Multiambiente conversacional:** pedido durável com lista numerada, ferramentas para consultar/adicionar/alterar/remover, novo resumo e aceite por item, roteamento entre cobrança unitária e conjunta, Pix ou cartão, uma cobrança ativa e pagamento tardio para revisão humana.
 
 ## Pendências para o aceite
 
-- Pergunta conversacional que abre o consentimento de menores antes dos termos e registra a resposta durável no pedido.
 - Aprovação/custo dos modelos de aviso na Meta; envio pago desligado.
 - Ensaio conversacional multiambiente em homologação com Asaas sandbox, WhatsApp, agenda e acesso da arquiteta.
 - Revisão jurídica dos termos e do consentimento.
