@@ -311,20 +311,6 @@ public class OrderPaymentRouter {
         }
     }
 
-    private void cancelProviderChargeOrCompensate(String providerChargeId, PaymentCharge replacement,
-                                                  String providerStatus, Instant now, String reason) {
-        if (providerChargeId == null || providerChargeId.isBlank()) {
-            return;
-        }
-        try {
-            asaas.cancelCharge(providerChargeId);
-        } catch (RuntimeException failure) {
-            compensateUnit(replacement, failure, now);
-            throw new JointChargeCancellationRequiresReviewException(
-                    "the superseded charge could not be deactivated", failure);
-        }
-    }
-
     private void compensateUnit(PaymentCharge replacement, RuntimeException cause, Instant now) {
         if (replacement == null || replacement.providerChargeId() == null) {
             return;

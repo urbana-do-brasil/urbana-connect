@@ -513,7 +513,9 @@ public final class StatefulDomainToolService implements DomainToolService {
         ReceptionConversation conversation = conversation(contactId);
         MinorConsentService.OpenResult result;
         try {
-            result = minorConsent.open(contactId, conversation.id(), conversation.version());
+            long revision = openOrders == null ? conversation.version()
+                    : openOrders.get(contactId).revision();
+            result = minorConsent.open(contactId, conversation.id(), revision);
         } catch (MinorConsentException failure) {
             throw failure;
         }

@@ -13,6 +13,7 @@ import br.com.urbana.connect.domain.payment.port.out.FiscalProfileGateway;
 import br.com.urbana.connect.domain.payment.port.out.JointChargeGateway;
 import br.com.urbana.connect.domain.payment.port.out.PaymentChargeGateway;
 import br.com.urbana.connect.domain.payment.port.out.PaymentEventGateway;
+import br.com.urbana.connect.domain.reception.port.out.ContractingOrderGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 import br.com.urbana.connect.domain.reception.port.out.TermsConsentAuditGateway;
 import br.com.urbana.connect.infrastructure.payment.asaas.DisabledAsaasPaymentGateway;
@@ -87,6 +88,7 @@ public class PaymentConfiguration {
                                                ReceptionConversationGateway conversations,
                                                ObjectProvider<MinorConsentGate> minorConsent,
                                                ObjectProvider<MinorConsentRequestGateway> minorRequests,
+                                               ObjectProvider<ContractingOrderGateway> orders,
                                                Clock paymentClock) {
         FiscalDataService service = new FiscalDataService(profiles, gateway, conversations, paymentClock);
         MinorConsentGate gate = minorConsent.getIfAvailable();
@@ -94,6 +96,7 @@ public class PaymentConfiguration {
         if (gate != null && requests != null) {
             service.setMinorConsent(gate, requests);
         }
+        orders.ifAvailable(service::setContractingOrders);
         return service;
     }
 
@@ -135,11 +138,19 @@ public class PaymentConfiguration {
                                                  AsaasPaymentGateway gateway,
                                                  FiscalDataService fiscalData,
                                                  ObjectProvider<BriefingLocatorVault> locatorVault,
+                                                 ObjectProvider<MinorConsentGate> minorConsent,
+                                                 ObjectProvider<MinorConsentRequestGateway> minorRequests,
+                                                 ObjectProvider<ContractingOrderGateway> orders,
                                                  Clock paymentClock) {
         JointChargeService service = new JointChargeService(properties, conversations, audits, policy,
                 jointCharges, gateway, paymentClock);
         locatorVault.ifAvailable(service::setBriefingLocatorVault);
         service.setFiscalDataService(fiscalData);
+        MinorConsentGate gate = minorConsent.getIfAvailable();
+        MinorConsentRequestGateway requests = minorRequests.getIfAvailable();
+        if (gate != null && requests != null) {
+            service.setMinorConsent(gate, requests);
+        }
         return service;
     }
 

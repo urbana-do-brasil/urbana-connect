@@ -10,6 +10,8 @@ import br.com.urbana.connect.domain.payment.model.JointChargeItemDraft;
 import br.com.urbana.connect.domain.payment.model.JointChargeStatus;
 import br.com.urbana.connect.domain.payment.model.PaymentMethod;
 import br.com.urbana.connect.domain.payment.model.PaymentProviderUnavailableException;
+import br.com.urbana.connect.domain.minorsconsent.port.out.MinorConsentGate;
+import br.com.urbana.connect.domain.minorsconsent.port.out.MinorConsentRequestGateway;
 import br.com.urbana.connect.domain.notice.port.out.BriefingLocatorVault;
 import br.com.urbana.connect.domain.payment.model.PixChargeRequest;
 import br.com.urbana.connect.domain.payment.model.TermsNotAcceptedException;
@@ -19,6 +21,8 @@ import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
 import br.com.urbana.connect.domain.reception.model.TermsConsentAudit;
 import br.com.urbana.connect.domain.reception.model.TermsConsentStatus;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
+import br.com.urbana.connect.domain.reception.model.ContractingOrder;
+import br.com.urbana.connect.domain.reception.port.out.ContractingOrderGateway;
 import br.com.urbana.connect.domain.reception.port.out.TermsConsentAuditGateway;
 import org.springframework.dao.DuplicateKeyException;
 import org.slf4j.Logger;
@@ -56,6 +60,9 @@ public class JointChargeService {
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private BriefingLocatorVault locatorVault;
+    private MinorConsentGate minorConsent;
+    private MinorConsentRequestGateway minorRequests;
+    private ContractingOrderGateway orders;
     private FiscalDataService fiscalData;
     private final PaymentProperties properties;
     private final ReceptionConversationGateway conversations;
@@ -85,6 +92,15 @@ public class JointChargeService {
     /** Fiscal collection is mandatory in the wired payment flow. */
     public void setFiscalDataService(FiscalDataService fiscalData) {
         this.fiscalData = fiscalData;
+    }
+
+    public void setMinorConsent(MinorConsentGate gate, MinorConsentRequestGateway requests) {
+        this.minorConsent = gate;
+        this.minorRequests = requests;
+    }
+
+    public void setContractingOrders(ContractingOrderGateway orders) {
+        this.orders = orders;
     }
 
     public boolean enabled() {
@@ -122,6 +138,7 @@ public class JointChargeService {
         requireConfigured(properties.getAsaas().getApiKey(), "apiKey");
 
         List<JointChargeItemDraft> drafts = evidenceDrafts(conversation, termsPresentationIds, now);
+        requireMinorConsents(conversation.id(), drafts);
         BigDecimal total = total(drafts);
         String idempotencyKey = idempotencyKey(conversation.contactId(), drafts, total, paymentMethod);
 
@@ -215,6 +232,19 @@ public class JointChargeService {
         return fiscalData == null
                 ? requireConfigured(properties.getAsaas().getCustomerId(), "customerId")
                 : fiscalData.resolveAsaasCustomerId(conversation, now);
+    }
+
+    private void requireMinorConsents(String conversationId, List<JointChargeItemDraft> drafts) {
+        if (minorConsent == null || minorRequests == null) {
+            return;
+        }
+        long revision = orders == null ? -1L
+                : orders.findByConversationId(conversationId).map(ContractingOrder::revision).orElse(-1L);
+        for (JointChargeItemDraft draft : drafts) {
+            minorRequests.findLatestByContractingUnitId(draft.contractingUnitId())
+                    .ifPresent(request -> minorConsent.requireAccepted(request.contractingUnitId(),
+                            revision >= 0 ? revision : request.orderRevision()));
+        }
     }
 
     private HostedCardCheckoutRequest cardCheckout(String customerId, JointCharge charge) {

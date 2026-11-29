@@ -8,11 +8,11 @@ import br.com.urbana.connect.domain.payment.model.FiscalDataTooEarlyException;
 import br.com.urbana.connect.domain.payment.model.FiscalProfile;
 import br.com.urbana.connect.domain.payment.port.out.AsaasPaymentGateway;
 import br.com.urbana.connect.domain.payment.port.out.FiscalProfileGateway;
-import br.com.urbana.connect.domain.minorsconsent.model.MinorConsentException;
 import br.com.urbana.connect.domain.minorsconsent.port.out.MinorConsentGate;
 import br.com.urbana.connect.domain.minorsconsent.port.out.MinorConsentRequestGateway;
 import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
 import br.com.urbana.connect.domain.reception.model.TermsStatus;
+import br.com.urbana.connect.domain.reception.port.out.ContractingOrderGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 import org.springframework.dao.DuplicateKeyException;
 
@@ -34,6 +34,7 @@ public class FiscalDataService implements PaymentReadinessGate {
     private final Clock clock;
     private MinorConsentGate minorConsent;
     private MinorConsentRequestGateway minorRequests;
+    private ContractingOrderGateway orders;
 
     public FiscalDataService(FiscalProfileGateway profiles, AsaasPaymentGateway asaas,
                              ReceptionConversationGateway conversations, Clock clock) {
@@ -78,6 +79,11 @@ public class FiscalDataService implements PaymentReadinessGate {
         return new FiscalDataResult(resolveCustomer(saved, now), false);
     }
 
+    /** Optional order boundary: fiscal data is only accepted after every current item accepts. */
+    public void setContractingOrders(ContractingOrderGateway orders) {
+        this.orders = orders;
+    }
+
     /** Optional boundary wired by the payment configuration when minors consent is enabled. */
     public void setMinorConsent(MinorConsentGate gate, MinorConsentRequestGateway requests) {
         this.minorConsent = gate;
@@ -96,11 +102,11 @@ public class FiscalDataService implements PaymentReadinessGate {
         }
         minorRequests.findLatestByContractingUnitId(conversation.contractingUnitId())
                 .ifPresent(request -> {
-                    try {
-                        minorConsent.requireAccepted(request.contractingUnitId(), request.orderRevision());
-                    } catch (MinorConsentException failure) {
-                        throw failure;
-                    }
+                    long revision = orders == null ? request.orderRevision()
+                            : orders.findByConversationId(conversation.id())
+                                    .map(order -> order.revision())
+                                    .orElse(request.orderRevision());
+                    minorConsent.requireAccepted(request.contractingUnitId(), revision);
                 });
     }
 
@@ -131,12 +137,21 @@ public class FiscalDataService implements PaymentReadinessGate {
         return profiles.save(profile.withAsaasCustomer(customer.customerId(), now));
     }
 
-    private static void requireTermsAccepted(ReceptionConversation conversation) {
+    private void requireTermsAccepted(ReceptionConversation conversation) {
         if (conversation.termsStatus() != TermsStatus.ACCEPTED
                 || conversation.activeTermsConsentId() == null
                 || conversation.contractingUnitId() == null) {
             throw new FiscalDataTooEarlyException(
                     "fiscal data is collected only after the current terms acceptance");
+        }
+        if (orders != null) {
+            orders.findByConversationId(conversation.id())
+                    .filter(order -> !order.empty())
+                    .filter(order -> !order.allAccepted())
+                    .ifPresent(order -> {
+                        throw new FiscalDataTooEarlyException(
+                                "fiscal data is collected only after every current item accepts");
+                    });
         }
     }
 }

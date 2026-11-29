@@ -16,6 +16,8 @@ import br.com.urbana.connect.domain.payment.port.out.AsaasPaymentGateway;
 import br.com.urbana.connect.domain.payment.port.out.FiscalProfileGateway;
 import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
 import br.com.urbana.connect.domain.reception.model.TermsStatus;
+import br.com.urbana.connect.domain.reception.model.ContractingOrder;
+import br.com.urbana.connect.domain.reception.port.out.ContractingOrderGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -85,12 +87,17 @@ class FiscalDataServiceTest {
         when(request.contractingUnitId()).thenReturn("unit-1");
         when(request.orderRevision()).thenReturn(7L);
         when(requests.findLatestByContractingUnitId("unit-1")).thenReturn(Optional.of(request));
-        when(gate.requireAccepted("unit-1", 7L)).thenThrow(MinorConsentException.required());
+        when(gate.requireAccepted("unit-1", 8L)).thenThrow(MinorConsentException.required());
         service.setMinorConsent(gate, requests);
+        ContractingOrderGateway orders = mock(ContractingOrderGateway.class);
+        ContractingOrder order = mock(ContractingOrder.class);
+        when(order.revision()).thenReturn(8L);
+        when(orders.findByConversationId("conversation-1")).thenReturn(Optional.of(order));
+        service.setContractingOrders(orders);
 
         assertThatThrownBy(() -> service.requireReady(conversation))
                 .isInstanceOf(MinorConsentException.class);
-        verify(gate).requireAccepted("unit-1", 7L);
+        verify(gate).requireAccepted("unit-1", 8L);
     }
 
     @Test
@@ -100,6 +107,22 @@ class FiscalDataServiceTest {
 
         assertThatThrownBy(() -> service.submit(CONTACT_ID, input("Ana Souza", "52998224725")))
                 .isInstanceOf(FiscalDataTooEarlyException.class);
+        assertThat(profiles.store).isEmpty();
+        verifyNoInteractions(asaas);
+    }
+
+    @Test
+    void fiscalDataWaitsUntilEveryCurrentOrderItemIsAccepted() {
+        ContractingOrderGateway orders = mock(ContractingOrderGateway.class);
+        ContractingOrder order = mock(ContractingOrder.class);
+        when(order.empty()).thenReturn(false);
+        when(order.allAccepted()).thenReturn(false);
+        when(orders.findByConversationId("conversation-1")).thenReturn(Optional.of(order));
+        service.setContractingOrders(orders);
+
+        assertThatThrownBy(() -> service.submit(CONTACT_ID, input("Ana Souza", "52998224725")))
+                .isInstanceOf(FiscalDataTooEarlyException.class)
+                .hasMessageContaining("every current item");
         assertThat(profiles.store).isEmpty();
         verifyNoInteractions(asaas);
     }
