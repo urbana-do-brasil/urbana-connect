@@ -1,0 +1,290 @@
+[
+  {
+    "pergunta": "Quais combinações mais lhe agrada?",
+    "opcao": "Claro",
+    "arquivo": "imagens/fcc5631a08513feb.png",
+    "sha256": "fcc5631a08513febc4bdee9ff18e1555cbf5d78530c45b738de83c35c6a0807e"
+  },
+  {
+    "pergunta": "Quais combinações mais lhe agrada?",
+    "opcao": "Escuro",
+    "arquivo": "imagens/dee12620ad668bb3.png",
+    "sha256": "dee12620ad668bb3d4ec7e56f1619767a99d98ade972ea89bb032ef982f176ba"
+  },
+  {
+    "pergunta": "Quais combinações mais lhe agrada?",
+    "opcao": "Contrastante",
+    "arquivo": "imagens/4dc4d5bd76d65307.png",
+    "sha256": "4dc4d5bd76d65307e6aab137f392d2cdad58d0ea2bca9da56a2dc55b64df8d04"
+  },
+  {
+    "pergunta": "Quais combinações mais lhe agrada?",
+    "opcao": "Monocromático",
+    "arquivo": "imagens/8b9bad5f80964a32.jpg",
+    "sha256": "8b9bad5f80964a32462fe97c088c01e3dd3ca855eaf6dc44345ae69e996f27ba"
+  },
+  {
+    "pergunta": "Quais combinações mais lhe agrada?",
+    "opcao": "Tons Pastel",
+    "arquivo": "imagens/6180a50e5ce40a0b.jpg",
+    "sha256": "6180a50e5ce40a0ba3fff8661f3b4902a0919b8091cad7eb9e8cb724c894e343"
+  },
+  {
+    "pergunta": "Quais combinações mais lhe agrada?",
+    "opcao": "Vibrante",
+    "arquivo": "imagens/3e9723dc4718dddb.jpg",
+    "sha256": "3e9723dc4718dddb0870920a5930fd26af95ebefa2107dd1c1eb9237d801f064"
+  },
+  {
+    "pergunta": "Quais cores lhe agradam?",
+    "opcao": "Cores primárias (azul, vermelho e amarelo)",
+    "arquivo": "imagens/33c41aa25f72bd8f.png",
+    "sha256": "33c41aa25f72bd8f1338abf43386c3d69c8004744cc11dc2c057057da5e025c5"
+  },
+  {
+    "pergunta": "Quais cores lhe agradam?",
+    "opcao": "Cores secundárias (violeta, verde e laranja )",
+    "arquivo": "imagens/6fb3e365cf058335.png",
+    "sha256": "6fb3e365cf058335376cd64afc879aa6ea4d5476a0ac0a6403a774768ea07061"
+  },
+  {
+    "pergunta": "Quais cores lhe agradam?",
+    "opcao": "Cores terciárias e intermediárias (verde limão, azul turquesa, púrpura, abóbora, ocre, amarelo limão, etc.)",
+    "arquivo": "imagens/efa89625ba560f1b.png",
+    "sha256": "efa89625ba560f1bbc51023865bff3ad30aa68b10d903e7f9e4411650de1c26e"
+  },
+  {
+    "pergunta": "Quais cores lhe agradam?",
+    "opcao": "Cores neutras (branco, preto, cinza e marrom)",
+    "arquivo": "imagens/5db9bd9bab80647b.png",
+    "sha256": "5db9bd9bab80647b64b1f38cdece9c5d2733234f400be8d87ee32c306715bad4"
+  },
+  {
+    "pergunta": "Quais cores lhe agradam?",
+    "opcao": "Cores quentes (amarelo limão, amarelo, laranja, ocre, vermelho)",
+    "arquivo": "imagens/abc36bccc2030a03.png",
+    "sha256": "abc36bccc2030a0347c6c6bc48f7bf6f67a8e16b1854e170994f4eccd016fa66"
+  },
+  {
+    "pergunta": "Quais cores lhe agradam?",
+    "opcao": "Cores frias (verde, azul turquesa, azul, violeta, púrpura, rosa)",
+    "arquivo": "imagens/db3e04a5e10e78d5.png",
+    "sha256": "db3e04a5e10e78d573c61f7f498f258c0f10f1efa8d646bc6eacebd068cc2eee"
+  },
+  {
+    "pergunta": "Quais padrões mais lhe agradam?",
+    "opcao": "Liso",
+    "arquivo": "imagens/b5487e6862e7fc41.jpg",
+    "sha256": "b5487e6862e7fc41163df0db76860fb3ab7a4627aeddb0f2227b34f5b62f73db"
+  },
+  {
+    "pergunta": "Quais padrões mais lhe agradam?",
+    "opcao": "Listras",
+    "arquivo": "imagens/15c5c531f8bdac1f.jpg",
+    "sha256": "15c5c531f8bdac1f095025d9bc84d31cfea45104d47090e18a6199e679bc5519"
+  },
+  {
+    "pergunta": "Quais padrões mais lhe agradam?",
+    "opcao": "Geométrico",
+    "arquivo": "imagens/c09f98356a5ecccf.jpg",
+    "sha256": "c09f98356a5ecccf9c0bf9108458048d3e355b918694419374faf9a147676ae8"
+  },
+  {
+    "pergunta": "Quais padrões mais lhe agradam?",
+    "opcao": "Setorizado Geométrico",
+    "arquivo": "imagens/e15542b6154b7bb2.png",
+    "sha256": "e15542b6154b7bb2932a92b57a8159f2b12aac96793a17b08147ff863003a44e"
+  },
+  {
+    "pergunta": "Quais padrões mais lhe agradam?",
+    "opcao": "Setorizado Geométrico Orgânico",
+    "arquivo": "imagens/98a5161f791d338e.jpg",
+    "sha256": "98a5161f791d338e9215a32abe1999d63946cd2ebcecdd7385a2002250fa37d0"
+  },
+  {
+    "pergunta": "Quais padrões mais lhe agradam?",
+    "opcao": "Meia parede",
+    "arquivo": "imagens/199a684a673e6bc6.png",
+    "sha256": "199a684a673e6bc6620e35c606b84a03fc42f9c1047df593824bd97172a4e5d4"
+  },
+  {
+    "pergunta": "Quais padrões mais lhe agradam?",
+    "opcao": "Flores",
+    "arquivo": "imagens/00ecc0ac5f832e17.jpg",
+    "sha256": "00ecc0ac5f832e17bef02b5f5344b43cc328e11ca7d0b7439cf4f02d6749828d"
+  },
+  {
+    "pergunta": "Quais padrões mais lhe agradam?",
+    "opcao": "Flores e Folhas",
+    "arquivo": "imagens/34bc280117ebaf37.png",
+    "sha256": "34bc280117ebaf378fef2567e9c1d6bbabcfd88cebd84da8ca38a764ec6fd37b"
+  },
+  {
+    "pergunta": "Quais padrões mais lhe agradam?",
+    "opcao": "Flores e Formas",
+    "arquivo": "imagens/61da6f005017774d.png",
+    "sha256": "61da6f005017774d70d09725b1c76c442332acb1d7fa161f6ff70719c54d5501"
+  },
+  {
+    "pergunta": "Quais padrões mais lhe agradam?",
+    "opcao": "Folhas e Formas",
+    "arquivo": "imagens/67d331f59f26cf3d.png",
+    "sha256": "67d331f59f26cf3db9de2b8c00d8bd3778c6f2e97c7d66b583fc377eb9818a0f"
+  },
+  {
+    "pergunta": "Quais padrões mais lhe agradam?",
+    "opcao": "Formas Orgânicas",
+    "arquivo": "imagens/a971c3e4197bc860.png",
+    "sha256": "a971c3e4197bc8603ca2816073b1db0d3a269cd171047c0055d743b0f80d815e"
+  },
+  {
+    "pergunta": "Quais padrões mais lhe agradam?",
+    "opcao": "Tipografia Cursiva",
+    "arquivo": "imagens/f7f0bbfbb7915ea1.jpg",
+    "sha256": "f7f0bbfbb7915ea171bfdc548450c6b58659786f0ffc1fd45e764b1b6414d077"
+  },
+  {
+    "pergunta": "Quais padrões mais lhe agradam?",
+    "opcao": "Tipografia Mesclada",
+    "arquivo": "imagens/aefe0eb0aa2c01f2.jpg",
+    "sha256": "aefe0eb0aa2c01f2698509bc17ae9cae388aac2f44e14223b914e93e9e9ac613"
+  },
+  {
+    "pergunta": "Quais padrões mais lhe agradam?",
+    "opcao": "Tipografia com formas",
+    "arquivo": "imagens/ca114767ca9e3c82.jpg",
+    "sha256": "ca114767ca9e3c82066528e52b9c4c4d33faa9d132c8ffbaff1b3369857bc522"
+  },
+  {
+    "pergunta": "Você está disposto a gastar um pouco mais por esses efeitos?",
+    "opcao": "Cimento Queimado",
+    "arquivo": "imagens/65bcfad071d0e6a3.jpg",
+    "sha256": "65bcfad071d0e6a38d81f7200fe6fc5a898422b375f2124c8cbfdd629e92f6b5"
+  },
+  {
+    "pergunta": "Você está disposto a gastar um pouco mais por esses efeitos?",
+    "opcao": "Cimento Queimado Colorido",
+    "arquivo": "imagens/fb852d22330b85aa.jpg",
+    "sha256": "fb852d22330b85aa9f20613cf79d2383c487eaf8b7f973af652f6b8415203b02"
+  },
+  {
+    "pergunta": "Você está disposto a gastar um pouco mais por esses efeitos?",
+    "opcao": "Marmorizado",
+    "arquivo": "imagens/07a5684461588664.jpg",
+    "sha256": "07a568446158866408db52743f8573e97c1772b97024d1087450c9563d0789f8"
+  },
+  {
+    "pergunta": "Você está disposto a gastar um pouco mais por esses efeitos?",
+    "opcao": "Não",
+    "arquivo": "imagens/19c3bb5d46d3720b.png",
+    "sha256": "19c3bb5d46d3720b94a154264c4c99ba730822fe6b4eac404af8565a1ce3e47e"
+  },
+  {
+    "pergunta": "Quais revestimentos mais lhe agradam?",
+    "opcao": "Revestimento 3D",
+    "arquivo": "imagens/1ff769829c034270.png",
+    "sha256": "1ff769829c03427022d48f5f2a3445c8851dcf4cd0f610f214c9329d49774c08"
+  },
+  {
+    "pergunta": "Quais revestimentos mais lhe agradam?",
+    "opcao": "Ladrilho hidráulico",
+    "arquivo": "imagens/8d3e5b3bb88cc8fd.jpg",
+    "sha256": "8d3e5b3bb88cc8fd1cc737421c9d0ed5470047cbebc0c93af97078833718b48d"
+  },
+  {
+    "pergunta": "Quais revestimentos mais lhe agradam?",
+    "opcao": "Revestimento madeirado",
+    "arquivo": "imagens/7a82a313bb6c24dc.png",
+    "sha256": "7a82a313bb6c24dc1435a0c3f655558fa4a6cb5aeffbe3f3e0903f7cf2a07669"
+  },
+  {
+    "pergunta": "Quais revestimentos mais lhe agradam?",
+    "opcao": "Pedras Naturais",
+    "arquivo": "imagens/d5d35f8156901e47.png",
+    "sha256": "d5d35f8156901e47336be4c6cd6ff259c23d4ad18ad24fcfff3d1f3377d53096"
+  },
+  {
+    "pergunta": "Quais revestimentos mais lhe agradam?",
+    "opcao": "Cimento queimado",
+    "arquivo": "imagens/90883bb9f28d99f0.png",
+    "sha256": "90883bb9f28d99f066d47a227ae307de31e56b60426776d0b9661def628ad072"
+  },
+  {
+    "pergunta": "Quais revestimentos mais lhe agradam?",
+    "opcao": "Tijolinho",
+    "arquivo": "imagens/459669be0a3fd2d1.jpg",
+    "sha256": "459669be0a3fd2d1b3ec53550cb4d3abd09c5715717a3c96a8d3c2625c022760"
+  },
+  {
+    "pergunta": "Quais revestimentos mais lhe agradam?",
+    "opcao": "Brise com tijolos (permite entrada de ventilação natural)",
+    "arquivo": "imagens/a49e17347b034728.jpg",
+    "sha256": "a49e17347b0347281b78424721aba91b2780971b9a2b1a922aecfa9788493cc1"
+  },
+  {
+    "pergunta": "Quais revestimentos mais lhe agradam?",
+    "opcao": "Kobogó",
+    "arquivo": "imagens/191a46ad97ccf641.png",
+    "sha256": "191a46ad97ccf6419fe24173c52bf410bda18bd82c269da1475c0e3cf10f5569"
+  },
+  {
+    "pergunta": "Quais revestimentos mais lhe agradam?",
+    "opcao": "Revestimento Mosaico",
+    "arquivo": "imagens/63773db9174e72a7.jpg",
+    "sha256": "63773db9174e72a73a13ba8d082d5df9c5100b5a6b2144aed8f55190457addb9"
+  },
+  {
+    "pergunta": "Quais revestimentos mais lhe agradam?",
+    "opcao": "Revestimento liso claro",
+    "arquivo": "imagens/79626b89ec73352b.jpg",
+    "sha256": "79626b89ec73352bd2f3754fd0aa0fcbd865c46daebff8dd017d1e00c783f2c2"
+  },
+  {
+    "pergunta": "Quais revestimentos mais lhe agradam?",
+    "opcao": "Revestimento liso escuro",
+    "arquivo": "imagens/e3b52b7eb8fce9c3.png",
+    "sha256": "e3b52b7eb8fce9c324138090dbc762e953fd6ddb89c6c976df484eb1c9d2b39f"
+  },
+  {
+    "pergunta": "Quais revestimentos mais lhe agradam?",
+    "opcao": "Revestimento marmorizado claro",
+    "arquivo": "imagens/c7373ac409dfe53c.jpg",
+    "sha256": "c7373ac409dfe53c46cdfb53aa561ae51ebb1f68890d34ac523813b6352f20b3"
+  },
+  {
+    "pergunta": "Quais revestimentos mais lhe agradam?",
+    "opcao": "Revestimento marmorizado escuro",
+    "arquivo": "imagens/4ad863bf852f0a70.jpg",
+    "sha256": "4ad863bf852f0a705165f1493a7f1afb47636dd65acd2209ad36532770e463a0"
+  },
+  {
+    "pergunta": "Você gostaria de ter plantas?",
+    "opcao": "Sim, plantas REAIS",
+    "arquivo": "imagens/d3661bdf5de56b1e.png",
+    "sha256": "d3661bdf5de56b1ef06f4114f72dcf2dbeaccde37d334d5820e944c0c1385d4b"
+  },
+  {
+    "pergunta": "Você gostaria de ter plantas?",
+    "opcao": "Sim, plantas ARTIFICIAIS",
+    "arquivo": "imagens/7344e55309a76947.png",
+    "sha256": "7344e55309a76947244e60ae138c1ff0551c5c1c2600be27b24427f2e74562a9"
+  },
+  {
+    "pergunta": "Você gostaria de ter plantas?",
+    "opcao": "Não",
+    "arquivo": "imagens/012eecd83fb7d2bc.png",
+    "sha256": "012eecd83fb7d2bc98f04831828de8ac4af7dbfe131fcc015b77a1088fc753e8"
+  },
+  {
+    "pergunta": "Você gostaria de ter uma iluminação de destaque?",
+    "opcao": "Sim",
+    "arquivo": "imagens/d570c1aa2a08ed10.jpg",
+    "sha256": "d570c1aa2a08ed10c13d93f59d105b67bb75c9481840d4b6c08c5804833fb1f7"
+  },
+  {
+    "pergunta": "Você gostaria de ter uma iluminação de destaque?",
+    "opcao": "Não",
+    "arquivo": "imagens/48f900bf7f3b0532.png",
+    "sha256": "48f900bf7f3b05322476a0dfe1a2fcb01c8c64d01ce6dbb18c15df535e99171e"
+  }
+]
