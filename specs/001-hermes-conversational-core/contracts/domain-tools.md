@@ -37,6 +37,16 @@ Input: `serviceType`.
 
 Exige serviço válido e ICP completo. Retorna texto/link fixture dos termos e registra `PRESENTED` somente quando a operação for aceita.
 
+## `open_minor_consent`
+
+Sem argumentos de negócio. Abre ou reemite o link privado do Termo de
+Consentimento Informado para o responsável legal da unidade já vinculada à
+conversa. Use antes de `prepare_terms` quando o espaço for destinado a uma
+pessoa menor de idade. Retorna `status`, `pageUrl` e a orientação ao cliente;
+não registra aceite nem cria cobrança. O aceite só é válido para a revisão do
+pedido informada pelo backend e é verificado novamente pelo gate antes do
+pagamento.
+
 ## `prepare_payment`
 
 Input: `serviceType`, `method`.
