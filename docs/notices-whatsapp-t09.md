@@ -14,6 +14,23 @@ Nenhum aviso de campanha, lembrete, promoção, saldo ou falha operacional é
 criado por este recorte. O enum `NoticeKind` contém exatamente esses três
 valores.
 
+## Textos definidos para o MVP
+
+Preparar três modelos candidatos à categoria **Utilidade**, em `pt_BR`. Usar
+os três parâmetros de corpo já suportados pelo transporte: `{{1}}` para o
+serviço, `{{2}}` para o ambiente e `{{3}}` para o link.
+
+| Nome proposto | Corpo |
+| --- | --- |
+| `urbana_pagamento_aprovado` | O pagamento de {{1}} para {{2}} foi confirmado. Abra sua ficha para enviar as informações do espaço. Link: {{3}}. |
+| `urbana_correcao_solicitada` | A arquiteta pediu ajustes na ficha de {{1}} para {{2}}. Abra a ficha para ver o que precisa corrigir. Link: {{3}}. |
+| `urbana_briefing_aprovado` | A arquiteta aprovou a ficha de {{1}} para {{2}}. Escolha um horário para a conversa. Link: {{3}}. |
+
+Os nomes são propostas, não identificadores configurados. Confirmar categoria,
+aprovação e custo no provedor antes de habilitar o envio pago. Enquanto isso,
+usar envio simulado nos testes e manter o comportamento existente na janela
+de atendimento.
+
 ## Consentimento separado dos termos
 
 - `NoticePreferenceService.offer` registra que a escolha foi apresentada junto

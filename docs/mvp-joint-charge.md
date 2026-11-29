@@ -148,20 +148,38 @@ aceitação implícita de várias unidades:
 
 - `ReceptionConversation` vincula exatamente uma unidade de contratação, um
   serviço e um ambiente por vez.
-- Não existe regra aprovada para acumular várias unidades na mesma conversa,
-  decidir quando uma confirmação textual cobre mais de um item ou revisar a
-  composição sem perder a evidência individual.
+- A [regra de produto do fluxo conversacional](mvp-decisoes-ceo.md#termos-multiambiente-e-avisos)
+  já foi definida: um pedido em aberto, lista numerada, confirmação textual
+  individual por item e novo resumo e aceites quando a composição ou o preço
+  mudar antes do pagamento. A integração ao chat ainda não foi implementada.
 - O T02 não trata um `Aceito` como aceite de outra unidade. Cada
   `termsPresentationId` da cobrança conjunta precisa ter sua própria evidência
   aceita e atual; o servidor rejeita a composição se qualquer unidade faltar.
-- Até que essa conversa multiunidade seja especificada, o cliente que precisa de
+- Até que essa conversa multiunidade seja implementada, o cliente que precisa de
   várias unidades deve ser atendido pelo fluxo operacional/API do T02, sem
   promessa de que o chat resolverá a composição sozinho.
 
 **Status:** backend, evidência por unidade, cobrança discriminada e histórico
 estão implementados e testados; a disponibilidade pelo chat permanece parcial
-e bloqueada por decisão de produto/especificação. Não considerar o critério de
-aceite do T02 concluído até esse caminho ser especificado e validado.
+e depende da integração ao chat. O critério de aceite do T02 continua pendente
+até que esse caminho seja implementado e validado.
+
+### Exemplos para validar pelo chat
+
+- Sala + quarto: a Urba mostra os dois itens e o total; aceitar apenas a sala
+  não gera cobrança. Depois do aceite do quarto e da escolha do meio, gera uma
+  cobrança discriminada com as duas unidades.
+- Trocar ou remover um item depois do aceite muda o resumo e exige nova
+  confirmação por item. Se já houver cobrança pendente, usar a substituição
+  existente. Um pagamento tardio da cobrança anterior não libera o novo pedido.
+- Se o pedido ficar com uma unidade antes de cobrar, usar o fluxo de uma
+  unidade. Uma operação já iniciada deve continuar no fluxo de substituição
+  correspondente, sem gerar uma segunda cobrança ativa para o mesmo pedido.
+- O T02 atual só cobra via Pix. Para a jornada completa, reaproveitar o
+  checkout hospedado do T03 para cartão à vista também na cobrança conjunta,
+  mantendo a discriminação das unidades e a liberação após confirmação
+  integral. Cobrir Pix e cartão no ensaio; não considerar cartão conjunto
+  entregue apenas porque funciona para uma unidade.
 
 ## Decisões em aberto e limites
 

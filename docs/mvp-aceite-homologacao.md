@@ -18,16 +18,18 @@ Testes locais com simuladores não comprovam a operação em homologação. Usar
 
 A jornada de briefing e revisão pode ser demonstrada com o formulário
 provisório de **Decor Interiores**. Não há validação registrada dessas
-perguntas e materiais mínimos pela arquiteta. **Decor Pintura, Decor Fachada e
-Decor Reforma** ainda não têm formulário habilitado. O aceite depende de
-confirmar os requisitos dos quatro serviços com a arquiteta; não preencher
-requisitos por inferência nem considerar a jornada concluída.
+perguntas e materiais mínimos pela arquiteta. Os quatro formulários oficiais
+foram levantados e a CEO registrou [decisões de produto](mvp-decisoes-ceo.md),
+mas **Decor Pintura, Decor Fachada e Decor Reforma** ainda não têm formulário
+habilitado. O aceite depende de implementar e conferir a fidelidade aos quatro
+formulários oficiais — perguntas, fotos e consentimentos — aplicando as regras
+de envio e de aceite já aprovadas para o MVP.
 
 Quando os formulários forem aprovados, repetir a jornada com os quatro serviços.
 Distribuir Pix e cartão à vista entre os ensaios, cobrindo os dois meios no
 sandbox.
 
-1. Iniciar a conversa, identificar serviço e ambiente e conferir o resumo e o aceite dos termos. Registrar a escolha sobre os avisos separadamente; recusar não impede a compra.
+1. Iniciar a conversa, identificar serviço e ambiente e conferir o resumo e o aceite dos termos. Registrar a escolha sobre os avisos separadamente; recusar não impede a compra. Em um ensaio com espaço destinado a menor, verificar que o aceite separado do responsável, com termo de teste, precede a cobrança. Preencher dados fiscais fictícios uma vez por pedido na etapa de pagamento.
 2. Confirmar que o briefing está bloqueado enquanto o pagamento estiver pendente. Após a aprovação integral da cobrança correta no Asaas sandbox, verificar que a unidade certa pode avançar.
 3. No celular, confirmar o acesso pelo WhatsApp, salvar o rascunho, reabrir o link, recuperar o conteúdo e enviar para revisão. A arquiteta confere a fila e o aviso por e-mail sem dados do cliente ou anexos.
 4. Em pelo menos um caso, apontar uma correção, reenviar só o item solicitado e confirmar que não há agendamento antes de nova aprovação.
@@ -38,10 +40,11 @@ sandbox.
 | Cenário | Evidência esperada |
 | --- | --- |
 | Cobrança pendente, rejeitada ou divergente | Nenhuma liberação do briefing. A equipe verifica também eventos duplicados e pagamento por cobrança substituída, sem estorno automático. |
-| Duas unidades em cobrança conjunta | Vínculo de aceite e pagamento preservado; uma unidade aprovada pode avançar enquanto a outra aguarda correção. Usar a API/operação do T02: o caminho conversacional multiunidade ainda não está especificado e não deve ser declarado concluído. |
+| Duas unidades em cobrança conjunta | Pela conversa, montar a lista, conferir o total e aceitar cada unidade. Alterar a lista invalida os aceites anteriores. Conferir o pagamento discriminado e que uma unidade aprovada pode avançar enquanto a outra aguarda correção. Um teste isolado da API do T02 só comprova a operação de cobrança. |
+| Consentimento para espaço destinado a menor | Usar apenas dados fictícios. Sem o aceite do responsável, não emitir cobrança. Confirmar que os dados ficam fora do histórico da Urba e que o expurgo do projeto os remove no prazo aplicável. |
 | Acesso privado | Um link encaminhado não dá acesso ao conteúdo. Uma identidade não autorizada não consulta briefing ou anexos. Usar apenas as contas e os arquivos fictícios preparados para o ensaio. |
 | Atendimento humano | A arquiteta assume, lê o histórico e responde na mesma conversa; a Urba fica em silêncio. Após devolução explícita, no máximo uma mensagem pertinente, sem replay. |
-| Avisos operacionais | Conferir os três avisos e a unidade correta. Fora da janela, sem autorização ou modelo aprovado e habilitado, nenhum texto livre é enviado. |
+| Avisos operacionais | Conferir os três avisos e a unidade correta com transporte simulado. Fora da janela, sem autorização ou modelo aprovado e habilitado, nenhum texto livre é enviado. Não habilitar modelos pagos neste ensaio. |
 | Falta de saldo e recarga simuladas | Avisos internos de saldo baixo/esgotado, fila humana sem resposta automática e preservação do histórico. A recarga não reassume conversas encaminhadas. |
 | Fim do suporte ou cancelamento definitivo, com dados descartáveis | Conteúdo expurgado, termos e pagamentos preservados. Evidência de restauração é separada e só pode usar cópias de teste isoladas. |
 

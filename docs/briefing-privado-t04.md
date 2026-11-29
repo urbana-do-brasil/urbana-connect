@@ -143,11 +143,19 @@ validação da arquiteta registrada. No primeiro envio, a implementação exige
 largura, comprimento e ao menos uma foto; pé-direito, observações e vídeo
 são opcionais.
 
+A [decisão validada pela CEO para o MVP](mvp-decisoes-ceo.md) exige, nos
+quatro serviços, fotos e um desenho simples com as medidas no primeiro envio.
+O vídeo é aceito e recomendado, mas opcional; a arquiteta pode pedi-lo na
+revisão. Reforma inclui tomadas e interruptores; Interiores e Reforma pedem
+também medidas e fotos de móveis que serão reaproveitados. Essa decisão ainda
+não foi implementada.
+
 Decor Pintura, Decor Fachada e Decor Reforma permanecem sem formulário e falham
-fechado (`BriefingFormPolicy.requirementsFor` retorna vazio). Usar os
-questionários e materiais oficiais para confirmar com a arquiteta as perguntas,
-medidas e fotos exigidas nos **quatro** serviços, incluindo Interiores. Não
-criar campos ou obrigatoriedades por inferência.
+fechado (`BriefingFormPolicy.requirementsFor` retorna vazio) até a
+implementação. Para os **quatro** serviços, incluindo Interiores, preservar
+o fluxo de perguntas, fotos e consentimentos conforme as fontes oficiais e as
+[decisões do MVP](mvp-decisoes-ceo.md). Conferir os detalhes que faltam nas
+fontes antes de replicá-los; não inventar campos ou obrigatoriedades.
 
 ## Fronteiras futuras
 
