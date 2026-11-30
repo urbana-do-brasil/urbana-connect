@@ -41,6 +41,10 @@ public class AsaasWebhookController {
         }
         try {
             AsaasWebhookService.Result result = service.process(event, hash(event));
+            if (result == AsaasWebhookService.Result.RETRY_ASSOCIATION) {
+                return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                        .body(Map.of("received", false, "result", result.name()));
+            }
             return ResponseEntity.ok(Map.of("received", true, "result", result.name()));
         } catch (IllegalArgumentException invalid) {
             return ResponseEntity.badRequest().build();

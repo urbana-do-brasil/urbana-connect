@@ -1,5 +1,7 @@
 package br.com.urbana.connect.application.briefing;
 
+import br.com.urbana.connect.domain.minorsconsent.port.out.MinorConsentDisposalGateway;
+import br.com.urbana.connect.infrastructure.persistence.mongodb.minorsconsent.MongoMinorConsentDisposalGateway;
 import br.com.urbana.connect.application.notice.OperationalNoticeService;
 import br.com.urbana.connect.application.payment.BriefingPageService;
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
@@ -130,13 +132,22 @@ public class BriefingConfiguration {
     }
 
     @Bean
+    public MinorConsentDisposalGateway minorConsentDisposalGateway(MongoTemplate template) {
+        return new MongoMinorConsentDisposalGateway(template);
+    }
+
+    @Bean
     public BriefingRetentionService briefingRetentionService(BriefingDraftGateway drafts,
                                                              BriefingAttachmentGateway attachments,
                                                              BriefingRetentionGateway retentions,
-                                                             BriefingFileStorage storage,
-                                                             BriefingProperties properties,
-                                                             Clock clock) {
-        return new BriefingRetentionService(drafts, attachments, retentions, storage, properties, clock);
+                                                              BriefingFileStorage storage,
+                                                              BriefingProperties properties,
+                                                              MinorConsentDisposalGateway minorConsentDisposal,
+                                                              Clock clock) {
+        BriefingRetentionService service =
+                new BriefingRetentionService(drafts, attachments, retentions, storage, properties, clock);
+        service.setMinorConsentDisposal(minorConsentDisposal);
+        return service;
     }
 
     /**

@@ -114,6 +114,7 @@ public final class ReceptionOrchestrator {
     private AiFundsGate aiFunds;
     private NoticePreferenceService noticePreferences;
     private BriefingLinkDeliveryService briefingLinks;
+    private PrivateLinkDelivery privateLinks;
     private final Map<String, NonProspectPolicy.State> nonProspectStates = new ConcurrentHashMap<>();
     private final Map<String, LongAdder> hermesChatCallsByContact = new ConcurrentHashMap<>();
 
@@ -228,6 +229,10 @@ public final class ReceptionOrchestrator {
     /** Optional additive wiring for a reactive, non-billed briefing locator reissue. */
     public void setBriefingLinkDeliveryService(BriefingLinkDeliveryService briefingLinks) {
         this.briefingLinks = briefingLinks;
+    }
+
+    public void setPrivateLinkDelivery(PrivateLinkDelivery privateLinks) {
+        this.privateLinks = privateLinks;
     }
 
     /** Optional additive wiring keeps handoff e-mail out of the domain policy. */
@@ -693,6 +698,12 @@ public final class ReceptionOrchestrator {
                 "approvePaymentProof", conversation != null
                         && conversation.paymentStatus() == PaymentStatus.PROOF_RECEIVED));
         projection.put("facts", customerFacts);
+        if (conversation != null && privateLinks != null && contactId.startsWith("poc:")) {
+            messages = java.util.stream.Stream.concat(messages.stream(),
+                            privateLinks.simulatorMessages(contactId).stream())
+                    .sorted(Comparator.comparing(ReceptionMessage::createdAt))
+                    .toList();
+        }
         projection.put("messages", messages);
         projection.put("turn", turns.findLatestByContactId(contactId)
                 .map(ReceptionOrchestrator::safeTurnProjection).orElse(null));

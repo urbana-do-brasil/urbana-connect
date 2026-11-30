@@ -697,7 +697,7 @@ class BriefingPrivateIntegrationTest {
         PaymentCharge pending = PaymentCharge.pendingCreation("charge-" + unitId, "conversation-" + unitId,
                 contactId, unitId, "DECOR_INTERIORES", "terms-" + unitId, TERMS_URL,
                 new BigDecimal("400.00"), sha256(token), "idem-" + unitId, START);
-        PaymentCharge active = charges.save(pending.activate(new AsaasPixCharge("pay-" + unitId, "PENDING",
+        PaymentCharge active = charges.save(charges.create(pending).activate(new AsaasPixCharge("pay-" + unitId, "PENDING",
                 "https://fixtures.urbana.local/invoice/" + unitId, "pix-payload", "pix-image",
                 START.plus(Duration.ofDays(1))), START));
         if (contactId.equals("poc:ana")) {

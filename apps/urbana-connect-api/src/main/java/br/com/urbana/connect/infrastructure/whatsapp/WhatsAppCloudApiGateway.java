@@ -82,6 +82,16 @@ public class WhatsAppCloudApiGateway implements WhatsAppMessageGateway {
     }
 
     @Override
+    public void sendPrivateTextMessage(String phoneNumber, String bodyText) {
+        try {
+            postPayload(textPayload(phoneNumber, bodyText));
+        } catch (RestClientException failure) {
+            // A provider error can repeat the outbound payload; do not retain its body or cause.
+            throw new IllegalStateException("private WhatsApp delivery failed");
+        }
+    }
+
+    @Override
     public void sendGreeting(String phoneNumber) {
         String bodyText = resolveContent(ConversationContentKey.GREETING_TEXT, GREETING_TEXT);
         sendPayload(
@@ -210,13 +220,7 @@ public class WhatsAppCloudApiGateway implements WhatsAppMessageGateway {
             log.info("Enviando mensagem WhatsApp: type={} destination={}", messageType, maskPhoneNumber(phoneNumber));
         }
         try {
-            restClient.post()
-                .uri("/v18.0/{phoneNumberId}/messages", phoneNumberId)
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(payload)
-                .retrieve()
-                .toBodilessEntity();
+            postPayload(payload);
         } catch (RestClientException exception) {
             String maskedPhoneNumber = maskPhoneNumber(phoneNumber);
             if (log.isErrorEnabled()) {
@@ -234,6 +238,16 @@ public class WhatsAppCloudApiGateway implements WhatsAppMessageGateway {
         }
 
         persistOutboundMessageSafely(phoneNumber, visibleText, conversationMessageType);
+    }
+
+    private void postPayload(Map<String, Object> payload) {
+        restClient.post()
+                .uri("/v18.0/{phoneNumberId}/messages", phoneNumberId)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(payload)
+                .retrieve()
+                .toBodilessEntity();
     }
 
     private String maskPhoneNumber(String phoneNumber) {

@@ -194,6 +194,27 @@ class HttpAsaasPaymentGatewayTest {
     }
 
     @Test
+    void cancelsHostedCheckoutOnlyWhenAsaasConfirmsTheSameCheckoutIsCanceled() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        HttpAsaasPaymentGateway gateway = new HttpAsaasPaymentGateway(builder,
+                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test",
+                Duration.ofSeconds(2));
+        String url = "https://api-sandbox.asaas.com/v3/checkouts/checkout-1/cancel";
+        server.expect(requestTo(url)).andExpect(method(HttpMethod.POST))
+                .andRespond(withSuccess("""
+                        {"id":"checkout-1","status":"CANCELED"}
+                        """, MediaType.APPLICATION_JSON));
+        server.expect(requestTo(url)).andExpect(method(HttpMethod.POST))
+                .andRespond(withStatus(HttpStatus.NOT_FOUND));
+
+        gateway.cancelCheckout("checkout-1");
+        assertThatThrownBy(() -> gateway.cancelCheckout("checkout-1"))
+                .isInstanceOf(PaymentProviderUnavailableException.class);
+        server.verify();
+    }
+
+    @Test
     void treatsAnAlreadyRemovedChargeAsAnIdempotentCancellation() {
         RestClient.Builder builder = RestClient.builder();
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();

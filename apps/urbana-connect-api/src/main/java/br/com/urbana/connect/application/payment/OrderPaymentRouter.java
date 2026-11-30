@@ -57,6 +57,30 @@ public class OrderPaymentRouter {
         return pixCheckout.enabled() || jointChargesService.enabled();
     }
 
+    /** Cancels the previous payable order before a new scope is persisted. */
+    public void closeForOrderRevision(ReceptionConversation conversation, Instant now) {
+        JointCharge joint = jointCharges.findCurrentByContactId(conversation.contactId())
+                .filter(charge -> conversation.id().equals(charge.conversationId()))
+                .orElse(null);
+        requireJointCanBeReplaced(joint);
+        List<PaymentCharge> units = charges.findByConversationId(conversation.id()).stream()
+                .filter(PaymentCharge::current)
+                .toList();
+        if (units.stream().anyMatch(charge -> charge.status() == PaymentChargeStatus.RELEASED
+                || charge.status() == PaymentChargeStatus.PENDING_CREATION
+                || charge.requiresHumanReview())) {
+            throw new IllegalStateException("the previous unit charge requires review before changing the order");
+        }
+        List<PaymentCharge> payable = units.stream().filter(PaymentCharge::awaitingPayment).toList();
+        if (!payable.isEmpty() && !asaas.supportsCancellation()) {
+            throw new PaymentProviderUnavailableException("the payment provider cannot deactivate the previous unit charge");
+        }
+        cancelJointForSingle(joint, null, now);
+        for (PaymentCharge charge : payable) {
+            closeUnitForMethodSwitch(charge, now);
+        }
+    }
+
     public OrderPaymentResult createOrResume(ReceptionConversation conversation, ContractingOrder order,
                                              String method, Instant now) {
         Objects.requireNonNull(conversation, "conversation");
@@ -164,7 +188,7 @@ public class OrderPaymentRouter {
                     "the payment provider cannot deactivate the previous payment method");
         }
         try {
-            asaas.cancelCharge(previous.providerChargeId());
+            ProviderChargeCancellation.cancel(asaas, previous.providerChargeId(), previous.billingType());
         } catch (RuntimeException failure) {
             charges.save(previous.markReview("PAYMENT_METHOD_CHANGE_CANCELLATION_FAILED",
                     previous.providerStatus(), now));
@@ -177,7 +201,7 @@ public class OrderPaymentRouter {
     private void closeSupersededUnit(PaymentCharge previous, PaymentCharge replacement, Instant now) {
         if (previous.status() == PaymentChargeStatus.SUPERSEDED) {
             try {
-                asaas.cancelCharge(previous.providerChargeId());
+                ProviderChargeCancellation.cancel(asaas, previous.providerChargeId(), previous.billingType());
             } catch (RuntimeException failure) {
                 charges.save(previous.markReview("SUPERSEDED_CHARGE_CANCELLATION_FAILED",
                         previous.providerStatus(), now));
@@ -192,7 +216,7 @@ public class OrderPaymentRouter {
                     "the previous unit charge requires human review before a new charge");
         }
         try {
-            asaas.cancelCharge(previous.providerChargeId());
+            ProviderChargeCancellation.cancel(asaas, previous.providerChargeId(), previous.billingType());
             charges.save(previous.supersede(replacement == null ? previous.id() : replacement.id(), now));
         } catch (RuntimeException failure) {
             charges.save(previous.markReview("SUPERSEDED_CHARGE_CANCELLATION_FAILED",
@@ -208,7 +232,7 @@ public class OrderPaymentRouter {
             return;
         }
         try {
-            asaas.cancelCharge(previous.providerChargeId());
+            ProviderChargeCancellation.cancel(asaas, previous.providerChargeId(), previous.billingType());
         } catch (RuntimeException failure) {
             jointCharges.save(previous.markReview("SUPERSEDED_CHARGE_CANCELLATION_FAILED",
                     previous.providerStatus(), now));
@@ -266,7 +290,7 @@ public class OrderPaymentRouter {
         for (int index = 0; index < previous.size(); index++) {
             PaymentCharge charge = previous.get(index);
             try {
-                asaas.cancelCharge(charge.providerChargeId());
+                ProviderChargeCancellation.cancel(asaas, charge.providerChargeId(), charge.billingType());
                 charges.save(charge.supersede(keptChargeId, now));
             } catch (RuntimeException failure) {
                 charges.save(charge.markReview("ORDER_COMPOSITION_CHANGE_CANCELLATION_FAILED",
@@ -294,7 +318,7 @@ public class OrderPaymentRouter {
         for (int index = 0; index < previous.size(); index++) {
             PaymentCharge charge = previous.get(index);
             try {
-                asaas.cancelCharge(charge.providerChargeId());
+                ProviderChargeCancellation.cancel(asaas, charge.providerChargeId(), charge.billingType());
                 charges.save(charge.supersede(keptChargeId, now));
             } catch (RuntimeException failure) {
                 charges.save(charge.markReview("ORDER_COMPOSITION_CHANGE_CANCELLATION_FAILED",
@@ -316,7 +340,7 @@ public class OrderPaymentRouter {
             return;
         }
         try {
-            asaas.cancelCharge(replacement.providerChargeId());
+            ProviderChargeCancellation.cancel(asaas, replacement.providerChargeId(), replacement.billingType());
             charges.save(replacement.abandon("ORDER_REPLACEMENT_CHARGE_CANCELLED", now));
         } catch (RuntimeException compensationFailure) {
             cause.addSuppressed(compensationFailure);
@@ -330,7 +354,7 @@ public class OrderPaymentRouter {
             return;
         }
         try {
-            asaas.cancelCharge(replacement.providerChargeId());
+            ProviderChargeCancellation.cancel(asaas, replacement.providerChargeId(), replacement.billingType());
             jointCharges.save(replacement.abandon("ORDER_REPLACEMENT_JOINT_CANCELLED", now));
         } catch (RuntimeException compensationFailure) {
             cause.addSuppressed(compensationFailure);

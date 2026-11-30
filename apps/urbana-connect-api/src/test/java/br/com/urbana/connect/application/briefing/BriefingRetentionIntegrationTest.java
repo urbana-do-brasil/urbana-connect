@@ -274,6 +274,14 @@ class BriefingRetentionIntegrationTest {
         String token = "expiry-token";
         PaymentCharge charge = releasedCharge("poc:ana", "unit-expiry", token);
         acceptedTerms("unit-expiry");
+        var consent = new org.bson.Document("_id", "consent-expiry")
+                .append("requestId", "request-expiry").append("contractingUnitId", "unit-expiry")
+                .append("termsVersion", "v1").append("acceptedAt", java.util.Date.from(START))
+                .append("guardianName", "Responsável fictício").append("childName", "Menor fictício");
+        var request = new org.bson.Document("_id", "request-expiry")
+                .append("contractingUnitId", "unit-expiry").append("tokenHash", "fixture-hash");
+        mongoTemplate.getCollection("minor_consent_acceptances").insertOne(consent);
+        mongoTemplate.getCollection("minor_consent_requests").insertOne(request);
         Cookie browser = verifiedBrowser(token);
         saveDraft(token, browser, "Sala", 3, 4, "segredo do cliente");
         upload(token, browser, "PHOTO", "sala.jpg", "image/jpeg", jpeg());
@@ -334,6 +342,14 @@ class BriefingRetentionIntegrationTest {
         assertThat(audit.acceptanceTextExact()).isEqualTo("Aceito os termos");
 
         assertThat(draftExists(briefingId)).isFalse();
+        assertThat(mongoTemplate.findById("consent-expiry", org.bson.Document.class,
+                "minor_consent_acceptances")).isNull();
+        assertThat(mongoTemplate.findById("request-expiry", org.bson.Document.class,
+                "minor_consent_requests")).isNull();
+        var evidence = mongoTemplate.findById("consent-expiry", org.bson.Document.class,
+                "minor_consent_acceptance_evidence");
+        assertThat(evidence).containsOnlyKeys("_id", "contractingUnitId", "termsVersion", "acceptedAt")
+                .containsEntry("contractingUnitId", "unit-expiry").containsEntry("termsVersion", "v1");
         assertThat(attachmentCount(briefingId)).isZero();
         assertThat(storageKeys).allSatisfy(key -> assertThat(Files.exists(STORAGE.resolve(key))).isFalse());
         mvc.perform(get(briefingPath(token) + "/api/session").cookie(browser))
@@ -830,7 +846,7 @@ class BriefingRetentionIntegrationTest {
                 "conversation-" + unitId, contactId, unitId, "DECOR_INTERIORES",
                 "terms-" + unitId, TERMS_URL, new BigDecimal("400.00"), sha256(token),
                 "idem-" + unitId, START);
-        PaymentCharge active = charges.save(pending.activate(new AsaasPixCharge("pay-" + unitId,
+        PaymentCharge active = charges.save(charges.create(pending).activate(new AsaasPixCharge("pay-" + unitId,
                 "PENDING", "https://fixtures.urbana.local/invoice/" + unitId, "pix-payload",
                 "pix-image", START.plus(Duration.ofDays(1))), START));
         addresses.remember(contactId, CUSTOMER_PHONE);

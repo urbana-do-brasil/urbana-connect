@@ -1,5 +1,6 @@
 package br.com.urbana.connect.application.reception.tools;
 
+import br.com.urbana.connect.application.reception.PrivateLinkDelivery;
 import br.com.urbana.connect.application.minorsconsent.MinorConsentService;
 import br.com.urbana.connect.application.payment.FiscalFormService;
 import br.com.urbana.connect.application.payment.FiscalDataService;
@@ -48,6 +49,7 @@ class StatefulDomainToolServiceFiscalTest {
     void opensThePrivateConsentLinkBeforeTheGeneralTerms() {
         Fixture fixture = new Fixture();
         MinorConsentRequest request = mock(MinorConsentRequest.class);
+        when(request.expiresAt()).thenReturn(NOW.plusSeconds(3600));
         when(fixture.minorConsent.open(eq(CONTACT_ID), eq("conversation-1"), anyLong()))
                 .thenReturn(new MinorConsentService.OpenResult(request, "raw",
                         "/consentimento-menores/raw", "https://connect.test/consentimento-menores/raw",
@@ -57,8 +59,9 @@ class StatefulDomainToolServiceFiscalTest {
                 CONTACT_ID, Map.of(), fixture.context());
 
         assertThat(result).containsEntry("status", "PENDING")
-                .containsEntry("pageUrl", "https://connect.test/consentimento-menores/raw")
-                .containsEntry("verificationCode", "654321");
+                .doesNotContainKeys("pageUrl", "verificationCode");
+        verify(fixture.privateLinks).send(any(), eq(PrivateLinkDelivery.Kind.MINOR_CONSENT),
+                eq("https://connect.test/consentimento-menores/raw"), eq("654321"), eq(NOW.plusSeconds(3600)));
         verify(fixture.minorConsent).open(eq(CONTACT_ID), eq("conversation-1"), anyLong());
     }
 
@@ -75,10 +78,11 @@ class StatefulDomainToolServiceFiscalTest {
                 CONTACT_ID, Map.of(), fixture.context());
 
         assertThat(result).containsEntry("status", "PENDING")
-                .containsEntry("pageUrl", "https://connect.test/pagamento/dados-fiscais/token")
-                .containsEntry("verificationCode", "123456")
+                .doesNotContainKeys("pageUrl", "verificationCode")
                 .containsEntry("nextAction", "COMPLETE_FISCAL_FORM");
         verify(fixture.fiscalForms).open(CONTACT_ID, "conversation-1");
+        verify(fixture.privateLinks).send(any(), eq(PrivateLinkDelivery.Kind.FISCAL),
+                eq("https://connect.test/pagamento/dados-fiscais/token"), eq("123456"), eq(NOW.plusSeconds(3600)));
         verifyNoInteractions(fixture.fiscalData);
     }
 
@@ -143,6 +147,8 @@ class StatefulDomainToolServiceFiscalTest {
         private final TermsAcceptanceUseCase termsAcceptance = mock(TermsAcceptanceUseCase.class);
         private final StatefulDomainToolService tools;
 
+        private final PrivateLinkDelivery privateLinks = mock(PrivateLinkDelivery.class);
+
         private Fixture() {
             ReceptionConversation conversation = ReceptionConversation.start("conversation-1",
                     CONTACT_ID, NOW.minusSeconds(20));
@@ -163,6 +169,7 @@ class StatefulDomainToolServiceFiscalTest {
             tools.setFiscalDataService(fiscalData);
             tools.setFiscalFormService(fiscalForms);
             tools.setMinorConsentService(minorConsent);
+            tools.setPrivateLinkDelivery(privateLinks);
             tools.setTermsAcceptanceUseCase(termsAcceptance);
         }
 

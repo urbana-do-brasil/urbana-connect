@@ -299,6 +299,10 @@ public record JointCharge(
         return status == JointChargeStatus.AWAITING_PAYMENT && current;
     }
 
+    public boolean uses(PaymentMethod method) {
+        return method != null && method.matchesProviderBillingType(billingType);
+    }
+
     /** Human-readable disclosure used by the provider description and audit output. */
     public String itemizedSummary() {
         StringBuilder summary = new StringBuilder();

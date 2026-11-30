@@ -6,6 +6,8 @@ import br.com.urbana.connect.domain.payment.model.JointChargeItemStatus;
 import br.com.urbana.connect.domain.payment.model.JointChargeStatus;
 import br.com.urbana.connect.domain.payment.port.out.JointChargeGateway;
 import org.springframework.data.mongodb.core.FindAndModifyOptions;
+import org.springframework.data.mongodb.core.FindAndReplaceOptions;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
@@ -63,7 +65,16 @@ public final class MongoJointChargeGateway implements JointChargeGateway {
 
     @Override
     public JointCharge save(JointCharge charge) {
-        return toDomain(repository.save(toDocument(charge)));
+        JointChargeDocument replacement = toDocument(charge);
+        replacement.setId(null);
+        Query expected = Query.query(Criteria.where("_id").is(charge.id())
+                .and("version").is(charge.version() - 1));
+        JointChargeDocument saved = template.findAndReplace(expected, replacement,
+                FindAndReplaceOptions.options().returnNew());
+        if (saved == null) {
+            throw new OptimisticLockingFailureException("joint charge changed concurrently");
+        }
+        return toDomain(saved);
     }
 
     @Override

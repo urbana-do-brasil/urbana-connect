@@ -2,10 +2,14 @@ package br.com.urbana.connect.application.payment;
 
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
 import br.com.urbana.connect.domain.payment.model.AsaasPixCharge;
+import br.com.urbana.connect.domain.payment.model.AsaasHostedCheckout;
 import br.com.urbana.connect.domain.payment.model.AsaasProviderPayment;
 import br.com.urbana.connect.domain.payment.model.BriefingReleaseNotice;
+import br.com.urbana.connect.domain.payment.model.JointCharge;
+import br.com.urbana.connect.domain.payment.model.JointChargeItemDraft;
 import br.com.urbana.connect.domain.payment.model.PaymentCharge;
 import br.com.urbana.connect.domain.payment.model.PaymentEventRecord;
+import br.com.urbana.connect.domain.payment.model.PaymentMethod;
 import br.com.urbana.connect.domain.payment.port.out.AsaasPaymentGateway;
 import br.com.urbana.connect.domain.payment.port.out.BriefingReleaseNoticeGateway;
 import br.com.urbana.connect.domain.payment.port.out.JointChargeGateway;
@@ -23,6 +27,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -30,6 +35,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -218,6 +224,92 @@ class AsaasWebhookServiceTest {
         assertThat(service(charges, events, null, asaas)
                 .process(checkoutEvent("CHECKOUT_PAID"), "payload-hash"))
                 .isEqualTo(AsaasWebhookService.Result.NOT_APPROVED);
+    }
+
+    @Test
+    void retriesACapturedPaymentWhenTheFirstDeliveryArrivedBeforeItsChargeWasStored() {
+        PaymentEventGateway events = firstDelivery();
+        when(events.recordIfAbsent(any(PaymentEventRecord.class))).thenReturn(true, false);
+        PaymentChargeGateway charges = mock(PaymentChargeGateway.class);
+        PaymentCharge charge = pixCharge("pay-1");
+        when(charges.findByProviderChargeId("pay-1"))
+                .thenReturn(Optional.empty(), Optional.of(charge));
+        when(charges.markReleased(charge.id(), "RECEIVED", NOW)).thenReturn(true);
+        AsaasWebhookService webhook = service(charges, events, null, null);
+        AsaasWebhookEvent event = new AsaasWebhookEvent("early-payment", "PAYMENT_RECEIVED",
+                new AsaasWebhookEvent.Payment("pay-1", "cus_test", new BigDecimal("400.00"),
+                        "PIX", "RECEIVED", charge.externalReference(), false));
+
+        assertThat(webhook.process(event, "payload-hash")).isEqualTo(AsaasWebhookService.Result.UNKNOWN_CHARGE);
+        assertThat(webhook.process(event, "payload-hash")).isEqualTo(AsaasWebhookService.Result.RELEASED);
+        verify(charges).markReleased(charge.id(), "RECEIVED", NOW);
+    }
+
+    @Test
+    void signalsRetryForAKnownChargeWhoseProviderIdIsNotStoredYet() {
+        PaymentChargeGateway charges = mock(PaymentChargeGateway.class);
+        PaymentCharge pending = PaymentCharge.pendingCreation("pending-charge", "conversation-1",
+                "contact-1", "unit-1", "DECOR_INTERIORES", "terms-1", "terms",
+                new BigDecimal("400.00"), "hash", "idem", NOW);
+        when(charges.findById(pending.id())).thenReturn(Optional.of(pending));
+        AsaasWebhookService webhook = service(charges, firstDelivery(), null, null);
+        AsaasWebhookEvent event = new AsaasWebhookEvent("early-payment", "PAYMENT_RECEIVED",
+                new AsaasWebhookEvent.Payment("pay-1", "cus_test", new BigDecimal("400.00"),
+                        "PIX", "RECEIVED", pending.id(), false));
+
+        assertThat(webhook.process(event, "payload-hash")).isEqualTo(AsaasWebhookService.Result.RETRY_ASSOCIATION);
+        verify(charges, never()).markReleased(anyString(), anyString(), any());
+    }
+
+    @Test
+    void releasesAJointCardCheckoutOnlyAfterVerifyingTheCapturedTotal() {
+        JointChargeGateway jointCharges = mock(JointChargeGateway.class);
+        JointCharge charge = jointCardCharge();
+        when(jointCharges.findByProviderChargeId("checkout-1")).thenReturn(Optional.of(charge));
+        when(jointCharges.markReleased(charge.id(), "CONFIRMED", NOW)).thenReturn(true);
+        AsaasPaymentGateway asaas = mock(AsaasPaymentGateway.class);
+        when(asaas.findCheckoutPayments("checkout-1")).thenReturn(List.of(
+                jointCardPayment("400.00")));
+
+        assertThat(service(mock(PaymentChargeGateway.class), firstDelivery(), jointCharges, asaas)
+                .process(checkoutEvent("CHECKOUT_PAID"), "payload-hash"))
+                .isEqualTo(AsaasWebhookService.Result.RELEASED);
+        verify(jointCharges).markReleased(charge.id(), "CONFIRMED", NOW);
+    }
+
+    @Test
+    void keepsAJointCardCheckoutLockedWhenTheCapturedAmountIsDifferent() {
+        JointChargeGateway jointCharges = mock(JointChargeGateway.class);
+        when(jointCharges.findByProviderChargeId("checkout-1")).thenReturn(Optional.of(jointCardCharge()));
+        AsaasPaymentGateway asaas = mock(AsaasPaymentGateway.class);
+        when(asaas.findCheckoutPayments("checkout-1")).thenReturn(List.of(
+                jointCardPayment("399.00")));
+
+        assertThat(service(mock(PaymentChargeGateway.class), firstDelivery(), jointCharges, asaas)
+                .process(checkoutEvent("CHECKOUT_PAID"), "payload-hash"))
+                .isEqualTo(AsaasWebhookService.Result.REVIEW_REQUIRED);
+        verify(jointCharges, never()).markReleased(anyString(), anyString(), any());
+    }
+
+    private static JointCharge jointCardCharge() {
+        List<JointChargeItemDraft> items = List.of(jointItem("unit-1"), jointItem("unit-2"));
+        return JointCharge.pendingCreation("joint-1", "contact-1", "conversation-1", items,
+                        Map.of("unit-1", "hash-1", "unit-2", "hash-2"), "idem",
+                        PaymentMethod.CREDIT_CARD, NOW)
+                .activate(new AsaasHostedCheckout("checkout-1", "ACTIVE",
+                        "https://example.test/checkout-1", "joint-1"), NOW)
+                .makeCurrent(NOW);
+    }
+
+    private static JointChargeItemDraft jointItem(String unitId) {
+        return new JointChargeItemDraft(unitId, "conversation-1", "DECOR_INTERIORES", "Decor",
+                "Sala", "environment-" + unitId, "terms-" + unitId, "terms", "v1",
+                "acceptance-" + unitId, "event-" + unitId, "Aceito", NOW, new BigDecimal("200.00"));
+    }
+
+    private static AsaasProviderPayment jointCardPayment(String amount) {
+        return new AsaasProviderPayment("pay-1", "checkout-1", "CONFIRMED", "CREDIT_CARD",
+                new BigDecimal(amount), "joint-1", false);
     }
 
     private static AsaasWebhookService service(PaymentChargeGateway charges, PaymentEventGateway events,

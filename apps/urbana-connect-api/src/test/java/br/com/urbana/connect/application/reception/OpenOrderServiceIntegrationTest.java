@@ -159,6 +159,9 @@ class OpenOrderServiceIntegrationTest {
                 NOW.plusSeconds(7));
         assertThat(changed.summary()).contains("2. Decor Pintura — varanda — R$ 250,00");
         assertThat(changed.items()).allSatisfy(item -> assertThat(item.accepted()).isFalse());
+        assertThat(asaas.canceledProviderIds).containsExactly(firstJoint.providerChargeId());
+        assertThat(jointCharges.findById(firstJoint.id()).orElseThrow().status())
+                .isEqualTo(JointChargeStatus.SUPERSEDED);
 
         assertThat(service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(8)).itemNumber())
                 .isEqualTo(1);
@@ -190,6 +193,7 @@ class OpenOrderServiceIntegrationTest {
         assertThat(asaas.refundRequests).isZero();
 
         OpenOrderService.OrderView single = service.removeItem(CONTACT, 2, NOW.plusSeconds(13));
+        assertThat(asaas.canceledProviderIds).contains(secondJoint.providerChargeId());
         assertThat(single.items()).singleElement()
                 .satisfies(item -> assertThat(item.serviceName()).isEqualTo("Decor Interiores"));
         assertThat(service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(14)).itemNumber())
@@ -229,6 +233,23 @@ class OpenOrderServiceIntegrationTest {
                 .filter(charge -> charge.current() && charge.status() == PaymentChargeStatus.AWAITING_PAYMENT))
                 .singleElement()
                 .extracting(PaymentCharge::billingType).isEqualTo("CREDIT_CARD");
+    }
+
+    @Test
+    void switchesHostedCardToPixOnlyAfterCancelingTheCheckout() {
+        service.addItem(CONTACT, "DECOR_INTERIORES", "Decor Interiores", "sala",
+                "message-sala", unit("message-sala", "sala"), NOW);
+        service.preparePayment(CONTACT, "CARD", NOW.plusSeconds(1));
+        acceptPresentedItem("presentation-card", NOW.plusSeconds(2));
+        var card = service.preparePayment(CONTACT, "CARD", NOW.plusSeconds(3)).payment();
+
+        var pix = service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(4)).payment();
+
+        assertThat(asaas.canceledCheckoutIds).containsExactly(card.providerChargeId());
+        assertThat(asaas.canceledProviderIds).isEmpty();
+        assertThat(pix.billingType()).isEqualTo("PIX");
+        assertThat(unitCharges.findAll()).filteredOn(PaymentCharge::awaitingPayment)
+                .singleElement().extracting(PaymentCharge::providerChargeId).isEqualTo(pix.providerChargeId());
     }
 
     @Test
@@ -701,6 +722,7 @@ class OpenOrderServiceIntegrationTest {
         private final List<PixChargeRequest> pixRequests = new ArrayList<>();
         private final List<HostedCardCheckoutRequest> cardRequests = new ArrayList<>();
         private final List<String> canceledProviderIds = new ArrayList<>();
+        private final List<String> canceledCheckoutIds = new ArrayList<>();
         private int sequence;
         private int refundRequests;
 
@@ -747,6 +769,11 @@ class OpenOrderServiceIntegrationTest {
             if (!canceledProviderIds.contains(providerChargeId)) {
                 canceledProviderIds.add(providerChargeId);
             }
+        }
+
+        @Override
+        public void cancelCheckout(String checkoutId) {
+            canceledCheckoutIds.add(checkoutId);
         }
     }
 }

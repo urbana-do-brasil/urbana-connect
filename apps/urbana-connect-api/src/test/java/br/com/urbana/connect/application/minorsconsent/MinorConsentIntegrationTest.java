@@ -377,7 +377,7 @@ class MinorConsentIntegrationTest {
                                   String birthDate, boolean declaration) throws Exception {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("verificationCode", br.com.urbana.connect.application.security.PrivateLinkCode
-                .issue("local-mvp-only", token));
+                 .issue("private-link-test-fixture", token));
         body.put("guardianName", "Ana Responsável");
         body.put("guardianCpf", cpf);
         body.put("guardianAddress", "Rua das Flores, 10, João Pessoa/PB");

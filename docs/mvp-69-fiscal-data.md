@@ -18,7 +18,12 @@ tomador no Asaas. **Nenhuma nota fiscal é emitida automaticamente.**
 - A conversa recebe apenas o link opaco e um **código de confirmação de seis
   dígitos**, entregue em mensagem separada. O modelo não recebe CPF/CNPJ,
   e-mail nem endereço. O token é de uso único, expira e não é gravado em claro;
-  o código é derivado do token por HMAC e não aparece na URL.
+  o código é derivado do token por HMAC e não aparece na URL. Link e código são
+  enviados pelo backend, sem passar pelo modelo nem pelo histórico persistido.
+  Fora da janela do WhatsApp, a entrega automática fica indisponível.
+- Homologação e produção exigem `PRIVATE_LINK_CODE_SECRET` explícito para
+  ativar os links privados. No perfil local `poc`, sem configuração explícita,
+  o segredo é temporário e reiniciar a API invalida os códigos emitidos.
 - A coleta é por pedido — na implementação atual, a conversa que mantém o
   pedido em aberto. O mesmo perfil vale para todas as unidades e para a
   cobrança conjunta; não se pede novamente por ambiente.

@@ -4,6 +4,7 @@ import br.com.urbana.connect.domain.conversation.port.out.WhatsAppMessageGateway
 import br.com.urbana.connect.domain.payment.model.AsaasCustomer;
 import br.com.urbana.connect.domain.payment.model.AsaasCustomerRequest;
 import br.com.urbana.connect.domain.payment.model.AsaasPixCharge;
+import br.com.urbana.connect.domain.payment.model.PaymentCharge;
 import br.com.urbana.connect.domain.payment.model.FiscalAddress;
 import br.com.urbana.connect.domain.payment.model.FiscalPersonType;
 import br.com.urbana.connect.domain.payment.model.FiscalProfile;
@@ -14,6 +15,7 @@ import br.com.urbana.connect.domain.payment.model.PixChargeRequest;
 import br.com.urbana.connect.domain.payment.port.out.AsaasPaymentGateway;
 import br.com.urbana.connect.domain.payment.port.out.FiscalProfileGateway;
 import br.com.urbana.connect.domain.payment.port.out.JointChargeGateway;
+import br.com.urbana.connect.domain.payment.port.out.PaymentChargeGateway;
 import br.com.urbana.connect.domain.reception.model.PaymentStatus;
 import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
 import br.com.urbana.connect.domain.reception.model.ReceptionMode;
@@ -57,6 +59,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -121,6 +124,9 @@ class JointChargeIntegrationTest {
     private JointChargeGateway jointCharges;
 
     @Autowired
+    private PaymentChargeGateway unitCharges;
+
+    @Autowired
     private BriefingPageService briefingPageService;
 
     @Autowired
@@ -140,6 +146,36 @@ class JointChargeIntegrationTest {
         mongoTemplate.remove(new Query(), "reception_conversations");
         clock.set(NOW);
         asaas.reset();
+    }
+
+    @Test
+    void aStaleWebhookSnapshotCannotRelockReleasedBriefings() throws Exception {
+        seedConversation();
+        acceptedEvidence("terms-sala-1", "unit-sala", "DECOR_INTERIORES", "sala",
+                NOW.minusSeconds(20), NOW.minusSeconds(10));
+        acceptedEvidence("terms-quarto-1", "unit-quarto", "DECOR_PINTURA", "quarto",
+                NOW.minusSeconds(19), NOW.minusSeconds(9));
+        var joint = jointCharges.findById(createJoint(List.of("terms-sala-1", "terms-quarto-1"))
+                .get("chargeId").asText()).orElseThrow();
+        var unit = unitCharges.create(PaymentCharge.pendingCreation("unit-charge", "conversation-1",
+                "contact-1", "unit-standalone", "DECOR_INTERIORES", "terms-1", "terms",
+                new BigDecimal("400.00"), "unit-hash", "unit-idem", NOW));
+        var awaitingUnit = unitCharges.save(unit.activate(
+                new AsaasPixCharge("pay-unit", "PENDING", null, null, null, null), NOW));
+
+        assertThat(jointCharges.markReleased(joint.id(), "RECEIVED", NOW)).isTrue();
+        assertThat(unitCharges.markReleased(awaitingUnit.id(), "RECEIVED", NOW)).isTrue();
+
+        assertThatThrownBy(() -> jointCharges.save(joint.recordProviderStatus("PENDING", NOW)))
+                .isInstanceOf(org.springframework.dao.OptimisticLockingFailureException.class);
+        assertThatThrownBy(() -> unitCharges.save(awaitingUnit.recordProviderStatus("PENDING", NOW)))
+                .isInstanceOf(org.springframework.dao.OptimisticLockingFailureException.class);
+        assertThat(jointCharges.findById(joint.id())).hasValueSatisfying(stored -> {
+            assertThat(stored.released()).isTrue();
+            assertThat(stored.items()).allMatch(item -> item.released());
+        });
+        assertThat(unitCharges.findById(awaitingUnit.id())).hasValueSatisfying(stored ->
+                assertThat(stored.released()).isTrue());
     }
 
     @Test

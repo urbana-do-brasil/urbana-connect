@@ -1,5 +1,7 @@
 package br.com.urbana.connect.application.reception.tools;
 
+import br.com.urbana.connect.application.reception.PrivateLinkDelivery;
+import br.com.urbana.connect.domain.minorsconsent.model.MinorConsentRequest;
 import br.com.urbana.connect.application.minorsconsent.MinorConsentService;
 import br.com.urbana.connect.application.notice.NoticePreferenceService;
 import br.com.urbana.connect.application.payment.FiscalFormService;
@@ -1206,21 +1208,23 @@ class StatefulDomainToolServiceTest {
         OpenOrderService orders = mock(OpenOrderService.class);
         when(orders.get("contact-1")).thenReturn(orderView(List.of(orderItem(1, false)), false, 1));
         MinorConsentService minorConsent = mock(MinorConsentService.class);
+        MinorConsentRequest request = mock(MinorConsentRequest.class);
+        when(request.expiresAt()).thenReturn(NOW.plusSeconds(3600));
         when(minorConsent.open("contact-1", "conversation-1", 3L))
-                .thenReturn(new MinorConsentService.OpenResult(null, "raw-token",
+                .thenReturn(new MinorConsentService.OpenResult(request, "raw-token",
                         "/consentimento-menores/raw", "https://connect.test/consentimento-menores/raw",
                         "654321"));
         StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
                 conversations, new MemoryFacts(), new MemoryTranscript());
         tools.setOpenOrderService(orders);
         tools.setMinorConsentService(minorConsent);
+        tools.setPrivateLinkDelivery(mock(PrivateLinkDelivery.class));
 
         Map<String, Object> result = tools.execute(DomainToolName.OPEN_MINOR_CONSENT, "contact-1",
                 Map.of(), context("message-minor"));
 
         assertThat(result).containsEntry("status", "PENDING")
-                .containsEntry("pageUrl", "https://connect.test/consentimento-menores/raw")
-                .containsEntry("verificationCode", "654321");
+                .doesNotContainKeys("pageUrl", "verificationCode");
         verify(minorConsent).open("contact-1", "conversation-1", 3L);
     }
 
@@ -1453,6 +1457,7 @@ class StatefulDomainToolServiceTest {
                 conversations, new MemoryFacts(), new MemoryTranscript());
         if (forms != null) {
             tools.setFiscalFormService(forms);
+            tools.setPrivateLinkDelivery(mock(PrivateLinkDelivery.class));
         }
         return assertThrows(DomainToolInvocationUseCase.DomainRejectionException.class,
                 () -> tools.execute(DomainToolName.COLLECT_FISCAL_DATA, "contact-1", Map.of(),

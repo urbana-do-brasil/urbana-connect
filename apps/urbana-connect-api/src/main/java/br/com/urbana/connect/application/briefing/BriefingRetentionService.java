@@ -1,5 +1,6 @@
 package br.com.urbana.connect.application.briefing;
 
+import br.com.urbana.connect.domain.minorsconsent.port.out.MinorConsentDisposalGateway;
 import br.com.urbana.connect.domain.briefing.model.BriefingArchitectPrincipal;
 import br.com.urbana.connect.domain.briefing.model.BriefingAttachment;
 import br.com.urbana.connect.domain.briefing.model.BriefingDraft;
@@ -50,6 +51,7 @@ public final class BriefingRetentionService {
     private final BriefingProperties properties;
     private final Clock clock;
     private BriefingContentDisposalListener disposalListener;
+    private MinorConsentDisposalGateway minorConsentDisposal;
 
     public BriefingRetentionService(BriefingDraftGateway drafts,
                                     BriefingAttachmentGateway attachments,
@@ -72,6 +74,10 @@ public final class BriefingRetentionService {
      */
     public void setDisposalListener(BriefingContentDisposalListener disposalListener) {
         this.disposalListener = disposalListener;
+    }
+
+    public void setMinorConsentDisposal(MinorConsentDisposalGateway minorConsentDisposal) {
+        this.minorConsentDisposal = Objects.requireNonNull(minorConsentDisposal, "minorConsentDisposal");
     }
 
     public DeliveryResult recordDelivery(BriefingArchitectPrincipal principal, String briefingId,
@@ -344,6 +350,13 @@ public final class BriefingRetentionService {
     }
 
     private PurgeStats purgeContent(BriefingRetention retention) {
+        if (minorConsentDisposal != null) {
+            try {
+                minorConsentDisposal.disposeForUnit(retention.contractingUnitId());
+            } catch (RuntimeException failure) {
+                throw BriefingException.retentionIncomplete("private consent could not be expunged", failure);
+            }
+        }
         drafts.deleteById(retention.briefingId());
         int attachmentsDeleted = 0;
         int filesDeleted = 0;

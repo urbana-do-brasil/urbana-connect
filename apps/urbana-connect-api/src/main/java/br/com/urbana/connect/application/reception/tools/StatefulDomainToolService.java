@@ -3,6 +3,7 @@ package br.com.urbana.connect.application.reception.tools;
 import br.com.urbana.connect.application.notice.NoticePreferenceService;
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
 import br.com.urbana.connect.application.reception.OpenOrderService;
+import br.com.urbana.connect.application.reception.PrivateLinkDelivery;
 import br.com.urbana.connect.application.reception.OrderToolException;
 import br.com.urbana.connect.application.reception.TermsAcceptanceUseCase;
 import br.com.urbana.connect.application.payment.FiscalFormService;
@@ -146,6 +147,12 @@ public final class StatefulDomainToolService implements DomainToolService {
     @Autowired(required = false)
     public void setFiscalFormService(FiscalFormService fiscalForms) {
         this.fiscalForms = fiscalForms;
+    }
+
+    private PrivateLinkDelivery privateLinks;
+
+    public void setPrivateLinkDelivery(PrivateLinkDelivery privateLinks) {
+        this.privateLinks = privateLinks;
     }
 
     @Autowired(required = false)
@@ -489,42 +496,36 @@ public final class StatefulDomainToolService implements DomainToolService {
     }
 
     private Map<String, Object> collectFiscalData(String contactId, Map<String, Object> args) {
-        if (fiscalForms == null) {
+        if (fiscalForms == null || privateLinks == null) {
             throw new IllegalStateException("fiscal data collection is unavailable");
         }
         ReceptionConversation conversation = conversation(contactId);
         FiscalFormService.Link link = fiscalForms.open(contactId, conversation.id());
+        privateLinks.send(conversation, PrivateLinkDelivery.Kind.FISCAL,
+                link.pageUrl(), link.verificationCode(), link.expiresAt());
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("status", "PENDING");
-        payload.put("pageUrl", link.pageUrl());
-        payload.put("verificationCode", link.verificationCode());
         payload.put("nextAction", "COMPLETE_FISCAL_FORM");
         payload.put(CUSTOMER_MESSAGE,
-                "Envie o link e o código de confirmação em mensagens separadas. Os dados fiscais "
+                 "O link e o código já foram enviados em mensagens separadas. Os dados fiscais "
                         + "não passam pelo atendimento automático; depois do envio, posso gerar o "
                         + "Pix ou o link de cartão.");
         return payload;
     }
 
     private Map<String, Object> openMinorConsent(String contactId) {
-        if (minorConsent == null) {
+        if (minorConsent == null || privateLinks == null) {
             throw new IllegalStateException("minors consent is unavailable");
         }
         ReceptionConversation conversation = conversation(contactId);
-        MinorConsentService.OpenResult result;
-        try {
-            long revision = openOrders == null ? conversation.version()
-                    : openOrders.get(contactId).revision();
-            result = minorConsent.open(contactId, conversation.id(), revision);
-        } catch (MinorConsentException failure) {
-            throw failure;
-        }
+        long revision = openOrders == null ? conversation.version() : openOrders.get(contactId).revision();
+        MinorConsentService.OpenResult result = minorConsent.open(contactId, conversation.id(), revision);
+        privateLinks.send(conversation, PrivateLinkDelivery.Kind.MINOR_CONSENT,
+                result.pageUrl(), result.verificationCode(), result.request().expiresAt());
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("status", "PENDING");
-        payload.put("pageUrl", result.pageUrl());
-        payload.put("verificationCode", result.verificationCode());
         payload.put(CUSTOMER_MESSAGE,
-                "Envie o link e o código de confirmação em mensagens separadas para o responsável "
+                 "O link e o código já foram enviados em mensagens separadas para o responsável "
                         + "legal ler o termo e registrar o consentimento. A cobrança só pode ser "
                         + "gerada depois desse aceite.");
         return payload;

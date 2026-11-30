@@ -212,7 +212,7 @@ public class JointChargeService {
             active = charges.save(active.makeCurrent(now));
         } else {
             try {
-                asaas.cancelCharge(current.providerChargeId());
+                 ProviderChargeCancellation.cancel(asaas, current.providerChargeId(), current.billingType());
             } catch (RuntimeException cancellation) {
                 charges.save(current.blockForReview("SUPERSEDED_CHARGE_CANCELLATION_FAILED", now));
                 compensateFailedReplacement(active, now, cancellation);
@@ -290,7 +290,7 @@ public class JointChargeService {
 
     private void compensateFailedReplacement(JointCharge replacement, Instant now, RuntimeException cause) {
         try {
-            asaas.cancelCharge(replacement.providerChargeId());
+            ProviderChargeCancellation.cancel(asaas, replacement.providerChargeId(), replacement.billingType());
             charges.save(replacement.abandon("REVISION_CANCELLED_AFTER_PROVIDER_FAILURE", now));
         } catch (RuntimeException compensationFailure) {
             cause.addSuppressed(compensationFailure);

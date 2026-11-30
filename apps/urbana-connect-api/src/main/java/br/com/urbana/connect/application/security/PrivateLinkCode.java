@@ -1,13 +1,36 @@
 package br.com.urbana.connect.application.security;
 
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
+
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.util.Base64;
 
 /** Deterministic six-digit proof delivered through the conversation, not in the link. */
 public final class PrivateLinkCode {
+    private static final String EPHEMERAL_LOCAL_SECRET = generateLocalSecret();
+
     private PrivateLinkCode() {
+    }
+
+    public static String configuredSecret(String secret, Environment environment) {
+        if (secret != null && !secret.isBlank() && !"local-mvp-only".equals(secret.trim())) {
+            return secret.trim();
+        }
+        if (environment.acceptsProfiles(Profiles.of("poc & !hml & !prod"))) {
+            return EPHEMERAL_LOCAL_SECRET;
+        }
+        throw new IllegalStateException("PRIVATE_LINK_CODE_SECRET must be configured for private links");
+    }
+
+    private static String generateLocalSecret() {
+        byte[] bytes = new byte[32];
+        new SecureRandom().nextBytes(bytes);
+        return Base64.getEncoder().encodeToString(bytes);
     }
 
     public static String issue(String secret, String linkToken) {

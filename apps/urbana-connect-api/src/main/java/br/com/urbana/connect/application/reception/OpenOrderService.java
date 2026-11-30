@@ -95,6 +95,7 @@ public final class OpenOrderService {
                     List.of("environment"),
                     "Esse ambiente já está na lista. Você quer alterar o item existente ou adicionar outro ambiente?");
         }
+        closePaymentForRevision(conversation, now);
         ContractingOrder saved = draft.persisted()
                 ? orders.saveExpected(order, order.version() - 1)
                 : orders.save(order);
@@ -127,6 +128,7 @@ public final class OpenOrderService {
                     List.of("itemNumber"),
                     "Não consegui aplicar essa alteração. Pode confirmar o número do item e o ambiente?");
         }
+        closePaymentForRevision(conversation, now);
         ContractingOrder saved = orders.saveExpected(order, order.version() - 1);
         resetConversation(conversation, now);
         return view(saved);
@@ -139,6 +141,7 @@ public final class OpenOrderService {
             throw OrderToolException.itemNotFound(itemNumber);
         }
         order = order.removeItem(itemNumber, now);
+        closePaymentForRevision(conversation, now);
         ContractingOrder saved = orders.saveExpected(order, order.version() - 1);
         resetConversation(conversation, now);
         return view(saved);
@@ -151,7 +154,7 @@ public final class OpenOrderService {
             throw OrderToolException.emptyOrder();
         }
         PaymentMethod paymentMethod = paymentMethod(method);
-        ContractingOrder repriced = refreshPrices(order, now);
+        ContractingOrder repriced = refreshPrices(order, conversation, now);
         boolean priceChanged = repriced != order;
         order = reconcile(repriced, conversation, now);
 
@@ -228,7 +231,7 @@ public final class OpenOrderService {
         return orders.saveExpected(accepted, order.version());
     }
 
-    private ContractingOrder refreshPrices(ContractingOrder order, Instant now) {
+    private ContractingOrder refreshPrices(ContractingOrder order, ReceptionConversation conversation, Instant now) {
         Map<String, BigDecimal> prices = new LinkedHashMap<>();
         for (ContractingOrderItem item : order.items()) {
             prices.put(item.serviceType(), price(item.serviceType()));
@@ -237,7 +240,14 @@ public final class OpenOrderService {
         if (refreshed == order) {
             return order;
         }
+        closePaymentForRevision(conversation, now);
         return orders.saveExpected(refreshed, order.version());
+    }
+
+    private void closePaymentForRevision(ReceptionConversation conversation, Instant now) {
+        if (payments != null) {
+            payments.closeForOrderRevision(conversation, now);
+        }
     }
 
     private OrderDraft requireOrderForMutation(ReceptionConversation conversation, Instant now) {

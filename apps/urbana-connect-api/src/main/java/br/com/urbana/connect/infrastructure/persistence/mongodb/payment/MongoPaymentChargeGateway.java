@@ -4,6 +4,8 @@ import br.com.urbana.connect.domain.payment.model.PaymentCharge;
 import br.com.urbana.connect.domain.payment.model.PaymentChargeStatus;
 import br.com.urbana.connect.domain.payment.port.out.PaymentChargeGateway;
 import org.springframework.data.mongodb.core.FindAndModifyOptions;
+import org.springframework.data.mongodb.core.FindAndReplaceOptions;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
@@ -58,7 +60,16 @@ public final class MongoPaymentChargeGateway implements PaymentChargeGateway {
 
     @Override
     public PaymentCharge save(PaymentCharge charge) {
-        return toDomain(repository.save(toDocument(charge)));
+        PaymentChargeDocument replacement = toDocument(charge);
+        replacement.setId(null);
+        Query expected = Query.query(Criteria.where("_id").is(charge.id())
+                .and("version").is(charge.version() - 1));
+        PaymentChargeDocument saved = template.findAndReplace(expected, replacement,
+                FindAndReplaceOptions.options().returnNew());
+        if (saved == null) {
+            throw new OptimisticLockingFailureException("unit charge changed concurrently");
+        }
+        return toDomain(saved);
     }
 
     @Override

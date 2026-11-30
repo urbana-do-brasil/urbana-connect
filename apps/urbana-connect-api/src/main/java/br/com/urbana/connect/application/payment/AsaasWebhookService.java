@@ -18,6 +18,7 @@ import br.com.urbana.connect.domain.payment.port.out.PaymentChargeGateway;
 import br.com.urbana.connect.domain.payment.port.out.PaymentEventGateway;
 import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
+import br.com.urbana.connect.domain.reception.port.out.ContractingOrderGateway;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -46,6 +47,7 @@ public class AsaasWebhookService {
     private static final String CHECKOUT_PAID = "CHECKOUT_PAID";
 
     private final PaymentEventGateway events;
+    private ContractingOrderGateway orders;
     private final PaymentChargeGateway charges;
     private final ReceptionConversationGateway conversations;
     private final CommercialPolicyService policy;
@@ -87,6 +89,10 @@ public class AsaasWebhookService {
         this.operationalNotices = operationalNotices;
     }
 
+    public void setContractingOrders(ContractingOrderGateway orders) {
+        this.orders = orders;
+    }
+
     public Result process(AsaasWebhookEvent event, String payloadHash) {
         Objects.requireNonNull(event, "event");
         if (event.id() == null || event.id().isBlank()
@@ -106,7 +112,12 @@ public class AsaasWebhookService {
                 payment.id(), event.event(), payment.status(), payment.value(),
                 payment.externalReference(), payloadHash, now));
         if (!firstDelivery) {
-            return reconcileDuplicate(payment, now);
+            Result duplicate = reconcileDuplicate(payment, now);
+            if (duplicate != Result.DUPLICATE || (!isPaidPix(event, payment) && !isPaidCard(event, payment))) {
+                return duplicate;
+            }
+            // Recording receipt is not proof of release: the first attempt may
+            // have failed or arrived before the provider ID was persisted.
         }
 
         Optional<PaymentCharge> found = findSingleCharge(payment);
@@ -114,12 +125,17 @@ public class AsaasWebhookService {
             return processSingle(event, payment, found.orElseThrow(), now);
         }
         if (jointCharges != null) {
-            Optional<JointCharge> joint = jointCharges.findByProviderChargeId(payment.id());
+            Optional<JointCharge> joint = findJointCharge(payment);
             if (joint.isPresent()) {
-                return processJoint(event, payment, joint.orElseThrow(), now);
+                JointCharge charge = joint.orElseThrow();
+                if (charge.uses(PaymentMethod.CREDIT_CARD)) {
+                    return isPaidCard(event, payment)
+                            ? verifyJointCheckout(charge, charge.providerChargeId(), now) : Result.NOT_APPROVED;
+                }
+                return processJoint(event, payment, charge, now);
             }
         }
-        return Result.UNKNOWN_CHARGE;
+        return unresolvedCharge(payment.externalReference());
     }
 
     private Result processCheckoutEvent(AsaasWebhookEvent event, String payloadHash) {
@@ -136,9 +152,93 @@ public class AsaasWebhookService {
         }
         Optional<PaymentCharge> found = charges.findByProviderChargeId(checkout.id());
         if (found.isEmpty()) {
-            return Result.UNKNOWN_CHARGE;
+            return processJointCheckout(event, checkout, now);
         }
         return processCheckout(event, checkout, found.orElseThrow(), now);
+    }
+
+    private Result processJointCheckout(AsaasWebhookEvent event, AsaasWebhookEvent.Checkout checkout, Instant now) {
+        if (jointCharges == null) {
+            return unresolvedCharge(checkout.externalReference());
+        }
+        Optional<JointCharge> found = jointCharges.findByProviderChargeId(checkout.id());
+        if (found.isEmpty()) {
+            return unresolvedCharge(checkout.externalReference());
+        }
+        JointCharge charge = found.orElseThrow();
+        if (charge.released()) {
+            confirmJointConversation(charge, now);
+            enqueueJointPaymentNotices(charge);
+            return Result.ALREADY_RELEASED;
+        }
+        if (!CHECKOUT_PAID.equals(event.event()) || !charge.uses(PaymentMethod.CREDIT_CARD)) {
+            return Result.NOT_APPROVED;
+        }
+        return verifyJointCheckout(charge, checkout.id(), now);
+    }
+
+    private Result verifyJointCheckout(JointCharge charge, String checkoutId, Instant now) {
+        if (charge.released()) {
+            return Result.ALREADY_RELEASED;
+        }
+        if (charge.status() == JointChargeStatus.PAID_ON_SUPERSEDED) {
+            return Result.SUPERSEDED_REVIEW;
+        }
+        if (asaas == null) {
+            return Result.REVIEW_REQUIRED;
+        }
+        List<AsaasProviderPayment> payments = asaas.findCheckoutPayments(checkoutId);
+        if (payments == null || payments.isEmpty()) {
+            return Result.NOT_APPROVED;
+        }
+        if (payments.size() != 1) {
+            return reviewJointCheckout(charge, "AMBIGUOUS_CHECKOUT_PAYMENTS", CHECKOUT_PAID, now);
+        }
+        AsaasProviderPayment payment = payments.getFirst();
+        if (payment.deleted() || !isCapturedCardStatus(payment.providerStatus())) {
+            return Result.NOT_APPROVED;
+        }
+        String status = payment.providerStatus();
+        if (!PaymentMethod.CREDIT_CARD.matchesProviderBillingType(payment.billingType())) {
+            return reviewJointCheckout(charge, "PAYMENT_METHOD_MISMATCH", status, now);
+        }
+        if (payment.checkoutSessionId() != null && !checkoutId.equals(payment.checkoutSessionId())) {
+            return reviewJointCheckout(charge, "CHECKOUT_SESSION_MISMATCH", status, now);
+        }
+        if (!charge.externalReference().equals(payment.externalReference())) {
+            return reviewJointCheckout(charge, "EXTERNAL_REFERENCE_MISMATCH", status, now);
+        }
+        if (!charge.matchesAcceptedAmount(payment.value())) {
+            return reviewJointCheckout(charge, "AMOUNT_MISMATCH", status, now);
+        }
+        if (charge.status() == JointChargeStatus.SUPERSEDED || charge.status() == JointChargeStatus.REVIEW_REQUIRED) {
+            jointCharges.save(charge.markPaidOnSuperseded(payment.value(), status, now));
+            return Result.SUPERSEDED_REVIEW;
+        }
+        if (!charge.awaitingPayment()) {
+            return reviewJointCheckout(charge, "CHARGE_NOT_AWAITING_PAYMENT", status, now);
+        }
+        return releaseJoint(charge, status, now);
+    }
+
+    private Result unresolvedCharge(String externalReference) {
+        if (externalReference == null || externalReference.isBlank()) {
+            return Result.UNKNOWN_CHARGE;
+        }
+        if (charges.findById(externalReference)
+                .filter(charge -> charge.status() == PaymentChargeStatus.PENDING_CREATION).isPresent()
+                || (jointCharges != null && jointCharges.findById(externalReference)
+                .filter(charge -> charge.status() == JointChargeStatus.PENDING_CREATION).isPresent())) {
+            return Result.RETRY_ASSOCIATION;
+        }
+        return Result.UNKNOWN_CHARGE;
+    }
+
+    private Result reviewJointCheckout(JointCharge charge, String reason, String status, Instant now) {
+        if (charge.awaitingPayment()) {
+            jointCharges.save(charge.markReview(reason, status, now));
+        }
+        return Result.REVIEW_REQUIRED;
     }
 
     private Result processCheckout(AsaasWebhookEvent event, AsaasWebhookEvent.Checkout checkout,
@@ -319,6 +419,14 @@ public class AsaasWebhookService {
     }
 
     private Result release(PaymentCharge charge, String providerStatus, Instant now) {
+        if (orders != null && orders.findByConversationId(charge.conversationId())
+                .filter(order -> order.items().size() != 1 || order.items().stream().noneMatch(item ->
+                        item.accepted() && item.contractingUnitId().equals(charge.contractingUnitId())
+                                && item.termsPresentationId().equals(charge.termsPresentationId())))
+                .isPresent()) {
+            charges.save(charge.markReview("ORDER_SCOPE_CHANGED", providerStatus, now));
+            return Result.REVIEW_REQUIRED;
+        }
         if (!charges.markReleased(charge.id(), providerStatus, now)) {
             PaymentCharge latest = charges.findById(charge.id()).orElse(charge);
             return latest.status() == PaymentChargeStatus.RELEASED
@@ -375,7 +483,21 @@ public class AsaasWebhookService {
             return Result.REVIEW_REQUIRED;
         }
 
-        if (!jointCharges.markReleased(charge.id(), payment.status(), now)) {
+        return releaseJoint(charge, payment.status(), now);
+    }
+
+    private Result releaseJoint(JointCharge charge, String status, Instant now) {
+        if (orders != null && orders.findByConversationId(charge.conversationId())
+                .filter(order -> order.items().size() != charge.items().size()
+                        || order.items().stream().anyMatch(item -> !item.accepted()
+                                || charge.itemByContractingUnitId(item.contractingUnitId())
+                                .filter(paid -> paid.termsPresentationId().equals(item.termsPresentationId()))
+                                .isEmpty()))
+                .isPresent()) {
+            jointCharges.save(charge.markReview("ORDER_SCOPE_CHANGED", status, now));
+            return Result.REVIEW_REQUIRED;
+        }
+        if (!jointCharges.markReleased(charge.id(), status, now)) {
             JointCharge latest = jointCharges.findById(charge.id()).orElse(charge);
             return latest.released() ? Result.ALREADY_RELEASED : Result.REVIEW_REQUIRED;
         }
@@ -408,6 +530,14 @@ public class AsaasWebhookService {
         return found;
     }
 
+    private Optional<JointCharge> findJointCharge(AsaasWebhookEvent.Payment payment) {
+        Optional<JointCharge> found = jointCharges.findByProviderChargeId(payment.id());
+        if (found.isEmpty() && payment.checkoutSession() != null && !payment.checkoutSession().isBlank()) {
+            found = jointCharges.findByProviderChargeId(payment.checkoutSession());
+        }
+        return found;
+    }
+
     private Result reconcileDuplicate(AsaasWebhookEvent.Payment payment, Instant now) {
         Optional<PaymentCharge> found = findSingleCharge(payment);
         if (found.isPresent()) {
@@ -421,7 +551,7 @@ public class AsaasWebhookService {
             return Result.DUPLICATE;
         }
         if (jointCharges != null) {
-            Optional<JointCharge> joint = jointCharges.findByProviderChargeId(payment.id());
+            Optional<JointCharge> joint = findJointCharge(payment);
             if (joint.isPresent()) {
                 JointCharge charge = joint.orElseThrow();
                 if (charge.released()) {
@@ -449,7 +579,7 @@ public class AsaasWebhookService {
                                               AsaasWebhookEvent.Checkout checkout, Instant now) {
         Optional<PaymentCharge> found = charges.findByProviderChargeId(checkout.id());
         if (found.isEmpty()) {
-            return Result.UNKNOWN_CHARGE;
+            return processJointCheckout(event, checkout, now);
         }
         PaymentCharge charge = found.orElseThrow();
         if (charge.released()) {
@@ -591,6 +721,7 @@ public class AsaasWebhookService {
         DUPLICATE,
         NOT_APPROVED,
         UNKNOWN_CHARGE,
+        RETRY_ASSOCIATION,
         SUPERSEDED_REVIEW,
         REVIEW_REQUIRED
     }

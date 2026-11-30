@@ -62,4 +62,8 @@ public interface AsaasPaymentGateway {
     default void cancelCharge(String providerChargeId) {
         throw new UnsupportedOperationException("payment cancellation is not supported by this adapter");
     }
+
+    default void cancelCheckout(String checkoutId) {
+        throw new UnsupportedOperationException("checkout cancellation is not supported by this adapter");
+    }
 }

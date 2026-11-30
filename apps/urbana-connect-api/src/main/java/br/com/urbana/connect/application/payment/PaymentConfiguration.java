@@ -1,5 +1,7 @@
 package br.com.urbana.connect.application.payment;
 
+import br.com.urbana.connect.application.security.PrivateLinkCode;
+import org.springframework.core.env.Environment;
 import br.com.urbana.connect.application.notice.OperationalNoticeService;
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
 import br.com.urbana.connect.application.reception.TermsAcceptanceUseCase;
@@ -96,10 +98,10 @@ public class PaymentConfiguration {
                                                String pageBaseUrl,
                                                @Value("${urbana.payments.fiscal-form.ttl:24h}")
                                                String ttl,
-                                               @Value("${urbana.private-links.code-secret:local-mvp-only}")
-                                               String codeSecret) {
+                                                @Value("${urbana.private-links.code-secret:}")
+                                                String codeSecret, Environment environment) {
         return new FiscalFormService(forms, fiscalData, paymentClock, pageBaseUrl,
-                DurationStyle.detectAndParse(ttl), codeSecret);
+                DurationStyle.detectAndParse(ttl), PrivateLinkCode.configuredSecret(codeSecret, environment));
     }
 
     @Bean
@@ -198,12 +200,14 @@ public class PaymentConfiguration {
                                                    CommercialPolicyService policy,
                                                    BriefingReleaseNoticeGateway notices,
                                                    JointChargeGateway jointCharges,
-                                                   AsaasPaymentGateway asaas,
-                                                   ObjectProvider<OperationalNoticeService> operationalNotices,
+                                                    AsaasPaymentGateway asaas,
+                                                    ObjectProvider<ContractingOrderGateway> orders,
+                                                    ObjectProvider<OperationalNoticeService> operationalNotices,
                                                    Clock paymentClock) {
         AsaasWebhookService service = new AsaasWebhookService(events, charges, conversations, policy,
                 notices, paymentClock, jointCharges, asaas);
         operationalNotices.ifAvailable(service::setOperationalNotices);
+        orders.ifAvailable(service::setContractingOrders);
         return service;
     }
 

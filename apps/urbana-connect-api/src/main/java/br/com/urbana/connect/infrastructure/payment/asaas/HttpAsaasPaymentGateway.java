@@ -101,6 +101,26 @@ public final class HttpAsaasPaymentGateway implements AsaasPaymentGateway {
         }
     }
 
+    @Override
+    public void cancelCheckout(String checkoutId) {
+        if (checkoutId == null || checkoutId.isBlank()) {
+            throw new IllegalArgumentException("checkoutId must not be blank");
+        }
+        try {
+            CheckoutResponse response = client.post()
+                    .uri("/v3/checkouts/{id}/cancel", checkoutId)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of())
+                    .retrieve()
+                    .body(CheckoutResponse.class);
+            if (response == null || !checkoutId.equals(response.id()) || !"CANCELED".equals(response.status())) {
+                throw new PaymentProviderUnavailableException("Asaas did not confirm checkout cancellation");
+            }
+        } catch (RestClientException failure) {
+            throw new PaymentProviderUnavailableException("Asaas did not confirm checkout cancellation", failure);
+        }
+    }
+
     /**
      * Official single-payment credit-card Checkout. The request contains only
      * amount, description, callback URLs and the internal reference; the payer

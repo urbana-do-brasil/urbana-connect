@@ -113,7 +113,8 @@ public class PocReceptionConfiguration {
                                                        ObjectProvider<FiscalFormService> fiscalForms,
                                                        ObjectProvider<MinorConsentService> minorConsent,
                                                        ObjectProvider<NoticePreferenceService> noticePreferences,
-                                                       ObjectProvider<OpenOrderService> openOrders,
+                                                        ObjectProvider<OpenOrderService> openOrders,
+                                                        PrivateLinkDelivery privateLinks,
                                                        @Qualifier("notifyingHandoffGateway")
                                                        HumanHandoffNotificationGateway handoffNotifications) {
         StatefulDomainToolService tools = new StatefulDomainToolService(policy, conversations, facts, transcript);
@@ -122,10 +123,18 @@ public class PocReceptionConfiguration {
         fiscalData.ifAvailable(tools::setFiscalDataService);
         fiscalForms.ifAvailable(tools::setFiscalFormService);
         minorConsent.ifAvailable(tools::setMinorConsentService);
+        tools.setPrivateLinkDelivery(privateLinks);
         noticePreferences.ifAvailable(tools::setNoticePreferenceService);
         openOrders.ifAvailable(tools::setOpenOrderService);
         tools.setHumanHandoffNotificationGateway(handoffNotifications);
         return tools;
+    }
+
+    @Bean
+    public PrivateLinkDelivery privateLinkDelivery(ChannelAddressGateway addresses,
+                                                 ReceptionTranscriptGateway transcript,
+                                                 WhatsAppMessageGateway whatsapp) {
+        return new PrivateLinkDelivery(addresses, transcript, whatsapp, Clock.systemUTC());
     }
 
     @Bean("notifyingHandoffGateway")
@@ -258,7 +267,8 @@ public class PocReceptionConfiguration {
             HumanHandoffNotificationGateway handoffNotifications,
             ObjectProvider<AiFundsGate> aiFundsGate,
             ObjectProvider<NoticePreferenceService> noticePreferences,
-            ObjectProvider<BriefingLinkDeliveryService> briefingLinks,
+             ObjectProvider<BriefingLinkDeliveryService> briefingLinks,
+             PrivateLinkDelivery privateLinks,
             @Value("${hermes.poc.delay-threshold:5s}") String delayThreshold) {
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(hermes, conversations, facts, transcript, turns,
                 policy, coordinator, leases, invocations, Clock.systemUTC(), metrics, returningCustomers,
@@ -268,6 +278,7 @@ public class PocReceptionConfiguration {
         aiFundsGate.ifAvailable(orchestrator::setAiFundsGate);
         noticePreferences.ifAvailable(orchestrator::setNoticePreferenceService);
         briefingLinks.ifAvailable(orchestrator::setBriefingLinkDeliveryService);
+        orchestrator.setPrivateLinkDelivery(privateLinks);
         return orchestrator;
     }
 
