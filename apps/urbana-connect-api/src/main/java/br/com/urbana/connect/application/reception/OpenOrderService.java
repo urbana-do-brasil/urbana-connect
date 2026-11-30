@@ -1,5 +1,6 @@
 package br.com.urbana.connect.application.reception;
 
+import br.com.urbana.connect.application.security.ExclusiveOperation;
 import br.com.urbana.connect.application.payment.FiscalDataService;
 import br.com.urbana.connect.application.payment.OrderPaymentResult;
 import br.com.urbana.connect.application.payment.OrderPaymentRouter;
@@ -48,6 +49,7 @@ public final class OpenOrderService {
     private OrderPaymentRouter payments;
     private PixCheckoutService pixCheckout;
     private FiscalDataService fiscalData;
+    private ExclusiveOperation operations = ExclusiveOperation.unguarded();
 
     public OpenOrderService(CommercialPolicyService policy, ContractingOrderGateway orders,
                             ReceptionConversationGateway conversations,
@@ -72,6 +74,10 @@ public final class OpenOrderService {
         this.fiscalData = fiscalData;
     }
 
+    public void setOperations(ExclusiveOperation operations) {
+        this.operations = operations;
+    }
+
     public OrderView get(String contactId) {
         ReceptionConversation conversation = requireConversation(contactId);
         ContractingOrder order = orders.findByConversationId(conversation.id())
@@ -83,6 +89,13 @@ public final class OpenOrderService {
     public OrderView addItem(String contactId, String serviceType, String serviceName,
                              String environmentLabel, String environmentSourceMessageId,
                              String contractingUnitId, Instant now) {
+        return operations.run(ExclusiveOperation.paymentKey(contactId), () -> addItemLocked(contactId, serviceType, serviceName,
+                environmentLabel, environmentSourceMessageId, contractingUnitId, now));
+    }
+
+    private OrderView addItemLocked(String contactId, String serviceType, String serviceName,
+                                    String environmentLabel, String environmentSourceMessageId,
+                                    String contractingUnitId, Instant now) {
         ReceptionConversation conversation = requireConversation(contactId);
         OrderDraft draft = requireOrderForMutation(conversation, now);
         ContractingOrder order = draft.order();
@@ -107,6 +120,13 @@ public final class OpenOrderService {
                                 String serviceName, String environmentLabel,
                                 String environmentSourceMessageId, String contractingUnitId,
                                 Instant now) {
+        return operations.run(ExclusiveOperation.paymentKey(contactId), () -> changeItemLocked(contactId, itemNumber, serviceType,
+                serviceName, environmentLabel, environmentSourceMessageId, contractingUnitId, now));
+    }
+
+    private OrderView changeItemLocked(String contactId, int itemNumber, String serviceType,
+                                      String serviceName, String environmentLabel,
+                                      String environmentSourceMessageId, String contractingUnitId, Instant now) {
         ReceptionConversation conversation = requireConversation(contactId);
         ContractingOrder order = requireOrderForMutation(conversation, now).order();
         if (itemNumber < 1 || itemNumber > order.items().size()) {
@@ -135,6 +155,10 @@ public final class OpenOrderService {
     }
 
     public OrderView removeItem(String contactId, int itemNumber, Instant now) {
+        return operations.run(ExclusiveOperation.paymentKey(contactId), () -> removeItemLocked(contactId, itemNumber, now));
+    }
+
+    private OrderView removeItemLocked(String contactId, int itemNumber, Instant now) {
         ReceptionConversation conversation = requireConversation(contactId);
         ContractingOrder order = requireOrderForMutation(conversation, now).order();
         if (itemNumber < 1 || itemNumber > order.items().size()) {
@@ -148,6 +172,10 @@ public final class OpenOrderService {
     }
 
     public PaymentOutcome preparePayment(String contactId, String method, Instant now) {
+        return operations.run(ExclusiveOperation.paymentKey(contactId), () -> preparePaymentLocked(contactId, method, now));
+    }
+
+    private PaymentOutcome preparePaymentLocked(String contactId, String method, Instant now) {
         ReceptionConversation conversation = requireConversation(contactId);
         ContractingOrder order = requireOrderForMutation(conversation, now).order();
         if (order.empty()) {

@@ -1,5 +1,8 @@
 package br.com.urbana.connect.application.payment;
 
+import br.com.urbana.connect.application.security.ExclusiveOperation;
+import br.com.urbana.connect.domain.payment.port.out.PaymentChargeGateway;
+import br.com.urbana.connect.domain.payment.model.PaymentCharge;
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
 import br.com.urbana.connect.domain.payment.model.FreshAcceptanceRequiredException;
 import br.com.urbana.connect.domain.payment.model.HostedCardCheckoutRequest;
@@ -103,6 +106,17 @@ public class JointChargeService {
         this.orders = orders;
     }
 
+    private ExclusiveOperation operations = ExclusiveOperation.unguarded();
+    private PaymentChargeGateway unitCharges;
+
+    public void setOperations(ExclusiveOperation operations) {
+        this.operations = operations;
+    }
+
+    public void setUnitCharges(PaymentChargeGateway unitCharges) {
+        this.unitCharges = unitCharges;
+    }
+
     public boolean enabled() {
         return properties.getAsaas().isEnabled() && asaas.available();
     }
@@ -130,6 +144,12 @@ public class JointChargeService {
                                             List<String> termsPresentationIds, String method,
                                             Instant now) {
         Objects.requireNonNull(conversation, "conversation");
+        return operations.run(ExclusiveOperation.paymentKey(conversation.contactId()),
+                () -> createOrResumeLocked(conversation, termsPresentationIds, method, now));
+    }
+
+    private JointChargeResult createOrResumeLocked(ReceptionConversation conversation,
+                                                   List<String> termsPresentationIds, String method, Instant now) {
         Objects.requireNonNull(now, "now");
         if (!enabled()) {
             throw new PaymentProviderUnavailableException("Asaas joint checkout is disabled");
@@ -139,6 +159,11 @@ public class JointChargeService {
 
         List<JointChargeItemDraft> drafts = evidenceDrafts(conversation, termsPresentationIds, now);
         requireMinorConsents(conversation.id(), drafts);
+        if (unitCharges != null && unitCharges.findByConversationId(conversation.id()).stream()
+                .anyMatch(charge -> charge.current() && (charge.awaitingPayment()
+                        || charge.released() || charge.requiresHumanReview() || charge.providerChargeId() == null))) {
+            throw new IllegalStateException("a unit charge already exists for this order");
+        }
         BigDecimal total = total(drafts);
         String idempotencyKey = idempotencyKey(conversation.contactId(), drafts, total, paymentMethod);
 
@@ -180,6 +205,9 @@ public class JointChargeService {
         }
 
         String newChargeId = UUID.randomUUID().toString();
+        if (current != null) {
+            closePreviousCharge(current, newChargeId, now);
+        }
         JointCharge pending = JointCharge.pendingCreation(newChargeId, conversation.contactId(),
                 conversation.id(), drafts, tokenHashes, idempotencyKey, paymentMethod, now);
         try {
@@ -207,25 +235,29 @@ public class JointChargeService {
                     "the joint charge could not be created", failure);
         }
 
-        active = charges.save(active);
-        if (current == null) {
+        try {
+            active = charges.save(active);
             active = charges.save(active.makeCurrent(now));
-        } else {
-            try {
-                 ProviderChargeCancellation.cancel(asaas, current.providerChargeId(), current.billingType());
-            } catch (RuntimeException cancellation) {
-                charges.save(current.blockForReview("SUPERSEDED_CHARGE_CANCELLATION_FAILED", now));
-                compensateFailedReplacement(active, now, cancellation);
-                throw new JointChargeCancellationRequiresReviewException(
-                        "the superseded joint charge could not be deactivated", cancellation);
-            }
-            charges.save(current.supersede(newChargeId, now));
-            active = charges.save(active.makeCurrent(now));
+        } catch (RuntimeException replacementFailure) {
+            compensateFailedReplacement(active, now, replacementFailure);
+            throw new JointChargeCancellationRequiresReviewException(
+                    "the joint replacement could not be finalized", replacementFailure);
         }
 
         recordDurableLocators(active, rawTokens, now);
         prepareConversationProjection(active, now);
         return result(active, rawTokens, false);
+    }
+
+    private void closePreviousCharge(JointCharge current, String replacementId, Instant now) {
+        try {
+            ProviderChargeCancellation.cancel(asaas, current.providerChargeId(), current.billingType());
+        } catch (RuntimeException failure) {
+            charges.save(current.blockForReview("SUPERSEDED_CHARGE_CANCELLATION_FAILED", now));
+            throw new JointChargeCancellationRequiresReviewException(
+                    "the superseded joint charge could not be deactivated", failure);
+        }
+        charges.save(current.supersede(replacementId, now));
     }
 
     private String customerId(ReceptionConversation conversation, Instant now) {

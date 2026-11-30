@@ -1,5 +1,6 @@
 package br.com.urbana.connect.application.payment;
 
+import br.com.urbana.connect.infrastructure.persistence.mongodb.MongoExclusiveOperation;
 import br.com.urbana.connect.domain.conversation.port.out.WhatsAppMessageGateway;
 import br.com.urbana.connect.domain.payment.model.AsaasCustomer;
 import br.com.urbana.connect.domain.payment.model.AsaasCustomerRequest;
@@ -146,6 +147,28 @@ class JointChargeIntegrationTest {
         mongoTemplate.remove(new Query(), "reception_conversations");
         clock.set(NOW);
         asaas.reset();
+    }
+
+    @Test
+    void aSecondInstanceCannotStartAnotherOperationForTheSameOrder() {
+        var first = new MongoExclusiveOperation(mongoTemplate);
+        var second = new MongoExclusiveOperation(mongoTemplate);
+        String key = "payment:" + CONTACT_ID;
+
+        assertThatThrownBy(() -> first.run(key, () -> {
+            assertThat(first.run(key, () -> "nested")).isEqualTo("nested");
+            assertThatThrownBy(() -> second.run(key, () -> "concurrent"))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("another operation is in progress");
+            throw new IllegalArgumentException("failed checkout");
+        })).isInstanceOf(IllegalArgumentException.class).hasMessage("failed checkout");
+
+        assertThat(second.run(key, () -> "retry")).isEqualTo("retry");
+
+        mongoTemplate.getCollection("exclusive_operations").insertOne(new org.bson.Document("_id", key)
+                .append("owner", "crashed-holder")
+                .append("acquiredAt", java.util.Date.from(Instant.now().minusSeconds(3600))));
+        assertThat(second.run(key, () -> "takeover")).isEqualTo("takeover");
     }
 
     @Test
@@ -459,9 +482,8 @@ class JointChargeIntegrationTest {
         assertThat(oldInHistory.get("current").asBoolean()).isTrue();
         assertThat(oldInHistory.get("requiresHumanReview").asBoolean()).isTrue();
         assertThat(asaas.canceledProviderIds).doesNotContain(oldProviderId);
-        // The replacement was compensated at the provider and is not current.
-        assertThat(asaas.canceledProviderIds).hasSize(1);
-        assertThat(asaas.requests).hasSize(2);
+        assertThat(asaas.canceledProviderIds).isEmpty();
+        assertThat(asaas.requests).hasSize(1);
         assertThat(jointCharges.findCurrentByContactId(CONTACT_ID).orElseThrow().id())
                 .isEqualTo(oldChargeId);
     }

@@ -486,11 +486,22 @@ class PixBriefingIntegrationTest {
 
     static final class FakeAsaasPaymentGateway implements AsaasPaymentGateway {
         private final List<PixChargeRequest> requests = new ArrayList<>();
+        private final List<String> cancelled = new ArrayList<>();
         private int sequence;
 
         @Override
         public boolean available() {
             return true;
+        }
+
+        @Override
+        public boolean supportsCancellation() {
+            return true;
+        }
+
+        @Override
+        public void cancelCharge(String providerChargeId) {
+            cancelled.add(providerChargeId);
         }
 
         @Override
@@ -510,6 +521,7 @@ class PixBriefingIntegrationTest {
 
         void reset() {
             requests.clear();
+            cancelled.clear();
             sequence = 0;
         }
     }

@@ -590,7 +590,8 @@ class BriefingRetentionIntegrationTest {
             pool.shutdownNow();
         }
 
-        assertThat(statuses).allSatisfy(value -> assertThat(value).isIn(200, 404));
+        // 503 is the fail-closed retry while another disposal holds the unit lock.
+        assertThat(statuses).allSatisfy(value -> assertThat(value).isIn(200, 404, 503));
         assertThat(draftExists(briefingId)).isFalse();
         assertThat(attachmentCount(briefingId)).isZero();
         JsonNode operations = operationsList();

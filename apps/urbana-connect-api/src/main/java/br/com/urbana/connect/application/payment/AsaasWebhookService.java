@@ -189,7 +189,7 @@ public class AsaasWebhookService {
         }
         List<AsaasProviderPayment> payments = asaas.findCheckoutPayments(checkoutId);
         if (payments == null || payments.isEmpty()) {
-            return Result.NOT_APPROVED;
+            return Result.RETRY_VERIFICATION;
         }
         if (payments.size() != 1) {
             return reviewJointCheckout(charge, "AMBIGUOUS_CHECKOUT_PAYMENTS", CHECKOUT_PAID, now);
@@ -289,7 +289,7 @@ public class AsaasWebhookService {
         List<AsaasProviderPayment> payments = asaas.findCheckoutPayments(checkoutId);
         if (payments == null || payments.isEmpty()) {
             charges.save(charge.recordProviderStatus("CHECKOUT_PAID_UNVERIFIED", now));
-            return Result.NOT_APPROVED;
+            return Result.RETRY_VERIFICATION;
         }
         if (payments.size() > 1) {
             charges.save(charge.markReview("AMBIGUOUS_CHECKOUT_PAYMENTS", "CHECKOUT_PAID", now));
@@ -722,6 +722,7 @@ public class AsaasWebhookService {
         NOT_APPROVED,
         UNKNOWN_CHARGE,
         RETRY_ASSOCIATION,
+        RETRY_VERIFICATION,
         SUPERSEDED_REVIEW,
         REVIEW_REQUIRED
     }

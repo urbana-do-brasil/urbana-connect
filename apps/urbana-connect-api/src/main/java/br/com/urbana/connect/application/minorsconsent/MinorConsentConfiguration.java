@@ -1,6 +1,7 @@
 package br.com.urbana.connect.application.minorsconsent;
 
 import br.com.urbana.connect.application.security.PrivateLinkCode;
+import br.com.urbana.connect.application.security.ExclusiveOperation;
 import org.springframework.core.env.Environment;
 import br.com.urbana.connect.domain.briefing.port.out.BriefingRetentionGateway;
 import br.com.urbana.connect.domain.minorsconsent.port.out.MinorConsentAcceptanceGateway;
@@ -61,8 +62,11 @@ public class MinorConsentConfiguration {
                                                    BriefingRetentionGateway retentions,
                                                    MinorConsentTermsCatalog terms,
                                                    MinorConsentProperties properties,
-                                                    Clock clock, Environment environment) {
-        return new MinorConsentService(conversations, requests, acceptances, retentions, terms,
+                                                    Clock clock, Environment environment,
+                                                    ExclusiveOperation operations) {
+        MinorConsentService service = new MinorConsentService(conversations, requests, acceptances, retentions, terms,
                  properties, clock, PrivateLinkCode.configuredSecret(properties.getCodeSecret(), environment));
+        service.setOperations(operations);
+        return service;
     }
 }

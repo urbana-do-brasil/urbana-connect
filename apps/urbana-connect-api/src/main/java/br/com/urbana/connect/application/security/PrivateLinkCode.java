@@ -12,6 +12,7 @@ import java.util.Base64;
 
 /** Deterministic six-digit proof delivered through the conversation, not in the link. */
 public final class PrivateLinkCode {
+    private static final SecureRandom RANDOM = new SecureRandom();
     private static final String EPHEMERAL_LOCAL_SECRET = generateLocalSecret();
 
     private PrivateLinkCode() {
@@ -29,7 +30,7 @@ public final class PrivateLinkCode {
 
     private static String generateLocalSecret() {
         byte[] bytes = new byte[32];
-        new SecureRandom().nextBytes(bytes);
+        RANDOM.nextBytes(bytes);
         return Base64.getEncoder().encodeToString(bytes);
     }
 

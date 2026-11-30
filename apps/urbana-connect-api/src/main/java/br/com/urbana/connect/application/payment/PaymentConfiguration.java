@@ -1,6 +1,8 @@
 package br.com.urbana.connect.application.payment;
 
 import br.com.urbana.connect.application.security.PrivateLinkCode;
+import br.com.urbana.connect.application.security.ExclusiveOperation;
+import br.com.urbana.connect.infrastructure.persistence.mongodb.MongoExclusiveOperation;
 import org.springframework.core.env.Environment;
 import br.com.urbana.connect.application.notice.OperationalNoticeService;
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
@@ -105,6 +107,11 @@ public class PaymentConfiguration {
     }
 
     @Bean
+    public ExclusiveOperation exclusiveOperation(MongoTemplate template) {
+        return new MongoExclusiveOperation(template);
+    }
+
+    @Bean
     public Clock paymentClock() {
         return Clock.systemUTC();
     }
@@ -146,13 +153,17 @@ public class PaymentConfiguration {
                                                  PaymentChargeGateway charges,
                                                  BriefingReleaseNoticeGateway notices,
                                                  AsaasPaymentGateway gateway,
-                                                 FiscalDataService fiscalData,
+                                                  FiscalDataService fiscalData,
+                                                  ExclusiveOperation operations,
+                                                  ObjectProvider<JointChargeGateway> jointCharges,
                                                  ObjectProvider<BriefingLocatorVault> locatorVault,
                                                  Clock paymentClock) {
         PixCheckoutService service = new PixCheckoutService(properties, conversations, termsAcceptance,
                 policy, charges, notices, gateway, paymentClock);
         locatorVault.ifAvailable(service::setBriefingLocatorVault);
         service.setFiscalDataService(fiscalData);
+        service.setOperations(operations);
+        jointCharges.ifAvailable(service::setJointCharges);
         return service;
     }
 
@@ -167,8 +178,10 @@ public class PaymentConfiguration {
                                                  ObjectProvider<BriefingLocatorVault> locatorVault,
                                                  ObjectProvider<MinorConsentGate> minorConsent,
                                                  ObjectProvider<MinorConsentRequestGateway> minorRequests,
-                                                 ObjectProvider<ContractingOrderGateway> orders,
-                                                 Clock paymentClock) {
+                                                  ObjectProvider<ContractingOrderGateway> orders,
+                                                  ExclusiveOperation operations,
+                                                  PaymentChargeGateway unitCharges,
+                                                  Clock paymentClock) {
         JointChargeService service = new JointChargeService(properties, conversations, audits, policy,
                 jointCharges, gateway, paymentClock);
         locatorVault.ifAvailable(service::setBriefingLocatorVault);
@@ -178,6 +191,9 @@ public class PaymentConfiguration {
         if (gate != null && requests != null) {
             service.setMinorConsent(gate, requests);
         }
+        orders.ifAvailable(service::setContractingOrders);
+        service.setOperations(operations);
+        service.setUnitCharges(unitCharges);
         return service;
     }
 

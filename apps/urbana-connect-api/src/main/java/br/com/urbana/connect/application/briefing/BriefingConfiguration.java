@@ -1,6 +1,7 @@
 package br.com.urbana.connect.application.briefing;
 
 import br.com.urbana.connect.domain.minorsconsent.port.out.MinorConsentDisposalGateway;
+import br.com.urbana.connect.application.security.ExclusiveOperation;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.minorsconsent.MongoMinorConsentDisposalGateway;
 import br.com.urbana.connect.application.notice.OperationalNoticeService;
 import br.com.urbana.connect.application.payment.BriefingPageService;
@@ -132,8 +133,8 @@ public class BriefingConfiguration {
     }
 
     @Bean
-    public MinorConsentDisposalGateway minorConsentDisposalGateway(MongoTemplate template) {
-        return new MongoMinorConsentDisposalGateway(template);
+    public MinorConsentDisposalGateway minorConsentDisposalGateway(MongoTemplate template, ExclusiveOperation operations) {
+        return new MongoMinorConsentDisposalGateway(template, operations);
     }
 
     @Bean

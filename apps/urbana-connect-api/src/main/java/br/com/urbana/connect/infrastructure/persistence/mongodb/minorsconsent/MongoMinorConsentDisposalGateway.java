@@ -1,6 +1,7 @@
 package br.com.urbana.connect.infrastructure.persistence.mongodb.minorsconsent;
 
 import br.com.urbana.connect.domain.minorsconsent.port.out.MinorConsentDisposalGateway;
+import br.com.urbana.connect.application.security.ExclusiveOperation;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
@@ -9,13 +10,22 @@ import org.springframework.data.mongodb.core.query.Update;
 public final class MongoMinorConsentDisposalGateway implements MinorConsentDisposalGateway {
     private static final String EVIDENCE_COLLECTION = "minor_consent_acceptance_evidence";
     private final MongoTemplate mongo;
+    private final ExclusiveOperation operations;
 
-    public MongoMinorConsentDisposalGateway(MongoTemplate mongo) {
+    public MongoMinorConsentDisposalGateway(MongoTemplate mongo, ExclusiveOperation operations) {
         this.mongo = mongo;
+        this.operations = operations;
     }
 
     @Override
     public void disposeForUnit(String contractingUnitId) {
+        operations.run(ExclusiveOperation.minorConsentKey(contractingUnitId), () -> {
+            disposeLocked(contractingUnitId);
+            return null;
+        });
+    }
+
+    private void disposeLocked(String contractingUnitId) {
         // The acceptance transaction also writes the request. Removing it
         // first prevents an in-flight acceptance from committing after disposal.
         mongo.remove(forUnit(contractingUnitId), MinorConsentRequestDocument.class);

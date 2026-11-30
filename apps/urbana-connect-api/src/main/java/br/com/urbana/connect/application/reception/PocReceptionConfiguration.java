@@ -1,5 +1,6 @@
 package br.com.urbana.connect.application.reception;
 
+import br.com.urbana.connect.application.security.ExclusiveOperation;
 import br.com.urbana.connect.application.operator.NotifyingHumanHandoffGateway;
 import br.com.urbana.connect.application.operator.OperatorEmailGateway;
 import br.com.urbana.connect.application.funds.AiFundsGate;
@@ -93,12 +94,14 @@ public class PocReceptionConfiguration {
                                              CustomerFactGateway facts,
                                              ObjectProvider<OrderPaymentRouter> payments,
                                              ObjectProvider<PixCheckoutService> pixCheckout,
-                                             ObjectProvider<FiscalDataService> fiscalData) {
+                                             ObjectProvider<FiscalDataService> fiscalData,
+                                             ObjectProvider<ExclusiveOperation> operations) {
         OpenOrderService service = new OpenOrderService(policy, orders, conversations, audits,
                 facts, Clock.systemUTC());
         payments.ifAvailable(service::setPaymentRouter);
         pixCheckout.ifAvailable(service::setPixCheckoutService);
         fiscalData.ifAvailable(service::setFiscalDataService);
+        operations.ifAvailable(service::setOperations);
         return service;
     }
 

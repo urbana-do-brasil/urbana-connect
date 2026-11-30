@@ -1,5 +1,6 @@
 package br.com.urbana.connect.application.minorsconsent;
 
+import br.com.urbana.connect.application.security.ExclusiveOperation;
 import br.com.urbana.connect.application.security.PrivateLinkCode;
 import br.com.urbana.connect.domain.briefing.port.out.BriefingRetentionGateway;
 import br.com.urbana.connect.domain.minorsconsent.model.Cpf;
@@ -13,7 +14,6 @@ import br.com.urbana.connect.domain.minorsconsent.port.out.MinorConsentRequestGa
 import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.security.SecureRandom;
 import java.time.Clock;
@@ -41,6 +41,11 @@ public class MinorConsentService {
     private final MinorConsentProperties properties;
     private final Clock clock;
     private final String codeSecret;
+    private ExclusiveOperation operations = ExclusiveOperation.unguarded();
+
+    public void setOperations(ExclusiveOperation operations) {
+        this.operations = operations;
+    }
 
     public MinorConsentService(ReceptionConversationGateway conversations,
                                MinorConsentRequestGateway requests,
@@ -74,6 +79,10 @@ public class MinorConsentService {
                 .filter(found -> conversationId.equals(found.id()))
                 .orElseThrow(MinorConsentException::notFound);
         String unitId = requireConversationContext(conversation);
+        return operations.run(ExclusiveOperation.minorConsentKey(unitId), () -> openForUnit(conversation, unitId, orderRevision));
+    }
+
+    private OpenResult openForUnit(ReceptionConversation conversation, String unitId, long orderRevision) {
         ensureNotPurged(unitId);
 
         Instant now = clock.instant();
@@ -89,7 +98,7 @@ public class MinorConsentService {
             request = reissue(existing.orElseThrow(), tokenHash, current, now, expiresAt);
         } else {
             MinorConsentRequest created = MinorConsentRequest.open(UUID.randomUUID().toString(),
-                    tokenHash, conversation.id(), contactId, unitId, conversation.selectedService(),
+                    tokenHash, conversation.id(), conversation.contactId(), unitId, conversation.selectedService(),
                     conversation.environmentLabel(), orderRevision, current, now, expiresAt);
             try {
                 request = requests.create(created);
@@ -123,11 +132,11 @@ public class MinorConsentService {
     }
 
     /**
-     * Records the separate acceptance in one transaction. A repeated submission
-     * for the same link returns the existing evidence; a different revision or
-     * an outdated term fails closed.
+     * Records the separate acceptance under the unit's exclusive lock, so the
+     * evidence cannot land after the private consent records were removed. A
+     * repeated submission for the same link returns the existing evidence; a
+     * different revision or an outdated term fails closed.
      */
-    @Transactional
     public MinorConsentAcceptance accept(String token, AcceptanceCommand command) {
         Objects.requireNonNull(command, "command");
         if (!PrivateLinkCode.verify(codeSecret, token, command.verificationCode())) {
@@ -136,6 +145,11 @@ public class MinorConsentService {
         if (!command.declarationAccepted()) {
             throw MinorConsentException.invalid("a declaração de ciência e concordância é obrigatória");
         }
+        String unitId = requireRequest(token).contractingUnitId();
+        return operations.run(ExclusiveOperation.minorConsentKey(unitId), () -> acceptLocked(token, command));
+    }
+
+    private MinorConsentAcceptance acceptLocked(String token, AcceptanceCommand command) {
         MinorConsentRequest request = requireRequest(token);
         ensureNotPurged(request.contractingUnitId());
         Instant now = clock.instant();

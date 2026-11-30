@@ -1,5 +1,7 @@
 package br.com.urbana.connect.application.payment;
 
+import br.com.urbana.connect.application.security.ExclusiveOperation;
+import br.com.urbana.connect.domain.payment.port.out.JointChargeGateway;
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
 import br.com.urbana.connect.application.reception.TermsAcceptanceUseCase;
 import br.com.urbana.connect.domain.payment.model.AsaasHostedCheckout;
@@ -88,18 +90,36 @@ public class PixCheckoutService {
         return properties.getAsaas().isEnabled() && gateway.available();
     }
 
+    private ExclusiveOperation operations = ExclusiveOperation.unguarded();
+    private JointChargeGateway jointCharges;
+
+    public void setOperations(ExclusiveOperation operations) {
+        this.operations = operations;
+    }
+
+    public void setJointCharges(JointChargeGateway jointCharges) {
+        this.jointCharges = jointCharges;
+    }
+
     public PixCheckoutResult createOrResumeForContact(String contactId) {
         return createOrResumeForContact(contactId, PaymentMethod.PIX.providerBillingType());
     }
 
     public PixCheckoutResult createOrResumeForContact(String contactId, String method) {
-        ReceptionConversation conversation = conversations.findByContactId(contactId)
-                .orElseThrow(() -> new IllegalArgumentException("conversation does not exist"));
-        return createOrResume(conversation, method, clock.instant());
+        return operations.run(ExclusiveOperation.paymentKey(contactId), () -> {
+            ReceptionConversation conversation = conversations.findByContactId(contactId)
+                    .orElseThrow(() -> new IllegalArgumentException("conversation does not exist"));
+            return createOrResumeLocked(conversation, method, clock.instant());
+        });
     }
 
     public PixCheckoutResult createOrResume(ReceptionConversation conversation, String method, Instant now) {
         Objects.requireNonNull(conversation, "conversation");
+        return operations.run(ExclusiveOperation.paymentKey(conversation.contactId()),
+                () -> createOrResumeLocked(conversation, method, now));
+    }
+
+    private PixCheckoutResult createOrResumeLocked(ReceptionConversation conversation, String method, Instant now) {
         Objects.requireNonNull(now, "now");
         if (!enabled()) {
             throw new PaymentProviderUnavailableException("Asaas unit checkout is disabled");
@@ -108,6 +128,12 @@ public class PixCheckoutService {
         requireConfigured(properties.getAsaas().getApiKey(), "apiKey");
 
         CurrentTerms terms = requireCurrentTerms(conversation);
+        if (fiscalData != null) {
+            fiscalData.requireReady(conversation);
+        }
+        if (jointCharges != null && jointCharges.findCurrentByContactId(conversation.contactId()).isPresent()) {
+            throw new IllegalStateException("a joint charge already exists for this contact");
+        }
         CommercialPolicyService.ServiceFixture service = policy.service(conversation.selectedService());
         BigDecimal amount = service.price();
         if (amount == null || amount.signum() <= 0) {
@@ -136,12 +162,19 @@ public class PixCheckoutService {
             throw new IllegalStateException("briefing is already released for this contracting unit");
         }
         String customerId = customerId(conversation, now);
+        if (replacing) {
+            if (!current.awaitingPayment() || !gateway.supportsCancellation()) {
+                throw new IllegalStateException("the existing unit charge cannot be safely replaced");
+            }
+            ProviderChargeCancellation.cancel(gateway, current.providerChargeId(), current.billingType());
+            charges.save(current.supersede(newChargeId, now));
+        }
 
         String rawToken = newBriefingToken();
         PaymentCharge pending = PaymentCharge.pendingCreation(newChargeId,
                 conversation.id(), conversation.contactId(), conversation.contractingUnitId(),
                 conversation.selectedService(), terms.presentationId(), terms.resource(), amount,
-                paymentMethod.providerBillingType(), sha256(rawToken), idempotencyKey, !replacing, now);
+                paymentMethod.providerBillingType(), sha256(rawToken), idempotencyKey, true, now);
         try {
             pending = charges.create(pending);
         } catch (DuplicateKeyException race) {
@@ -166,10 +199,6 @@ public class PixCheckoutService {
                     "the payment charge could not be created", failure);
         }
 
-        if (replacing) {
-            charges.save(current.supersede(newChargeId, now));
-            active = charges.save(active.makeCurrent(now));
-        }
         recordDurableLocator(active, rawToken, now);
         ReceptionConversation prepared = policy.prepareProviderPayment(conversation, now);
         if (prepared != conversation) {

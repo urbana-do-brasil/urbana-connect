@@ -75,7 +75,7 @@ public class OrderPaymentRouter {
         if (!payable.isEmpty() && !asaas.supportsCancellation()) {
             throw new PaymentProviderUnavailableException("the payment provider cannot deactivate the previous unit charge");
         }
-        cancelJointForSingle(joint, null, now);
+        closeJoint(joint, now);
         for (PaymentCharge charge : payable) {
             closeUnitForMethodSwitch(charge, now);
         }
@@ -109,6 +109,8 @@ public class OrderPaymentRouter {
             throw new IllegalStateException("briefing is already released for this order");
         }
 
+        closeJoint(currentJoint, now);
+        closeOtherUnits(order.conversationId(), item.contractingUnitId(), now);
         ReceptionConversation projection = projectUnit(conversation, item, now);
         PaymentCharge methodSwitchPrevious = null;
         if (currentUnit != null && !currentUnit.uses(method)) {
@@ -116,19 +118,9 @@ public class OrderPaymentRouter {
         }
         PixCheckoutResult result = pixCheckout.createOrResume(projection,
                 method.providerBillingType(), now);
-        PaymentCharge replacement = charges.findByProviderChargeId(result.providerChargeId())
-                .orElse(null);
-        PaymentCharge previous = currentUnit == null ? null
-                : charges.findById(currentUnit.id()).orElse(currentUnit);
-
         if (methodSwitchPrevious != null) {
             charges.save(methodSwitchPrevious.supersede(result.chargeId(), now));
-        } else if (previous != null && !previous.id().equals(result.chargeId())) {
-            closeSupersededUnit(previous, replacement, now);
         }
-        cancelJointForSingle(currentJoint, replacement, now);
-        cancelOtherUnitCharges(order.conversationId(), item.contractingUnitId(), result.chargeId(),
-                replacement, now);
         return singleResult(result, order, item, now);
     }
 
@@ -141,10 +133,9 @@ public class OrderPaymentRouter {
         List<String> presentationIds = order.items().stream()
                 .map(ContractingOrderItem::termsPresentationId)
                 .toList();
+        closeOtherUnits(order.conversationId(), null, now);
         JointChargeResult result = jointChargesService.createOrResume(conversation, presentationIds,
                 method.providerBillingType(), now);
-        JointCharge replacement = jointCharges.findById(result.chargeId()).orElse(null);
-        cancelUnitChargesForJoint(order.conversationId(), result.chargeId(), replacement, now);
         return jointResult(result, order, method.providerBillingType());
     }
 
@@ -198,36 +189,7 @@ public class OrderPaymentRouter {
         return charges.save(previous.supersede(previous.id(), now));
     }
 
-    private void closeSupersededUnit(PaymentCharge previous, PaymentCharge replacement, Instant now) {
-        if (previous.status() == PaymentChargeStatus.SUPERSEDED) {
-            try {
-                ProviderChargeCancellation.cancel(asaas, previous.providerChargeId(), previous.billingType());
-            } catch (RuntimeException failure) {
-                charges.save(previous.markReview("SUPERSEDED_CHARGE_CANCELLATION_FAILED",
-                        previous.providerStatus(), now));
-                compensateUnit(replacement, failure, now);
-                throw new JointChargeCancellationRequiresReviewException(
-                        "the superseded unit charge could not be deactivated", failure);
-            }
-            return;
-        }
-        if (previous.status() != PaymentChargeStatus.AWAITING_PAYMENT) {
-            throw new IllegalStateException(
-                    "the previous unit charge requires human review before a new charge");
-        }
-        try {
-            ProviderChargeCancellation.cancel(asaas, previous.providerChargeId(), previous.billingType());
-            charges.save(previous.supersede(replacement == null ? previous.id() : replacement.id(), now));
-        } catch (RuntimeException failure) {
-            charges.save(previous.markReview("SUPERSEDED_CHARGE_CANCELLATION_FAILED",
-                    previous.providerStatus(), now));
-            compensateUnit(replacement, failure, now);
-            throw new JointChargeCancellationRequiresReviewException(
-                    "the superseded unit charge could not be deactivated", failure);
-        }
-    }
-
-    private void cancelJointForSingle(JointCharge previous, PaymentCharge replacement, Instant now) {
+    private void closeJoint(JointCharge previous, Instant now) {
         if (previous == null) {
             return;
         }
@@ -236,130 +198,34 @@ public class OrderPaymentRouter {
         } catch (RuntimeException failure) {
             jointCharges.save(previous.markReview("SUPERSEDED_CHARGE_CANCELLATION_FAILED",
                     previous.providerStatus(), now));
-            compensateUnit(replacement, failure, now);
             throw new JointChargeCancellationRequiresReviewException(
                     "the superseded joint charge could not be deactivated", failure);
         }
-        jointCharges.save(previous.supersede(replacement == null ? previous.id() : replacement.id(), now));
+        jointCharges.save(previous.supersede(previous.id(), now));
     }
 
-    private void cancelOtherUnitCharges(String conversationId, String keptUnitId, String keptChargeId,
-                                        PaymentCharge replacement, Instant now) {
+    private void closeOtherUnits(String conversationId, String keptUnitId, Instant now) {
         List<PaymentCharge> previous = new ArrayList<>();
         for (PaymentCharge charge : charges.findByConversationId(conversationId)) {
-            if (!charge.current() || charge.id().equals(keptChargeId)
-                    || Objects.equals(charge.contractingUnitId(), keptUnitId)) {
+            if (!charge.current() || Objects.equals(charge.contractingUnitId(), keptUnitId)) {
                 continue;
             }
             if (charge.status() == PaymentChargeStatus.RELEASED) {
                 throw new IllegalStateException("briefing is already released for this order");
             }
-            if (charge.status() == PaymentChargeStatus.PENDING_CREATION) {
-                throw new IllegalStateException("a previous unit charge is still being created");
-            }
-            if (charge.status() == PaymentChargeStatus.AWAITING_PAYMENT) {
-                previous.add(charge);
-            }
-        }
-        cancelUnitList(previous, keptChargeId, replacement, now);
-    }
-
-    private void cancelUnitChargesForJoint(String conversationId, String keptChargeId,
-                                           JointCharge replacement, Instant now) {
-        List<PaymentCharge> previous = new ArrayList<>();
-        for (PaymentCharge charge : charges.findByConversationId(conversationId)) {
-            if (!charge.current() || charge.id().equals(keptChargeId)) {
-                continue;
-            }
-            if (charge.status() == PaymentChargeStatus.RELEASED) {
-                throw new IllegalStateException("briefing is already released for this order");
-            }
-            if (charge.status() == PaymentChargeStatus.PENDING_CREATION) {
-                throw new IllegalStateException("a previous unit charge is still being created");
+            if (charge.status() == PaymentChargeStatus.PENDING_CREATION || charge.requiresHumanReview()) {
+                throw new IllegalStateException("a previous unit charge must be resolved before continuing");
             }
             if (charge.status() == PaymentChargeStatus.AWAITING_PAYMENT) {
                 previous.add(charge);
             }
         }
         if (!previous.isEmpty() && !asaas.supportsCancellation()) {
-            compensateJoint(replacement, new PaymentProviderUnavailableException(
-                    "the payment provider cannot deactivate the previous unit charge"), now);
             throw new PaymentProviderUnavailableException(
                     "the payment provider cannot replace the previous unit charge");
         }
-        for (int index = 0; index < previous.size(); index++) {
-            PaymentCharge charge = previous.get(index);
-            try {
-                ProviderChargeCancellation.cancel(asaas, charge.providerChargeId(), charge.billingType());
-                charges.save(charge.supersede(keptChargeId, now));
-            } catch (RuntimeException failure) {
-                charges.save(charge.markReview("ORDER_COMPOSITION_CHANGE_CANCELLATION_FAILED",
-                        charge.providerStatus(), now));
-                for (int remaining = index + 1; remaining < previous.size(); remaining++) {
-                    PaymentCharge blocked = previous.get(remaining);
-                    charges.save(blocked.markReview("ORDER_COMPOSITION_CHANGE_CANCELLATION_FAILED",
-                            blocked.providerStatus(), now));
-                }
-                compensateJoint(replacement, failure, now);
-                throw new JointChargeCancellationRequiresReviewException(
-                        "a previous unit charge could not be deactivated", failure);
-            }
-        }
-    }
-
-    private void cancelUnitList(List<PaymentCharge> previous, String keptChargeId,
-                                PaymentCharge replacement, Instant now) {
-        if (!previous.isEmpty() && !asaas.supportsCancellation()) {
-            compensateUnit(replacement, new PaymentProviderUnavailableException(
-                    "the payment provider cannot deactivate the previous unit charge"), now);
-            throw new PaymentProviderUnavailableException(
-                    "the payment provider cannot replace the previous unit charge");
-        }
-        for (int index = 0; index < previous.size(); index++) {
-            PaymentCharge charge = previous.get(index);
-            try {
-                ProviderChargeCancellation.cancel(asaas, charge.providerChargeId(), charge.billingType());
-                charges.save(charge.supersede(keptChargeId, now));
-            } catch (RuntimeException failure) {
-                charges.save(charge.markReview("ORDER_COMPOSITION_CHANGE_CANCELLATION_FAILED",
-                        charge.providerStatus(), now));
-                for (int remaining = index + 1; remaining < previous.size(); remaining++) {
-                    PaymentCharge blocked = previous.get(remaining);
-                    charges.save(blocked.markReview("ORDER_COMPOSITION_CHANGE_CANCELLATION_FAILED",
-                            blocked.providerStatus(), now));
-                }
-                compensateUnit(replacement, failure, now);
-                throw new JointChargeCancellationRequiresReviewException(
-                        "a previous unit charge could not be deactivated", failure);
-            }
-        }
-    }
-
-    private void compensateUnit(PaymentCharge replacement, RuntimeException cause, Instant now) {
-        if (replacement == null || replacement.providerChargeId() == null) {
-            return;
-        }
-        try {
-            ProviderChargeCancellation.cancel(asaas, replacement.providerChargeId(), replacement.billingType());
-            charges.save(replacement.abandon("ORDER_REPLACEMENT_CHARGE_CANCELLED", now));
-        } catch (RuntimeException compensationFailure) {
-            cause.addSuppressed(compensationFailure);
-            charges.save(replacement.markReview("ORDER_REPLACEMENT_CHARGE_REQUIRES_REVIEW",
-                    replacement.providerStatus(), now));
-        }
-    }
-
-    private void compensateJoint(JointCharge replacement, RuntimeException cause, Instant now) {
-        if (replacement == null || replacement.providerChargeId() == null) {
-            return;
-        }
-        try {
-            ProviderChargeCancellation.cancel(asaas, replacement.providerChargeId(), replacement.billingType());
-            jointCharges.save(replacement.abandon("ORDER_REPLACEMENT_JOINT_CANCELLED", now));
-        } catch (RuntimeException compensationFailure) {
-            cause.addSuppressed(compensationFailure);
-            jointCharges.save(replacement.markReview("ORDER_REPLACEMENT_JOINT_REQUIRES_REVIEW",
-                    replacement.providerStatus(), now));
+        for (PaymentCharge charge : previous) {
+            closeUnitForMethodSwitch(charge, now);
         }
     }
 

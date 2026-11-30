@@ -178,7 +178,7 @@ class AsaasWebhookServiceTest {
     }
 
     @Test
-    void aCheckoutPaidWithoutAnyLinkedPaymentIsNotApproved() {
+    void aCheckoutPaidWithoutAnyLinkedPaymentRequestsRedelivery() {
         PaymentEventGateway events = firstDelivery();
         PaymentChargeGateway charges = mock(PaymentChargeGateway.class);
         when(charges.findByProviderChargeId("checkout-1")).thenReturn(Optional.of(cardCharge()));
@@ -188,7 +188,7 @@ class AsaasWebhookServiceTest {
 
         assertThat(service(charges, events, null, asaas)
                 .process(checkoutEvent("CHECKOUT_PAID"), "payload-hash"))
-                .isEqualTo(AsaasWebhookService.Result.NOT_APPROVED);
+                .isEqualTo(AsaasWebhookService.Result.RETRY_VERIFICATION);
     }
 
     @Test
@@ -268,11 +268,15 @@ class AsaasWebhookServiceTest {
         when(jointCharges.findByProviderChargeId("checkout-1")).thenReturn(Optional.of(charge));
         when(jointCharges.markReleased(charge.id(), "CONFIRMED", NOW)).thenReturn(true);
         AsaasPaymentGateway asaas = mock(AsaasPaymentGateway.class);
-        when(asaas.findCheckoutPayments("checkout-1")).thenReturn(List.of(
-                jointCardPayment("400.00")));
+        when(asaas.findCheckoutPayments("checkout-1")).thenReturn(List.of(),
+                List.of(jointCardPayment("400.00")));
+        PaymentEventGateway events = firstDelivery();
+        when(events.recordIfAbsent(any(PaymentEventRecord.class))).thenReturn(true, false);
+        var webhook = service(mock(PaymentChargeGateway.class), events, jointCharges, asaas);
 
-        assertThat(service(mock(PaymentChargeGateway.class), firstDelivery(), jointCharges, asaas)
-                .process(checkoutEvent("CHECKOUT_PAID"), "payload-hash"))
+        assertThat(webhook.process(checkoutEvent("CHECKOUT_PAID"), "payload-hash"))
+                .isEqualTo(AsaasWebhookService.Result.RETRY_VERIFICATION);
+        assertThat(webhook.process(checkoutEvent("CHECKOUT_PAID"), "payload-hash"))
                 .isEqualTo(AsaasWebhookService.Result.RELEASED);
         verify(jointCharges).markReleased(charge.id(), "CONFIRMED", NOW);
     }
