@@ -23,12 +23,11 @@ import br.com.urbana.connect.domain.reception.model.ReceptionMode;
 import br.com.urbana.connect.domain.reception.model.TermsConsentAudit;
 import br.com.urbana.connect.domain.reception.model.TermsStatus;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
-import org.springframework.dao.DuplicateKeyException;
+import br.com.urbana.connect.domain.reception.port.out.ContractingOrderGateway;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
@@ -37,6 +36,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Base64;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -92,6 +92,7 @@ public class PixCheckoutService {
 
     private ExclusiveOperation operations = ExclusiveOperation.unguarded();
     private JointChargeGateway jointCharges;
+    private ContractingOrderGateway orders;
 
     public void setOperations(ExclusiveOperation operations) {
         this.operations = operations;
@@ -99,6 +100,10 @@ public class PixCheckoutService {
 
     public void setJointCharges(JointChargeGateway jointCharges) {
         this.jointCharges = jointCharges;
+    }
+
+    public void setContractingOrders(ContractingOrderGateway orders) {
+        this.orders = orders;
     }
 
     public PixCheckoutResult createOrResumeForContact(String contactId) {
@@ -115,8 +120,18 @@ public class PixCheckoutService {
 
     public PixCheckoutResult createOrResume(ReceptionConversation conversation, String method, Instant now) {
         Objects.requireNonNull(conversation, "conversation");
-        return operations.run(ExclusiveOperation.paymentKey(conversation.contactId()),
-                () -> createOrResumeLocked(conversation, method, now));
+        if (!enabled()) {
+            throw new PaymentProviderUnavailableException("Asaas unit checkout is disabled");
+        }
+        return operations.run(ExclusiveOperation.paymentKey(conversation.contactId()), () -> {
+            ReceptionConversation current = conversations.findByContactId(conversation.contactId())
+                    .filter(found -> found.id().equals(conversation.id()))
+                    .filter(found -> Objects.equals(found.contractingUnitId(), conversation.contractingUnitId()))
+                    .filter(found -> Objects.equals(found.selectedService(), conversation.selectedService()))
+                    .filter(found -> Objects.equals(found.activeTermsConsentId(), conversation.activeTermsConsentId()))
+                    .orElseThrow(() -> new TermsNotAcceptedException("the contracting scope changed before checkout"));
+            return createOrResumeLocked(current, method, now);
+        });
     }
 
     private PixCheckoutResult createOrResumeLocked(ReceptionConversation conversation, String method, Instant now) {
@@ -128,16 +143,24 @@ public class PixCheckoutService {
         requireConfigured(properties.getAsaas().getApiKey(), "apiKey");
 
         CurrentTerms terms = requireCurrentTerms(conversation);
+        CommercialPolicyService.ServiceFixture service = policy.service(conversation.selectedService());
+        BigDecimal amount = service.price();
+        if (amount == null || amount.signum() <= 0) {
+            throw new IllegalStateException("approved service price is not configured");
+        }
+        requireCurrentOrder(conversation, terms, amount);
+        var unitHistory = charges.findByConversationId(conversation.id());
+        CheckoutReconciliation.requireResolved(unitHistory, jointCharges == null
+                ? List.of() : jointCharges.findByContactId(conversation.contactId()));
+        if (unitHistory.stream().anyMatch(charge -> charge.current()
+                && !charge.contractingUnitId().equals(conversation.contractingUnitId()))) {
+            throw new IllegalStateException("another unit already has a charge for this order");
+        }
         if (fiscalData != null) {
             fiscalData.requireReady(conversation);
         }
         if (jointCharges != null && jointCharges.findCurrentByContactId(conversation.contactId()).isPresent()) {
             throw new IllegalStateException("a joint charge already exists for this contact");
-        }
-        CommercialPolicyService.ServiceFixture service = policy.service(conversation.selectedService());
-        BigDecimal amount = service.price();
-        if (amount == null || amount.signum() <= 0) {
-            throw new IllegalStateException("approved service price is not configured");
         }
 
         PaymentCharge current = charges.findCurrentByContractingUnitId(conversation.contractingUnitId())
@@ -147,13 +170,10 @@ public class PixCheckoutService {
                 throw new IllegalStateException(
                         "a charge for another payment method already exists for this contracting unit");
             }
+            if (current.awaitingPayment()) {
+                prepareConversationProjection(conversation, current.id(), now);
+            }
             return existing(current);
-        }
-
-        String idempotencyKey = idempotencyKey(conversation, terms, amount, paymentMethod);
-        PaymentCharge byKey = charges.findByIdempotencyKey(idempotencyKey).orElse(null);
-        if (byKey != null) {
-            return existing(byKey);
         }
 
         String newChargeId = UUID.randomUUID().toString();
@@ -171,24 +191,17 @@ public class PixCheckoutService {
         }
 
         String rawToken = newBriefingToken();
-        PaymentCharge pending = PaymentCharge.pendingCreation(newChargeId,
+        PaymentCharge pending = charges.create(PaymentCharge.pendingCreation(newChargeId,
                 conversation.id(), conversation.contactId(), conversation.contractingUnitId(),
                 conversation.selectedService(), terms.presentationId(), terms.resource(), amount,
-                paymentMethod.providerBillingType(), sha256(rawToken), idempotencyKey, true, now);
-        try {
-            pending = charges.create(pending);
-        } catch (DuplicateKeyException race) {
-            return existing(charges.findByIdempotencyKey(idempotencyKey)
-                    .orElseThrow(() -> race));
-        }
+                paymentMethod.providerBillingType(), sha256(rawToken), "asaas-unit:" + newChargeId, true, now));
 
-        PaymentCharge active;
+        PaymentCharge staged;
         try {
-            active = switch (paymentMethod) {
-                case PIX -> charges.save(pending.activate(pixCharge(customerId, amount, conversation,
-                        pending.id()), now));
-                case CREDIT_CARD -> charges.save(pending.activate(hostedCardCheckout(customerId, amount,
-                        service, conversation, pending.id()), now));
+            staged = switch (paymentMethod) {
+                case PIX -> pending.stageActivation(pixCharge(customerId, amount, conversation, pending.id()), now);
+                case CREDIT_CARD -> pending.stageActivation(hostedCardCheckout(customerId, amount,
+                        service, conversation, pending.id()), now);
             };
         } catch (RuntimeException failure) {
             charges.save(pending.failCreation("PROVIDER_CREATION_FAILED", now));
@@ -199,12 +212,68 @@ public class PixCheckoutService {
                     "the payment charge could not be created", failure);
         }
 
-        recordDurableLocator(active, rawToken, now);
-        ReceptionConversation prepared = policy.prepareProviderPayment(conversation, now);
-        if (prepared != conversation) {
-            conversations.save(prepared);
+        try {
+            staged = charges.save(staged);
+        } catch (RuntimeException failure) {
+            compensateActivation(staged, now, failure);
+            throw new PaymentProviderUnavailableException("the unit charge could not be finalized", failure);
         }
+
+        recordDurableLocator(staged, rawToken, now);
+        // Publication is the commit point. An ambiguous acknowledgement here must
+        // never trigger cancellation: the committed charge is safe to resume.
+        PaymentCharge active;
+        try {
+            active = charges.save(staged.publishActivation(now));
+        } catch (RuntimeException failure) {
+            throw new PaymentProviderUnavailableException("unit checkout publication could not be confirmed", failure);
+        }
+        prepareConversationProjection(conversation, active.id(), now);
         return result(active, rawToken, false);
+    }
+
+    private void prepareConversationProjection(ReceptionConversation conversation, String chargeId, Instant now) {
+        try {
+            ReceptionConversation prepared = policy.prepareProviderPayment(conversation, now);
+            if (prepared != conversation) {
+                conversations.saveExpected(prepared, conversation.version());
+            }
+        } catch (IllegalStateException stale) {
+            LOGGER.debug("unit_checkout_projection_already_changed charge={}", chargeId);
+        }
+    }
+
+    private void requireCurrentOrder(ReceptionConversation conversation, CurrentTerms terms, BigDecimal amount) {
+        if (orders != null && orders.findByConversationId(conversation.id())
+                .filter(order -> order.items().size() != 1 || order.items().stream().noneMatch(item ->
+                        item.accepted() && item.contractingUnitId().equals(conversation.contractingUnitId())
+                                && item.serviceType().equals(conversation.selectedService())
+                                && item.environmentLabel().equals(conversation.environmentLabel())
+                                && item.environmentSourceMessageId().equals(conversation.environmentSourceMessageId())
+                                && item.amount().compareTo(amount) == 0
+                                && item.termsPresentationId().equals(terms.presentationId())
+                                && item.termsResource().equals(terms.resource())))
+                .isPresent()) {
+            throw new TermsNotAcceptedException("the charge requires the current accepted order item");
+        }
+    }
+
+    private void compensateActivation(PaymentCharge staged, Instant now, RuntimeException failure) {
+        try {
+            PaymentCharge stored = charges.findById(staged.id()).orElseThrow();
+            if (stored.status() != PaymentChargeStatus.PENDING_CREATION) {
+                return;
+            }
+            String reason = CheckoutReconciliation.ACTIVATION_NOT_CONFIRMED;
+            PaymentCharge review = stored.providerChargeId() == null
+                    ? staged.reviewUnpersistedActivation(reason, now)
+                    : stored.markReview(reason, stored.providerStatus(), now);
+            PaymentCharge blocked = charges.save(review);
+            ProviderChargeCancellation.cancel(gateway, blocked.providerChargeId(), blocked.billingType());
+            charges.save(blocked.supersede(blocked.id(), now));
+        } catch (RuntimeException compensation) {
+            failure.addSuppressed(compensation);
+        }
     }
 
     private String customerId(ReceptionConversation conversation, Instant now) {
@@ -317,7 +386,8 @@ public class PixCheckoutService {
     private PixCheckoutResult result(PaymentCharge charge, String rawToken, boolean duplicate) {
         String briefingUrl = rawToken == null ? null : briefingBaseUrl() + "/briefing/" + rawToken;
         return new PixCheckoutResult(charge.id(), charge.providerChargeId(), charge.status().name(),
-                charge.expectedAmount(), charge.invoiceUrl(), charge.pixPayload(), charge.pixExpiresAt(),
+                charge.expectedAmount(), charge.awaitingPayment() ? charge.invoiceUrl() : null,
+                charge.awaitingPayment() ? charge.pixPayload() : null, charge.pixExpiresAt(),
                 briefingUrl, duplicate, charge.requiresHumanReview(), charge.billingType());
     }
 
@@ -327,13 +397,6 @@ public class PixCheckoutService {
             return "";
         }
         return value.endsWith("/") ? value.substring(0, value.length() - 1) : value;
-    }
-
-    private static String idempotencyKey(ReceptionConversation conversation, CurrentTerms terms,
-                                         BigDecimal amount, PaymentMethod method) {
-        String prefix = method == PaymentMethod.PIX ? "asaas-pix" : "asaas-card";
-        return prefix + ":" + conversation.id() + ":" + terms.presentationId() + ":"
-                + amount.setScale(2, RoundingMode.HALF_UP).toPlainString();
     }
 
     private static String requireConfigured(String value, String field) {

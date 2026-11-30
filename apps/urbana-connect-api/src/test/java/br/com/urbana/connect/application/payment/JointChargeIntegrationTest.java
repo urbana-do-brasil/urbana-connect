@@ -165,10 +165,6 @@ class JointChargeIntegrationTest {
 
         assertThat(second.run(key, () -> "retry")).isEqualTo("retry");
 
-        mongoTemplate.getCollection("exclusive_operations").insertOne(new org.bson.Document("_id", key)
-                .append("owner", "crashed-holder")
-                .append("acquiredAt", java.util.Date.from(Instant.now().minusSeconds(3600))));
-        assertThat(second.run(key, () -> "takeover")).isEqualTo("takeover");
     }
 
     @Test
@@ -455,7 +451,7 @@ class JointChargeIntegrationTest {
     }
 
     @Test
-    void aCancellationFailureBlocksTheOldChargeForHumanReviewAndNeverLeavesTwoCurrentCharges()
+    void aConfirmedCapturePreservesTheReviewBarrierAfterAFailedCancellation()
             throws Exception {
         seedConversation();
         acceptedEvidence("terms-sala-1", "unit-sala", "DECOR_INTERIORES", "sala",
@@ -486,6 +482,23 @@ class JointChargeIntegrationTest {
         assertThat(asaas.requests).hasSize(1);
         assertThat(jointCharges.findCurrentByContactId(CONTACT_ID).orElseThrow().id())
                 .isEqualTo(oldChargeId);
+
+        clock.set(NOW.plusSeconds(30));
+        webhook(event("evt-blocked-paid", "PAYMENT_RECEIVED", oldProviderId, "RECEIVED", "650.00",
+                oldChargeId, "PIX"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("REVIEW_REQUIRED"));
+
+        JointCharge current = jointCharges.findCurrentByContactId(CONTACT_ID).orElseThrow();
+        assertThat(current.id()).isEqualTo(oldChargeId);
+        assertThat(current.status()).isEqualTo(JointChargeStatus.REVIEW_REQUIRED);
+        assertThat(current.reviewReason()).isEqualTo(oldInHistory.get("reviewReason").asText());
+        assertThat(current.requiresHumanReview()).isTrue();
+        assertThat(current.paidAmount()).isEqualByComparingTo("650.00");
+        assertThat(current.paidAt()).isEqualTo(clock.instant());
+        assertThat(current.providerStatus()).isEqualTo("RECEIVED");
+        assertThat(current.released()).isFalse();
+        mvc.perform(get(briefingPath(item(oldCharge, "unit-sala")))).andExpect(status().isLocked());
     }
 
     private void seedConversation() {

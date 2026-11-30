@@ -1,18 +1,14 @@
 package br.com.urbana.connect.infrastructure.persistence.mongodb;
 
 import br.com.urbana.connect.application.security.ExclusiveOperation;
+import com.mongodb.WriteConcern;
 import org.bson.Document;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.mongodb.core.MongoTemplate;
-import org.springframework.data.mongodb.core.query.Criteria;
-import org.springframework.data.mongodb.core.query.Query;
-import org.springframework.data.mongodb.core.query.Update;
 
 import java.time.Clock;
-import java.time.Duration;
-import java.time.Instant;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.Set;
@@ -20,13 +16,11 @@ import java.util.UUID;
 import java.util.function.Supplier;
 
 /**
- * Durable per-key mutex for payment and consent operations. A holder that
- * crashed cannot block its key forever: once its lease is older than
- * {@link #LEASE}, the next caller takes it over. The lease is longer than any
- * provider call timeout, so a live holder keeps exclusivity.
+ * Persistent per-key reservation for payment and consent operations.
+ * Elapsed time cannot distinguish a stopped holder from a paused one.
+ * An orphaned reservation requires operational reconciliation before removal.
  */
 public final class MongoExclusiveOperation implements ExclusiveOperation {
-    static final Duration LEASE = Duration.ofMinutes(5);
     private static final Logger LOGGER = LoggerFactory.getLogger(MongoExclusiveOperation.class);
     private static final String COLLECTION = "exclusive_operations";
     private static final String ID = "_id";
@@ -52,43 +46,39 @@ public final class MongoExclusiveOperation implements ExclusiveOperation {
             return action.get();
         }
         String owner = UUID.randomUUID().toString();
-        acquire(key, owner);
-        keys.add(key);
         try {
-            return action.get();
+            acquire(key, owner);
+            keys.add(key);
+            try {
+                return action.get();
+            } finally {
+                keys.remove(key);
+                release(key, owner);
+            }
         } finally {
-            keys.remove(key);
             if (keys.isEmpty()) {
                 held.remove();
             }
-            release(key, owner);
         }
     }
 
     private void acquire(String key, String owner) {
-        Instant now = clock.instant();
+        Document reservation = new Document(ID, key).append(OWNER, owner)
+                .append(ACQUIRED_AT, Date.from(clock.instant()));
         try {
-            mongo.insert(new Document(ID, key).append(OWNER, owner)
-                    .append(ACQUIRED_AT, Date.from(now)), COLLECTION);
-            return;
+            mongo.execute(COLLECTION, collection ->
+                    collection.withWriteConcern(WriteConcern.MAJORITY).insertOne(reservation));
         } catch (DuplicateKeyException busy) {
-            // Another holder owns the key; only an expired lease may be taken over.
-        }
-        Query expired = Query.query(Criteria.where(ID).is(key)
-                .and(ACQUIRED_AT).lt(Date.from(now.minus(LEASE))));
-        boolean taken = mongo.updateFirst(expired,
-                new Update().set(OWNER, owner).set(ACQUIRED_AT, Date.from(now)), COLLECTION)
-                .getMatchedCount() == 1;
-        if (!taken) {
             throw new IllegalStateException("another operation is in progress; retry later");
         }
     }
 
     private void release(String key, String owner) {
         try {
-            mongo.remove(Query.query(Criteria.where(ID).is(key).and(OWNER).is(owner)), COLLECTION);
+            mongo.execute(COLLECTION, collection -> collection.withWriteConcern(WriteConcern.MAJORITY)
+                    .deleteOne(new Document(ID, key).append(OWNER, owner)));
         } catch (RuntimeException failure) {
-            // The completed action must not be reported as failed; the lease expires on its own.
+            // Preserve the action's result; an orphaned reservation needs operational review.
             LOGGER.warn("exclusive_operation_release_failed reason={}", failure.getClass().getSimpleName());
         }
     }

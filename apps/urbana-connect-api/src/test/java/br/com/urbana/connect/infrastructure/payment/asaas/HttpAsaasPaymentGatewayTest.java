@@ -16,7 +16,6 @@ import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
 import java.math.BigDecimal;
-import java.time.Duration;
 import java.time.LocalDate;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -35,8 +34,7 @@ class HttpAsaasPaymentGatewayTest {
         RestClient.Builder builder = RestClient.builder();
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
         HttpAsaasPaymentGateway gateway = new HttpAsaasPaymentGateway(builder,
-                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test",
-                Duration.ofSeconds(2));
+                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test");
 
         server.expect(requestTo("https://api-sandbox.asaas.com/v3/payments"))
                 .andExpect(method(HttpMethod.POST))
@@ -76,8 +74,7 @@ class HttpAsaasPaymentGatewayTest {
         RestClient.Builder builder = RestClient.builder();
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
         HttpAsaasPaymentGateway gateway = new HttpAsaasPaymentGateway(builder,
-                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test",
-                Duration.ofSeconds(2));
+                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test");
 
         server.expect(requestTo("https://api-sandbox.asaas.com/v3/checkouts"))
                 .andExpect(method(HttpMethod.POST))
@@ -121,8 +118,7 @@ class HttpAsaasPaymentGatewayTest {
         RestClient.Builder builder = RestClient.builder();
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
         HttpAsaasPaymentGateway gateway = new HttpAsaasPaymentGateway(builder,
-                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test",
-                Duration.ofSeconds(2));
+                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test");
 
         server.expect(requestTo("https://api-sandbox.asaas.com/v3/payments"
                         + "?checkoutSession=checkout_1&limit=100"))
@@ -154,8 +150,7 @@ class HttpAsaasPaymentGatewayTest {
         RestClient.Builder builder = RestClient.builder();
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
         HttpAsaasPaymentGateway gateway = new HttpAsaasPaymentGateway(builder,
-                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test",
-                Duration.ofSeconds(2));
+                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test");
 
         server.expect(requestTo("https://api-sandbox.asaas.com/v3/checkouts"))
                 .andRespond(withSuccess("""
@@ -178,8 +173,7 @@ class HttpAsaasPaymentGatewayTest {
         RestClient.Builder builder = RestClient.builder();
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
         HttpAsaasPaymentGateway gateway = new HttpAsaasPaymentGateway(builder,
-                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test",
-                Duration.ofSeconds(2));
+                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test");
 
         server.expect(requestTo("https://api-sandbox.asaas.com/v3/payments/pay_1"))
                 .andExpect(method(HttpMethod.DELETE))
@@ -198,8 +192,7 @@ class HttpAsaasPaymentGatewayTest {
         RestClient.Builder builder = RestClient.builder();
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
         HttpAsaasPaymentGateway gateway = new HttpAsaasPaymentGateway(builder,
-                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test",
-                Duration.ofSeconds(2));
+                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test");
         String url = "https://api-sandbox.asaas.com/v3/checkouts/checkout-1/cancel";
         server.expect(requestTo(url)).andExpect(method(HttpMethod.POST))
                 .andRespond(withSuccess("""
@@ -219,8 +212,7 @@ class HttpAsaasPaymentGatewayTest {
         RestClient.Builder builder = RestClient.builder();
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
         HttpAsaasPaymentGateway gateway = new HttpAsaasPaymentGateway(builder,
-                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test",
-                Duration.ofSeconds(2));
+                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test");
 
         server.expect(requestTo("https://api-sandbox.asaas.com/v3/payments/pay_1"))
                 .andExpect(method(HttpMethod.DELETE))
@@ -235,8 +227,7 @@ class HttpAsaasPaymentGatewayTest {
         RestClient.Builder builder = RestClient.builder();
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
         HttpAsaasPaymentGateway gateway = new HttpAsaasPaymentGateway(builder,
-                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test",
-                Duration.ofSeconds(2));
+                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test");
 
         server.expect(requestTo("https://api-sandbox.asaas.com/v3/customers"
                         + "?cpfCnpj=52998224725&limit=100"))
@@ -278,8 +269,7 @@ class HttpAsaasPaymentGatewayTest {
         RestClient.Builder builder = RestClient.builder();
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
         HttpAsaasPaymentGateway gateway = new HttpAsaasPaymentGateway(builder,
-                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test",
-                Duration.ofSeconds(2));
+                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test");
 
         server.expect(requestTo("https://api-sandbox.asaas.com/v3/customers"
                         + "?cpfCnpj=52998224725&limit=100"))
@@ -301,8 +291,7 @@ class HttpAsaasPaymentGatewayTest {
         RestClient.Builder builder = RestClient.builder();
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
         HttpAsaasPaymentGateway gateway = new HttpAsaasPaymentGateway(builder,
-                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test",
-                Duration.ofSeconds(2));
+                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test");
 
         server.expect(requestTo("https://api-sandbox.asaas.com/v3/customers"
                         + "?cpfCnpj=52998224725&limit=100"))
@@ -323,8 +312,7 @@ class HttpAsaasPaymentGatewayTest {
         RestClient.Builder builder = RestClient.builder();
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
         HttpAsaasPaymentGateway gateway = new HttpAsaasPaymentGateway(builder,
-                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test",
-                Duration.ofSeconds(2));
+                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test");
 
         server.expect(requestTo("https://api-sandbox.asaas.com/v3/customers"
                         + "?cpfCnpj=52998224725&limit=100"))
@@ -354,8 +342,7 @@ class HttpAsaasPaymentGatewayTest {
         RestClient.Builder builder = RestClient.builder();
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
         HttpAsaasPaymentGateway gateway = new HttpAsaasPaymentGateway(builder,
-                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test",
-                Duration.ofSeconds(2));
+                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test");
 
         server.expect(requestTo("https://api-sandbox.asaas.com/v3/payments/pay_1"))
                 .andExpect(method(HttpMethod.DELETE))

@@ -156,6 +156,7 @@ public class PaymentConfiguration {
                                                   FiscalDataService fiscalData,
                                                   ExclusiveOperation operations,
                                                   ObjectProvider<JointChargeGateway> jointCharges,
+                                                 ObjectProvider<ContractingOrderGateway> orders,
                                                  ObjectProvider<BriefingLocatorVault> locatorVault,
                                                  Clock paymentClock) {
         PixCheckoutService service = new PixCheckoutService(properties, conversations, termsAcceptance,
@@ -164,6 +165,7 @@ public class PaymentConfiguration {
         service.setFiscalDataService(fiscalData);
         service.setOperations(operations);
         jointCharges.ifAvailable(service::setJointCharges);
+        orders.ifAvailable(service::setContractingOrders);
         return service;
     }
 

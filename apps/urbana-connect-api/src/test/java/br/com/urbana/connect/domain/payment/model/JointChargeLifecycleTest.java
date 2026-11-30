@@ -123,14 +123,16 @@ class JointChargeLifecycleTest {
     }
 
     @Test
-    void aLatePaymentOnAReviewRequiredChargeIsFlaggedDifferently() {
+    void aCaptureOnAReviewRequiredChargePreservesTheReview() {
         JointCharge paid = charge().activate(pix(), NOW)
                 .markReview("ambiguous", "CONFIRMED", NOW)
-                .markPaidOnSuperseded(new BigDecimal("30.00"), "CONFIRMED", NOW);
+                .recordPaymentUnderReview(new BigDecimal("30.00"), "RECEIVED", NOW);
 
-        assertThat(paid.status()).isEqualTo(JointChargeStatus.PAID_ON_SUPERSEDED);
-        assertThat(paid.reviewReason()).isEqualTo("PAYMENT_ON_BLOCKED_CHARGE");
+        assertThat(paid.status()).isEqualTo(JointChargeStatus.REVIEW_REQUIRED);
+        assertThat(paid.reviewReason()).isEqualTo("ambiguous");
         assertThat(paid.paidAmount()).isEqualByComparingTo("30");
+        assertThat(paid.paidAt()).isEqualTo(NOW);
+        assertThat(paid.providerStatus()).isEqualTo("RECEIVED");
     }
 
     @Test
@@ -142,7 +144,7 @@ class JointChargeLifecycleTest {
                 .hasMessage("paidAmount must be positive");
         assertThatThrownBy(() -> charge().markPaidOnSuperseded(BigDecimal.TEN, "CONFIRMED", NOW))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessage("only a superseded or blocked charge can record a late payment");
+                .hasMessage("only a superseded charge can record a late payment");
     }
 
     @Test

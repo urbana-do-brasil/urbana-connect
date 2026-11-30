@@ -92,7 +92,7 @@ public record JointChargeItem(
         if (status == JointChargeItemStatus.RELEASED) {
             throw new IllegalStateException("a released unit cannot be superseded");
         }
-        return copy(JointChargeItemStatus.SUPERSEDED, requiresHumanReview, reviewReason, null);
+        return copy(JointChargeItemStatus.SUPERSEDED, false, null, null);
     }
 
     public JointChargeItem review(String reason) {

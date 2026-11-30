@@ -271,8 +271,11 @@ public record ReceptionConversation(
         if (paymentStatus == PaymentStatus.CONFIRMED) {
             return this;
         }
-        if (paymentStatus != PaymentStatus.AWAITING_PROVIDER) {
-            throw new IllegalStateException("only a provider-awaiting payment can be confirmed");
+        // A verified release may reach this projection before checkout does.
+        boolean acceptedWithoutProjection = paymentStatus == PaymentStatus.NOT_STARTED
+                && termsStatus == TermsStatus.ACCEPTED && selectedService != null && activeTermsConsentId != null;
+        if (paymentStatus != PaymentStatus.AWAITING_PROVIDER && !acceptedWithoutProjection) {
+            throw new IllegalStateException("provider confirmation requires current accepted terms and no legacy payment evidence");
         }
         return copy(mode, CommercialStage.BRIEFING, selectedService, termsStatus,
                 PaymentStatus.CONFIRMED, handoffReason, Objects.requireNonNull(now, "now"));

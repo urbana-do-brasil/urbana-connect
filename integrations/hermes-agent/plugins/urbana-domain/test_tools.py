@@ -146,6 +146,21 @@ class PluginToolsTest(unittest.TestCase):
         self.assertIn("link privado", fiscal["description"].lower())
         self.assertIn("não passam pelo modelo", fiscal["description"].lower())
 
+    def test_private_delivery_descriptions_and_profile_leave_links_and_codes_to_backend(self):
+        for name in ("open_minor_consent", "collect_fiscal_data"):
+            with self.subTest(tool=name):
+                description = plugin._schema(name)["description"].lower()
+                self.assertIn("backend envia o link e o código em mensagens separadas", description)
+                self.assertIn("não peça, envie ou repita", description)
+
+        soul = (Path(__file__).resolve().parents[2] / "profile" / "SOUL.md").read_text()
+        collapsed = " ".join(soul.lower().split())
+        self.assertIn("o backend entrega o link e o código em mensagens separadas", collapsed)
+        self.assertIn("não peça, envie ou repita links nem códigos desses formulários", collapsed)
+        self.assertIn("só informe o envio quando a ferramenta confirmá-lo", collapsed)
+        self.assertNotIn("envie ao responsável legal o link", collapsed)
+        self.assertNotIn("envie o link, peça que a pessoa preencha", collapsed)
+
     def test_fiscal_dispatch_forwards_no_personal_data(self):
         requests = []
 

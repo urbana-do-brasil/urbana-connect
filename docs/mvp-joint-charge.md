@@ -161,8 +161,9 @@ Regras implementadas:
   mais;
 - uma mudança de composição, de método ou de preço antes do pagamento substitui
   a cobrança ativa. A cobrança anterior é removida no provedor e fica como
-  histórico; se a remoção falhar, ela é bloqueada para revisão humana e a nova
-  tentativa é compensada;
+  histórico; se a remoção falhar, ela é bloqueada para revisão humana antes de
+  emitir outra cobrança. Voltar a um método usado antes gera uma nova tentativa;
+  repetir o método da cobrança vigente reutiliza a cobrança;
 - Pix e cartão à vista são aceitos no mesmo roteador, inclusive na cobrança
   conjunta;
 - pagamento tardio de cobrança substituída é registrado com valor e data,
@@ -205,13 +206,9 @@ jurídica do aceite conjunto e o ensaio no Asaas sandbox continuam pendentes.
 - A remoção de cobrança anterior é uma operação do provedor; não há confirmação
   de que o Asaas sandbox real foi exercitado. A validação em sandbox continua
   sendo uma etapa separada, sem dinheiro real.
-- Falhas de concorrência em revisões simultâneas não têm uma trava distribuída
-  adicional neste recorte; o índice de cobrança atual e a chave de idempotência
-  são as proteções existentes.
-- O T01 (uma unidade) e este T02 (várias unidades) continuam sendo entradas
-  separadas, com serviços e cobranças próprios. Um roteador conversacional que
-  escolha entre eles para a mesma unidade ainda não faz parte deste recorte; o
-  chamador não deve pedir as duas cobranças para o mesmo aceite.
-- O endpoint de demonstração cria a cobrança a partir de evidências explícitas;
-  a ferramenta conversacional do Hermes continua no fluxo de uma unidade do T01
-  até que o roteamento multiunidade seja especificado.
+- A reserva por contato serializa edição e criação de cobrança entre as duas
+  rotas. Uma criação inconclusiva bloqueia a emissão da próxima cobrança até
+  [reconciliação operacional](mvp-69-verificacao-local.md#recuperação-de-uma-reserva-de-pagamento-ou-consentimento).
+- Os endpoints de demonstração validam o pedido vigente quando ele existe.
+  Conversas legadas sem pedido mantêm o fluxo de evidência por unidade;
+  o Hermes usa o roteador conversacional para pedidos novos.

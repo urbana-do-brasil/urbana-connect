@@ -59,6 +59,7 @@ public class OrderPaymentRouter {
 
     /** Cancels the previous payable order before a new scope is persisted. */
     public void closeForOrderRevision(ReceptionConversation conversation, Instant now) {
+        requireResolvedCheckouts(conversation);
         JointCharge joint = jointCharges.findCurrentByContactId(conversation.contactId())
                 .filter(charge -> conversation.id().equals(charge.conversationId()))
                 .orElse(null);
@@ -92,11 +93,17 @@ public class OrderPaymentRouter {
         if (!order.allAccepted()) {
             throw new IllegalStateException("every order item requires current accepted terms");
         }
+        requireResolvedCheckouts(conversation);
         PaymentMethod paymentMethod = PaymentMethod.from(method);
         if (order.items().size() == 1) {
             return singleUnit(conversation, order, order.items().getFirst(), paymentMethod, now);
         }
         return joint(conversation, order, paymentMethod, now);
+    }
+
+    private void requireResolvedCheckouts(ReceptionConversation conversation) {
+        CheckoutReconciliation.requireResolved(charges.findByConversationId(conversation.id()),
+                jointCharges.findByContactId(conversation.contactId()));
     }
 
     private OrderPaymentResult singleUnit(ReceptionConversation conversation, ContractingOrder order,

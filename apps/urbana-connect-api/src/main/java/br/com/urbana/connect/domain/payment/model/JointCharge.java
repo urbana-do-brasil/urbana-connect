@@ -98,6 +98,14 @@ public record JointCharge(
                                               List<JointChargeItemDraft> drafts,
                                               Map<String, String> briefingTokenHashes,
                                               String idempotencyKey, PaymentMethod method, Instant now) {
+        return pendingCreation(id, contactId, conversationId, drafts, briefingTokenHashes,
+                idempotencyKey, method, false, now);
+    }
+
+    public static JointCharge pendingCreation(String id, String contactId, String conversationId,
+                                              List<JointChargeItemDraft> drafts,
+                                              Map<String, String> briefingTokenHashes,
+                                              String idempotencyKey, PaymentMethod method, boolean current, Instant now) {
         Objects.requireNonNull(drafts, "drafts");
         Objects.requireNonNull(briefingTokenHashes, "briefingTokenHashes");
         if (drafts.isEmpty()) {
@@ -110,29 +118,52 @@ public record JointCharge(
         BigDecimal total = totalOf(items);
         return new JointCharge(id, PROVIDER, null, contactId, conversationId, items, total,
                 method.providerBillingType(),
-                JointChargeStatus.PENDING_CREATION, false, id, idempotencyKey, null, null, null,
+                JointChargeStatus.PENDING_CREATION, current, id, idempotencyKey, null, null, null,
                 null, "PENDING", null, null, false, null, null, now, now, null, 0);
     }
 
     public JointCharge activate(AsaasPixCharge providerCharge, Instant now) {
-        return activate(providerCharge.providerChargeId(), providerCharge.invoiceUrl(),
-                providerCharge.pixPayload(), providerCharge.pixEncodedImage(),
-                providerCharge.pixExpiresAt(), providerCharge.providerStatus(), now);
+        return withProviderDetails(providerCharge, JointChargeStatus.AWAITING_PAYMENT, now);
     }
 
     public JointCharge activate(AsaasHostedCheckout checkout, Instant now) {
-        return activate(checkout.checkoutId(), checkout.checkoutUrl(), null, null, null,
-                checkout.providerStatus(), now);
+        return withProviderDetails(checkout, JointChargeStatus.AWAITING_PAYMENT, now);
     }
 
-    private JointCharge activate(String chargeId, String url, String payload, String encodedImage,
-                                 Instant expiresAt, String nextProviderStatus, Instant now) {
+    public JointCharge stageActivation(AsaasPixCharge providerCharge, Instant now) {
+        return withProviderDetails(providerCharge, JointChargeStatus.PENDING_CREATION, now);
+    }
+
+    public JointCharge stageActivation(AsaasHostedCheckout checkout, Instant now) {
+        return withProviderDetails(checkout, JointChargeStatus.PENDING_CREATION, now);
+    }
+
+    private JointCharge withProviderDetails(AsaasPixCharge providerCharge, JointChargeStatus next, Instant now) {
+        return withProviderDetails(providerCharge.providerChargeId(), providerCharge.invoiceUrl(),
+                providerCharge.pixPayload(), providerCharge.pixEncodedImage(), providerCharge.pixExpiresAt(),
+                providerCharge.providerStatus(), next, now);
+    }
+
+    private JointCharge withProviderDetails(AsaasHostedCheckout checkout, JointChargeStatus next, Instant now) {
+        return withProviderDetails(checkout.checkoutId(), checkout.checkoutUrl(), null, null, null,
+                checkout.providerStatus(), next, now);
+    }
+
+    public JointCharge publishActivation(Instant now) {
+        return withProviderDetails(providerChargeId, invoiceUrl, pixPayload, pixEncodedImage, pixExpiresAt,
+                providerStatus, JointChargeStatus.AWAITING_PAYMENT, now);
+    }
+
+    private JointCharge withProviderDetails(String chargeId, String url, String payload, String encodedImage,
+                                            Instant expiresAt, String nextProviderStatus, JointChargeStatus next,
+                                            Instant now) {
         if (status != JointChargeStatus.PENDING_CREATION) {
             throw new IllegalStateException("only a pending joint charge can be activated");
         }
-        return new JointCharge(id, provider, chargeId, contactId,
-                conversationId, items.stream().map(JointChargeItem::awaitPayment).toList(),
-                expectedAmount, billingType, JointChargeStatus.AWAITING_PAYMENT, current,
+        List<JointChargeItem> nextItems = next == JointChargeStatus.AWAITING_PAYMENT
+                ? items.stream().map(JointChargeItem::awaitPayment).toList() : items;
+        return new JointCharge(id, provider, require(chargeId, "providerChargeId"), contactId,
+                conversationId, nextItems, expectedAmount, billingType, next, current,
                 externalReference, idempotencyKey, url, payload, encodedImage, expiresAt,
                 nextProviderStatus, paidAmount, paidAt,
                 requiresHumanReview, reviewReason, supersededByChargeId, createdAt, now, releasedAt,
@@ -172,8 +203,21 @@ public record JointCharge(
         }
         require(nextChargeId, "nextChargeId");
         return copy(JointChargeStatus.SUPERSEDED, false, providerStatus, paidAmount, paidAt,
-                requiresHumanReview, reviewReason, nextChargeId, now, releasedAt,
+                false, null, nextChargeId, now, releasedAt,
                 items.stream().map(JointChargeItem::supersede).toList());
+    }
+
+    /** Records provider identity and blocks an activation that was not persisted from pending. */
+    public JointCharge reviewUnpersistedActivation(String reason, Instant now) {
+        if (status != JointChargeStatus.PENDING_CREATION || providerChargeId == null) {
+            throw new IllegalStateException("an unpersisted activation requires a provider charge");
+        }
+        String checkedReason = require(reason, "reviewReason");
+        return new JointCharge(id, provider, providerChargeId, contactId, conversationId,
+                items.stream().map(item -> item.review(checkedReason)).toList(), expectedAmount, billingType,
+                JointChargeStatus.REVIEW_REQUIRED, current, externalReference, idempotencyKey, invoiceUrl,
+                pixPayload, pixEncodedImage, pixExpiresAt, providerStatus, paidAmount, paidAt,
+                true, checkedReason, supersededByChargeId, createdAt, now, releasedAt, version);
     }
 
     public JointCharge blockForReview(String reason, Instant now) {
@@ -199,18 +243,27 @@ public record JointCharge(
     public JointCharge markPaidOnSuperseded(BigDecimal paidAmount, String nextProviderStatus,
                                             Instant now) {
         if (status != JointChargeStatus.SUPERSEDED
-                && status != JointChargeStatus.PAID_ON_SUPERSEDED
-                && status != JointChargeStatus.REVIEW_REQUIRED) {
-            throw new IllegalStateException("only a superseded or blocked charge can record a late payment");
+                && status != JointChargeStatus.PAID_ON_SUPERSEDED) {
+            throw new IllegalStateException("only a superseded charge can record a late payment");
         }
         if (paidAmount == null || paidAmount.signum() <= 0) {
             throw new IllegalArgumentException("paidAmount must be positive");
         }
-        String reason = status == JointChargeStatus.REVIEW_REQUIRED
-                ? "PAYMENT_ON_BLOCKED_CHARGE" : "PAYMENT_ON_SUPERSEDED_CHARGE";
+        String reason = "PAYMENT_ON_SUPERSEDED_CHARGE";
         return copy(JointChargeStatus.PAID_ON_SUPERSEDED, false, nextProviderStatus, paidAmount,
                 Objects.requireNonNull(now, "now"), true, reason, supersededByChargeId, now,
                 releasedAt, items.stream().map(item -> item.markPaymentOnBlockedCharge(reason)).toList());
+    }
+
+    public JointCharge recordPaymentUnderReview(BigDecimal amount, String nextProviderStatus, Instant now) {
+        if (status != JointChargeStatus.REVIEW_REQUIRED) {
+            throw new IllegalStateException("only a blocked charge can record a payment under review");
+        }
+        if (amount == null || amount.signum() <= 0) {
+            throw new IllegalArgumentException("paidAmount must be positive");
+        }
+        return copy(status, current, nextProviderStatus, amount, paidAt == null ? now : paidAt,
+                true, reviewReason, supersededByChargeId, now, releasedAt, items);
     }
 
     public JointCharge recordProviderStatus(String nextProviderStatus, Instant now) {

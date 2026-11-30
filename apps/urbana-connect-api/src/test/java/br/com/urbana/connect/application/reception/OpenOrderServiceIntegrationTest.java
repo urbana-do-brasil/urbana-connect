@@ -3,6 +3,7 @@ package br.com.urbana.connect.application.reception;
 import br.com.urbana.connect.application.payment.AsaasWebhookEvent;
 import br.com.urbana.connect.application.payment.AsaasWebhookService;
 import br.com.urbana.connect.application.payment.JointChargeService;
+import br.com.urbana.connect.application.payment.JointChargeCheckoutRequest;
 import br.com.urbana.connect.application.payment.OrderPaymentResult;
 import br.com.urbana.connect.application.payment.OrderPaymentRouter;
 import br.com.urbana.connect.application.payment.PaymentProperties;
@@ -18,11 +19,14 @@ import br.com.urbana.connect.domain.payment.model.AsaasProviderPayment;
 import br.com.urbana.connect.domain.payment.model.BriefingReleaseNotice;
 import br.com.urbana.connect.domain.payment.model.HostedCardCheckoutRequest;
 import br.com.urbana.connect.domain.payment.model.JointCharge;
+import br.com.urbana.connect.domain.payment.model.JointChargeCancellationRequiresReviewException;
 import br.com.urbana.connect.domain.payment.model.JointChargeStatus;
 import br.com.urbana.connect.domain.payment.model.PaymentCharge;
 import br.com.urbana.connect.domain.payment.model.PaymentChargeStatus;
 import br.com.urbana.connect.domain.payment.model.PaymentEventRecord;
+import br.com.urbana.connect.domain.payment.model.PaymentProviderUnavailableException;
 import br.com.urbana.connect.domain.payment.model.PixChargeRequest;
+import br.com.urbana.connect.domain.payment.model.TermsNotAcceptedException;
 import br.com.urbana.connect.domain.payment.port.out.AsaasPaymentGateway;
 import br.com.urbana.connect.domain.payment.port.out.BriefingReleaseNoticeGateway;
 import br.com.urbana.connect.domain.payment.port.out.JointChargeGateway;
@@ -33,6 +37,7 @@ import br.com.urbana.connect.domain.reception.model.ActiveTurnLease;
 import br.com.urbana.connect.domain.reception.model.ActiveTurnLeaseStatus;
 import br.com.urbana.connect.domain.reception.model.CustomerFact;
 import br.com.urbana.connect.domain.reception.model.DomainToolName;
+import br.com.urbana.connect.domain.reception.model.PaymentStatus;
 import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
 import br.com.urbana.connect.domain.reception.model.ReceptionMessage;
 import br.com.urbana.connect.domain.reception.model.ReceptionMessageDirection;
@@ -47,6 +52,8 @@ import br.com.urbana.connect.domain.reception.port.out.ReceptionTranscriptGatewa
 import br.com.urbana.connect.domain.reception.port.out.TermsConsentAuditGateway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -85,6 +92,7 @@ class OpenOrderServiceIntegrationTest {
 
     private PaymentProperties properties;
     private PixCheckoutService pixCheckout;
+    private JointChargeService jointService;
     private OpenOrderService service;
     private AsaasWebhookService webhook;
 
@@ -102,8 +110,12 @@ class OpenOrderServiceIntegrationTest {
         TermsAcceptanceUseCase acceptance = new TermsAcceptanceUseCase(audits, conversations);
         pixCheckout = new PixCheckoutService(properties, conversations, acceptance, policy,
                 unitCharges, notices, asaas, clock);
-        JointChargeService jointService = new JointChargeService(properties, conversations, audits,
+        jointService = new JointChargeService(properties, conversations, audits,
                 policy, jointCharges, asaas, clock);
+        pixCheckout.setContractingOrders(orders);
+        pixCheckout.setJointCharges(jointCharges);
+        jointService.setContractingOrders(orders);
+        jointService.setUnitCharges(unitCharges);
         OrderPaymentRouter router = new OrderPaymentRouter(pixCheckout, jointService, unitCharges,
                 jointCharges, asaas, conversations, clock);
         service = new OpenOrderService(policy, orders, conversations, audits, facts, clock);
@@ -162,6 +174,10 @@ class OpenOrderServiceIntegrationTest {
         assertThat(asaas.canceledProviderIds).containsExactly(firstJoint.providerChargeId());
         assertThat(jointCharges.findById(firstJoint.id()).orElseThrow().status())
                 .isEqualTo(JointChargeStatus.SUPERSEDED);
+        assertThatThrownBy(() -> jointService.createOrResumeForContact(CONTACT,
+                new JointChargeCheckoutRequest(List.of("presentation-sala-1", "presentation-quarto-1"), "PIX")))
+                .isInstanceOf(TermsNotAcceptedException.class);
+        assertThat(asaas.pixRequests).hasSize(1);
 
         assertThat(service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(8)).itemNumber())
                 .isEqualTo(1);
@@ -233,6 +249,221 @@ class OpenOrderServiceIntegrationTest {
                 .filter(charge -> charge.current() && charge.status() == PaymentChargeStatus.AWAITING_PAYMENT))
                 .singleElement()
                 .extracting(PaymentCharge::billingType).isEqualTo("CREDIT_CARD");
+
+        var newPix = service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(5)).payment();
+        assertThat(newPix.providerChargeId()).isNotEqualTo(pixCharge.providerChargeId());
+        assertThat(asaas.canceledCheckoutIds).containsExactly(card.payment().providerChargeId());
+        assertThat(unitCharges.findAll()).filteredOn(PaymentCharge::awaitingPayment)
+                .singleElement().extracting(PaymentCharge::providerChargeId).isEqualTo(newPix.providerChargeId());
+    }
+
+    @Test
+    void jointOrderCanReturnToPixWithTheSameAcceptances() {
+        acceptTwoItems();
+
+        var first = service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(6)).payment();
+        var card = service.preparePayment(CONTACT, "CARD", NOW.plusSeconds(7)).payment();
+        var second = service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(8)).payment();
+        var retry = service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(9)).payment();
+
+        assertThat(second.providerChargeId()).isNotEqualTo(first.providerChargeId());
+        assertThat(retry.providerChargeId()).isEqualTo(second.providerChargeId());
+        assertThat(asaas.canceledProviderIds).containsExactly(first.providerChargeId());
+        assertThat(asaas.canceledCheckoutIds).containsExactly(card.providerChargeId());
+        assertThat(jointCharges.findByContactId(CONTACT)).filteredOn(JointCharge::awaitingPayment)
+                .singleElement().extracting(JointCharge::providerChargeId).isEqualTo(second.providerChargeId());
+    }
+
+    @Test
+    void ambiguousJointCreationBlocksAnotherMethodAndOrderEdits() {
+        acceptTwoItems();
+        asaas.failPixAfterSubmitting = true;
+
+        assertThatThrownBy(() -> service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(6)))
+                .isInstanceOf(PaymentProviderUnavailableException.class);
+        assertThatThrownBy(() -> service.preparePayment(CONTACT, "CARD", NOW.plusSeconds(7)))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("must be reconciled");
+        assertThatThrownBy(() -> service.removeItem(CONTACT, 2, NOW.plusSeconds(8)))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("must be reconciled");
+        assertThatThrownBy(() -> pixCheckout.createOrResumeForContact(CONTACT))
+                .isInstanceOf(TermsNotAcceptedException.class);
+        assertThat(asaas.pixRequests).hasSize(1);
+        assertThat(asaas.cardRequests).isEmpty();
+    }
+
+    @Test
+    void cancelsProviderChargeIfUnitActivationCannotBeSaved() {
+        service.addItem(CONTACT, "DECOR_INTERIORES", "Decor Interiores", "sala",
+                "message-sala", unit("message-sala", "sala"), NOW);
+        service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(1));
+        acceptPresentedItem("presentation-sala", NOW.plusSeconds(2));
+        unitCharges.failNextActivation = true;
+
+        assertThatThrownBy(() -> service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(3)))
+                .isInstanceOf(PaymentProviderUnavailableException.class);
+        assertThat(asaas.canceledProviderIds).containsExactly("pay_1");
+        assertThat(unitCharges.findAll()).singleElement().satisfies(charge -> {
+            assertThat(charge.status()).isEqualTo(PaymentChargeStatus.SUPERSEDED);
+            assertThat(charge.providerChargeId()).isEqualTo("pay_1");
+        });
+        assertThat(service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(4)).payment().providerChargeId())
+                .isEqualTo("pay_2");
+    }
+
+    @Test
+    void blocksUnitRetryWhenStagingWasCommittedAndCancellationIsUncertain() {
+        service.addItem(CONTACT, "DECOR_INTERIORES", "Decor Interiores", "sala",
+                "message-sala", unit("message-sala", "sala"), NOW);
+        service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(1));
+        acceptPresentedItem("presentation-sala", NOW.plusSeconds(2));
+        unitCharges.loseNextActivationAcknowledgment = true;
+        asaas.failCancellation = true;
+
+        assertThatThrownBy(() -> service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(3)))
+                .isInstanceOf(PaymentProviderUnavailableException.class);
+        assertThatThrownBy(() -> service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(4)))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("must be reconciled");
+        assertThat(unitCharges.findAll()).singleElement().satisfies(charge -> {
+            assertThat(charge.status()).isEqualTo(PaymentChargeStatus.PAID_REVIEW_REQUIRED);
+            assertThat(charge.providerChargeId()).isEqualTo("pay_1");
+        });
+        assertThat(asaas.cancellationAttempts).containsExactly("pay_1");
+        assertThat(asaas.pixRequests).hasSize(1);
+    }
+
+    @Test
+    void blocksJointRetryWhenStagingWasCommittedAndCancellationIsUncertain() {
+        acceptTwoItems();
+        jointCharges.loseNextActivationAcknowledgment = true;
+        asaas.failCancellation = true;
+
+        assertThatThrownBy(() -> service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(6)))
+                .isInstanceOf(JointChargeCancellationRequiresReviewException.class);
+        assertThatThrownBy(() -> service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(7)))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("must be reconciled");
+        assertThat(jointCharges.findCurrentByContactId(CONTACT)).hasValueSatisfying(charge -> {
+            assertThat(charge.status()).isEqualTo(JointChargeStatus.REVIEW_REQUIRED);
+            assertThat(charge.providerChargeId()).isEqualTo("pay_1");
+        });
+        var status = jointService.statusForContact(CONTACT);
+        assertThat(status.invoiceUrl()).isNull();
+        assertThat(status.pixPayload()).isNull();
+        assertThat(asaas.cancellationAttempts).containsExactly("pay_1");
+        assertThat(asaas.pixRequests).hasSize(1);
+    }
+
+    @Test
+    void unitRemainsUnpublishedWhenStagingAcknowledgmentAndReviewWriteBothFail() {
+        service.addItem(CONTACT, "DECOR_INTERIORES", "Decor Interiores", "sala",
+                "message-sala", unit("message-sala", "sala"), NOW);
+        service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(1));
+        acceptPresentedItem("presentation-sala", NOW.plusSeconds(2));
+        unitCharges.loseNextActivationAcknowledgment = true;
+        unitCharges.failNextReviewWrite = true;
+
+        assertThatThrownBy(() -> service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(3)))
+                .isInstanceOf(PaymentProviderUnavailableException.class);
+        var staged = unitCharges.findByProviderChargeId("pay_1").orElseThrow();
+        assertThat(staged.status()).isEqualTo(PaymentChargeStatus.PENDING_CREATION);
+        assertThatThrownBy(() -> pixCheckout.createOrResumeForContact(CONTACT))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("must be reconciled");
+        assertThat(receivePixCapture(staged.providerChargeId(), staged.id(), staged.expectedAmount()))
+                .isEqualTo(AsaasWebhookService.Result.RETRY_ASSOCIATION);
+        assertThat(asaas.cancellationAttempts).isEmpty();
+        assertThat(asaas.pixRequests).hasSize(1);
+    }
+
+    @Test
+    void jointRemainsUnpublishedWhenStagingAcknowledgmentAndReviewWriteBothFail() {
+        acceptTwoItems();
+        jointCharges.loseNextActivationAcknowledgment = true;
+        jointCharges.failNextReviewWrite = true;
+
+        assertThatThrownBy(() -> service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(6)))
+                .isInstanceOf(JointChargeCancellationRequiresReviewException.class);
+        var staged = jointCharges.findByProviderChargeId("pay_1").orElseThrow();
+        assertThat(staged.status()).isEqualTo(JointChargeStatus.PENDING_CREATION);
+        assertThat(jointService.statusForContact(CONTACT).invoiceUrl()).isNull();
+        assertThat(jointService.historyForContact(CONTACT)).singleElement()
+                .satisfies(history -> assertThat(history.pixPayload()).isNull());
+        assertThatThrownBy(() -> service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(7)))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("must be reconciled");
+        assertThat(receivePixCapture(staged.providerChargeId(), staged.id(), staged.expectedAmount()))
+                .isEqualTo(AsaasWebhookService.Result.RETRY_ASSOCIATION);
+        assertThat(asaas.cancellationAttempts).isEmpty();
+        assertThat(asaas.pixRequests).hasSize(1);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aCommittedJointPublicationCanRecoverWithOrWithoutCheckoutRetry(boolean captureBeforeRetry) {
+        acceptTwoItems();
+        jointCharges.loseNextPublicationAcknowledgment = true;
+
+        assertThatThrownBy(() -> service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(6)))
+                .isInstanceOf(PaymentProviderUnavailableException.class).hasMessageContaining("publication");
+
+        var charge = jointCharges.findCurrentByContactId(CONTACT).orElseThrow();
+        assertThat(conversations.findByContactId(CONTACT).orElseThrow().paymentStatus())
+                .isEqualTo(PaymentStatus.NOT_STARTED);
+        if (!captureBeforeRetry) {
+            assertThat(service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(7)).payment().providerChargeId())
+                    .isEqualTo(charge.providerChargeId());
+            assertThat(conversations.findByContactId(CONTACT).orElseThrow().paymentStatus())
+                    .isEqualTo(PaymentStatus.AWAITING_PROVIDER);
+        }
+        assertThat(receivePixCapture(charge.providerChargeId(), charge.id(), charge.expectedAmount()))
+                .isEqualTo(AsaasWebhookService.Result.RELEASED);
+        assertThat(conversations.findByContactId(CONTACT).orElseThrow().paymentStatus())
+                .isEqualTo(PaymentStatus.CONFIRMED);
+        assertThat(asaas.cancellationAttempts).isEmpty();
+        assertThat(asaas.pixRequests).hasSize(1);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aCommittedUnitPublicationCanRecoverWithOrWithoutCheckoutRetry(boolean captureBeforeRetry) {
+        service.addItem(CONTACT, "DECOR_INTERIORES", "Decor Interiores", "sala",
+                "message-sala", unit("message-sala", "sala"), NOW);
+        service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(1));
+        acceptPresentedItem("presentation-sala", NOW.plusSeconds(2));
+        unitCharges.loseNextPublicationAcknowledgment = true;
+
+        assertThatThrownBy(() -> service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(3)))
+                .isInstanceOf(PaymentProviderUnavailableException.class).hasMessageContaining("publication");
+
+        var charge = unitCharges.findByProviderChargeId("pay_1").orElseThrow();
+        assertThat(conversations.findByContactId(CONTACT).orElseThrow().paymentStatus())
+                .isEqualTo(PaymentStatus.NOT_STARTED);
+        if (!captureBeforeRetry) {
+            assertThat(service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(4)).payment().providerChargeId())
+                    .isEqualTo(charge.providerChargeId());
+            assertThat(conversations.findByContactId(CONTACT).orElseThrow().paymentStatus())
+                    .isEqualTo(PaymentStatus.AWAITING_PROVIDER);
+        }
+        assertThat(receivePixCapture(charge.providerChargeId(), charge.id(), charge.expectedAmount()))
+                .isEqualTo(AsaasWebhookService.Result.RELEASED);
+        assertThat(conversations.findByContactId(CONTACT).orElseThrow().paymentStatus())
+                .isEqualTo(PaymentStatus.CONFIRMED);
+        assertThat(asaas.cancellationAttempts).isEmpty();
+        assertThat(asaas.pixRequests).hasSize(1);
+    }
+
+    private AsaasWebhookService.Result receivePixCapture(String providerId, String reference, BigDecimal amount) {
+        return webhook.process(new AsaasWebhookEvent("evt-staged-payment", "PAYMENT_RECEIVED",
+                new AsaasWebhookEvent.Payment(providerId, "cus_test", amount, "PIX", "RECEIVED", reference, false)),
+                "payload");
+    }
+
+    private void acceptTwoItems() {
+        service.addItem(CONTACT, "DECOR_INTERIORES", "Decor Interiores", "sala",
+                "message-sala", unit("message-sala", "sala"), NOW);
+        service.addItem(CONTACT, "DECOR_PINTURA", "Decor Pintura", "quarto",
+                "message-quarto", unit("message-quarto", "quarto"), NOW.plusSeconds(1));
+        service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(2));
+        acceptPresentedItem("presentation-sala", NOW.plusSeconds(3));
+        service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(4));
+        acceptPresentedItem("presentation-quarto", NOW.plusSeconds(5));
     }
 
     @Test
@@ -560,6 +791,10 @@ class OpenOrderServiceIntegrationTest {
 
     private static final class MemoryPaymentCharges implements PaymentChargeGateway {
         private final Map<String, PaymentCharge> byId = new LinkedHashMap<>();
+        private boolean failNextActivation;
+        private boolean loseNextActivationAcknowledgment;
+        private boolean failNextReviewWrite;
+        private boolean loseNextPublicationAcknowledgment;
 
         List<PaymentCharge> findAll() {
             return List.copyOf(byId.values());
@@ -610,7 +845,24 @@ class OpenOrderServiceIntegrationTest {
 
         @Override
         public PaymentCharge save(PaymentCharge charge) {
+            boolean staging = charge.status() == PaymentChargeStatus.PENDING_CREATION && charge.providerChargeId() != null;
+            if (failNextActivation && staging) {
+                failNextActivation = false;
+                throw new IllegalStateException("storage unavailable during activation");
+            }
+            if (failNextReviewWrite && charge.status() == PaymentChargeStatus.PAID_REVIEW_REQUIRED) {
+                failNextReviewWrite = false;
+                throw new IllegalStateException("review write failed before commit");
+            }
             byId.put(charge.id(), charge);
+            if (loseNextActivationAcknowledgment && staging) {
+                loseNextActivationAcknowledgment = false;
+                throw new IllegalStateException("activation write acknowledgement lost");
+            }
+            if (loseNextPublicationAcknowledgment && charge.awaitingPayment()) {
+                loseNextPublicationAcknowledgment = false;
+                throw new IllegalStateException("publication write acknowledgement lost");
+            }
             return charge;
         }
 
@@ -628,6 +880,9 @@ class OpenOrderServiceIntegrationTest {
 
     private static final class MemoryJointCharges implements JointChargeGateway {
         private final Map<String, JointCharge> byId = new LinkedHashMap<>();
+        private boolean loseNextActivationAcknowledgment;
+        private boolean failNextReviewWrite;
+        private boolean loseNextPublicationAcknowledgment;
 
         @Override
         public Optional<JointCharge> findById(String id) {
@@ -675,7 +930,20 @@ class OpenOrderServiceIntegrationTest {
 
         @Override
         public JointCharge save(JointCharge charge) {
+            if (failNextReviewWrite && charge.status() == JointChargeStatus.REVIEW_REQUIRED) {
+                failNextReviewWrite = false;
+                throw new IllegalStateException("review write failed before commit");
+            }
             byId.put(charge.id(), charge);
+            if (loseNextActivationAcknowledgment && charge.status() == JointChargeStatus.PENDING_CREATION
+                    && charge.providerChargeId() != null) {
+                loseNextActivationAcknowledgment = false;
+                throw new IllegalStateException("activation write acknowledgement lost");
+            }
+            if (loseNextPublicationAcknowledgment && charge.awaitingPayment()) {
+                loseNextPublicationAcknowledgment = false;
+                throw new IllegalStateException("publication write acknowledgement lost");
+            }
             return charge;
         }
 
@@ -723,8 +991,11 @@ class OpenOrderServiceIntegrationTest {
         private final List<HostedCardCheckoutRequest> cardRequests = new ArrayList<>();
         private final List<String> canceledProviderIds = new ArrayList<>();
         private final List<String> canceledCheckoutIds = new ArrayList<>();
+        private final List<String> cancellationAttempts = new ArrayList<>();
         private int sequence;
         private int refundRequests;
+        private boolean failPixAfterSubmitting;
+        private boolean failCancellation;
 
         @Override
         public boolean available() {
@@ -734,6 +1005,9 @@ class OpenOrderServiceIntegrationTest {
         @Override
         public AsaasPixCharge createPixCharge(PixChargeRequest request) {
             pixRequests.add(request);
+            if (failPixAfterSubmitting) {
+                throw new PaymentProviderUnavailableException("provider response was lost");
+            }
             sequence++;
             String providerId = "pay_" + sequence;
             return new AsaasPixCharge(providerId, "PENDING", "https://sandbox.asaas.com/i/" + providerId,
@@ -766,6 +1040,10 @@ class OpenOrderServiceIntegrationTest {
 
         @Override
         public void cancelCharge(String providerChargeId) {
+            cancellationAttempts.add(providerChargeId);
+            if (failCancellation) {
+                throw new PaymentProviderUnavailableException("cancellation acknowledgment was lost");
+            }
             if (!canceledProviderIds.contains(providerChargeId)) {
                 canceledProviderIds.add(providerChargeId);
             }

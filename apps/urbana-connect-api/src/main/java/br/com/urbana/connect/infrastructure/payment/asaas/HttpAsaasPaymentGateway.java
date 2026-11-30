@@ -11,11 +11,13 @@ import br.com.urbana.connect.domain.payment.model.PixChargeRequest;
 import br.com.urbana.connect.domain.payment.port.out.AsaasPaymentGateway;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
 import java.math.BigDecimal;
+import java.net.http.HttpClient;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -41,6 +43,10 @@ public final class HttpAsaasPaymentGateway implements AsaasPaymentGateway {
 
     public HttpAsaasPaymentGateway(RestClient.Builder builder, String baseUrl, String apiKey,
                                    String userAgent, Duration timeout) {
+        this(builder.clone().requestFactory(requestFactory(timeout)), baseUrl, apiKey, userAgent);
+    }
+
+    HttpAsaasPaymentGateway(RestClient.Builder builder, String baseUrl, String apiKey, String userAgent) {
         if (apiKey == null || apiKey.isBlank()) {
             throw new IllegalStateException("Asaas apiKey is required when the integration is enabled");
         }
@@ -54,6 +60,16 @@ public final class HttpAsaasPaymentGateway implements AsaasPaymentGateway {
                         ? "urbana-connect/1.0" : userAgent)
                 .defaultHeader("Accept", MediaType.APPLICATION_JSON_VALUE)
                 .build();
+    }
+
+    private static JdkClientHttpRequestFactory requestFactory(Duration timeout) {
+        if (timeout == null || timeout.isZero() || timeout.isNegative()) {
+            throw new IllegalArgumentException("Asaas timeout must be positive");
+        }
+        HttpClient httpClient = HttpClient.newBuilder().connectTimeout(timeout).build();
+        JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(httpClient);
+        factory.setReadTimeout(timeout);
+        return factory;
     }
 
     @Override

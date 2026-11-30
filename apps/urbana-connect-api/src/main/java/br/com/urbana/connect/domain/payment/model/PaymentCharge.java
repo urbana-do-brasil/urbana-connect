@@ -99,28 +99,48 @@ public record PaymentCharge(
     }
 
     public PaymentCharge activate(AsaasPixCharge providerCharge, Instant now) {
-        if (status != PaymentChargeStatus.PENDING_CREATION) {
-            throw new IllegalStateException("only a pending charge can be activated");
-        }
-        Objects.requireNonNull(providerCharge, "providerCharge");
-        return new PaymentCharge(id, provider, providerCharge.providerChargeId(), conversationId, contactId,
-                contractingUnitId, serviceType, termsPresentationId, termsResource, expectedAmount, billingType,
-                PaymentChargeStatus.AWAITING_PAYMENT, current, externalReference, idempotencyKey,
-                providerCharge.invoiceUrl(), providerCharge.pixPayload(), providerCharge.pixEncodedImage(),
-                providerCharge.pixExpiresAt(), providerCharge.providerStatus(), briefingTokenHash,
-                requiresHumanReview, reviewReason, supersededByChargeId, createdAt, now, releasedAt, version + 1);
+        return withProviderDetails(providerCharge, PaymentChargeStatus.AWAITING_PAYMENT, now);
     }
 
     /** Activates a provider-hosted card checkout; no card data exists in this record. */
     public PaymentCharge activate(AsaasHostedCheckout checkout, Instant now) {
+        return withProviderDetails(checkout, PaymentChargeStatus.AWAITING_PAYMENT, now);
+    }
+
+    public PaymentCharge stageActivation(AsaasPixCharge providerCharge, Instant now) {
+        return withProviderDetails(providerCharge, PaymentChargeStatus.PENDING_CREATION, now);
+    }
+
+    public PaymentCharge stageActivation(AsaasHostedCheckout checkout, Instant now) {
+        return withProviderDetails(checkout, PaymentChargeStatus.PENDING_CREATION, now);
+    }
+
+    private PaymentCharge withProviderDetails(AsaasPixCharge providerCharge, PaymentChargeStatus next, Instant now) {
+        return withProviderDetails(providerCharge.providerChargeId(), providerCharge.invoiceUrl(),
+                providerCharge.pixPayload(), providerCharge.pixEncodedImage(), providerCharge.pixExpiresAt(),
+                providerCharge.providerStatus(), next, now);
+    }
+
+    private PaymentCharge withProviderDetails(AsaasHostedCheckout checkout, PaymentChargeStatus next, Instant now) {
+        return withProviderDetails(checkout.checkoutId(), checkout.checkoutUrl(), null, null, null,
+                checkout.providerStatus(), next, now);
+    }
+
+    public PaymentCharge publishActivation(Instant now) {
+        return withProviderDetails(providerChargeId, invoiceUrl, pixPayload, pixEncodedImage, pixExpiresAt,
+                providerStatus, PaymentChargeStatus.AWAITING_PAYMENT, now);
+    }
+
+    private PaymentCharge withProviderDetails(String chargeId, String url, String payload, String encodedImage,
+                                              Instant expiresAt, String nextProviderStatus, PaymentChargeStatus next,
+                                              Instant now) {
         if (status != PaymentChargeStatus.PENDING_CREATION) {
             throw new IllegalStateException("only a pending charge can be activated");
         }
-        Objects.requireNonNull(checkout, "checkout");
-        return new PaymentCharge(id, provider, checkout.checkoutId(), conversationId, contactId,
+        return new PaymentCharge(id, provider, require(chargeId, "providerChargeId"), conversationId, contactId,
                 contractingUnitId, serviceType, termsPresentationId, termsResource, expectedAmount, billingType,
-                PaymentChargeStatus.AWAITING_PAYMENT, current, externalReference, idempotencyKey,
-                checkout.checkoutUrl(), null, null, null, checkout.providerStatus(), briefingTokenHash,
+                next, current, externalReference, idempotencyKey, url, payload, encodedImage, expiresAt,
+                nextProviderStatus, briefingTokenHash,
                 requiresHumanReview, reviewReason, supersededByChargeId, createdAt, now, releasedAt, version + 1);
     }
 
@@ -135,6 +155,14 @@ public record PaymentCharge(
                 requiresHumanReview, reason, supersededByChargeId, createdAt, now, releasedAt, version + 1);
     }
 
+    /** Records provider identity and blocks an activation that was not persisted from pending. */
+    public PaymentCharge reviewUnpersistedActivation(String reason, Instant now) {
+        if (status != PaymentChargeStatus.PENDING_CREATION || providerChargeId == null) {
+            throw new IllegalStateException("an unpersisted activation requires a provider charge");
+        }
+        return markReview(reason, providerStatus, now, version);
+    }
+
     public PaymentCharge supersede(String nextChargeId, Instant now) {
         if (status == PaymentChargeStatus.RELEASED) {
             throw new IllegalStateException("a released charge cannot be superseded");
@@ -144,7 +172,7 @@ public record PaymentCharge(
                 serviceType, termsPresentationId, termsResource, expectedAmount, billingType,
                 PaymentChargeStatus.SUPERSEDED, false, externalReference, idempotencyKey, invoiceUrl,
                 pixPayload, pixEncodedImage, pixExpiresAt, providerStatus, briefingTokenHash,
-                requiresHumanReview, reviewReason, nextChargeId, createdAt, now, releasedAt, version + 1);
+                false, null, nextChargeId, createdAt, now, releasedAt, version + 1);
     }
 
     public PaymentCharge markPaidOnSuperseded(String providerStatus, Instant now) {
@@ -159,6 +187,10 @@ public record PaymentCharge(
     }
 
     public PaymentCharge markReview(String reason, String providerStatus, Instant now) {
+        return markReview(reason, providerStatus, now, version + 1);
+    }
+
+    private PaymentCharge markReview(String reason, String providerStatus, Instant now, long nextVersion) {
         if (status == PaymentChargeStatus.RELEASED) {
             return this;
         }
@@ -166,7 +198,7 @@ public record PaymentCharge(
                 serviceType, termsPresentationId, termsResource, expectedAmount, billingType,
                 PaymentChargeStatus.PAID_REVIEW_REQUIRED, current, externalReference, idempotencyKey, invoiceUrl,
                 pixPayload, pixEncodedImage, pixExpiresAt, providerStatus, briefingTokenHash, true,
-                require(reason, "reason"), supersededByChargeId, createdAt, now, releasedAt, version + 1);
+                require(reason, "reason"), supersededByChargeId, createdAt, now, releasedAt, nextVersion);
     }
 
     /**

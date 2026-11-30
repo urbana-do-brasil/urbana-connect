@@ -233,8 +233,9 @@ class UnitCheckoutCatalogIntegrationTest {
         asaas.paymentsByCheckout.put(checkoutId, List.of(cardPayment(checkoutId, "pay_pending",
                 "PENDING", item.price(), chargeId)));
         webhook(checkoutEvent("evt-checkout-paid-pending", checkoutId, "PAID", chargeId))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.result").value("NOT_APPROVED"));
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.received").value(false))
+                .andExpect(jsonPath("$.result").value("RETRY_VERIFICATION"));
         mvc.perform(get(briefingPath)).andExpect(status().isLocked());
 
         webhook(paymentEvent("evt-authorized", "PAYMENT_AUTHORIZED", "pay_pending", "PENDING",

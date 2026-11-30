@@ -33,9 +33,11 @@ TOOL_DESCRIPTIONS = {
     ),
     "collect_fiscal_data": (
         "Abre um link privado para o cliente preencher os dados fiscais do pedido. Use depois "
-        "dos aceites aplicáveis e antes de gerar Pix ou link de cartão. Não peça CPF, CNPJ, "
-        "e-mail ou endereço no chat: esses dados não passam pelo modelo. O mesmo tomador vale "
-        "para a cobrança conjunta. Não prometa emissão automática de nota fiscal."
+        "dos aceites aplicáveis e antes de gerar Pix ou link de cartão. O backend envia o link "
+        "e o código em mensagens separadas. Não peça, envie ou repita o link ou o código; só "
+        "informe o envio se a ferramenta confirmar. Aguarde a confirmação do preenchimento. "
+        "Não peça CPF, CNPJ, e-mail ou endereço no chat: esses dados não passam pelo modelo. "
+        "O mesmo tomador vale para a cobrança conjunta. Não prometa emissão automática de nota fiscal."
     ),
     "get_open_order": (
         "Consulta o pedido em aberto da conversa com a lista numerada de serviço, ambiente, "
@@ -67,8 +69,9 @@ TOOL_DESCRIPTIONS = {
     ),
     "open_minor_consent": (
         "Abre o termo de consentimento para o responsável legal quando o espaço é destinado a "
-        "uma pessoa menor de idade. Use antes de apresentar os termos gerais e envie o link retornado; "
-        "não prossiga para a cobrança sem o aceite registrado."
+        "uma pessoa menor de idade. Use antes de apresentar os termos gerais. O backend envia o link "
+        "e o código em mensagens separadas. Não peça, envie ou repita o link ou o código; só informe "
+        "o envio se a ferramenta confirmar. Aguarde o aceite registrado antes dos termos gerais e da cobrança."
     ),
     "prepare_payment": (
         "Prepara o pagamento de um serviço somente depois de os termos terem sido apresentados "

@@ -2,7 +2,6 @@ package br.com.urbana.connect.application.payment;
 
 import br.com.urbana.connect.application.security.ExclusiveOperation;
 import br.com.urbana.connect.domain.payment.port.out.PaymentChargeGateway;
-import br.com.urbana.connect.domain.payment.model.PaymentCharge;
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
 import br.com.urbana.connect.domain.payment.model.FreshAcceptanceRequiredException;
 import br.com.urbana.connect.domain.payment.model.HostedCardCheckoutRequest;
@@ -11,6 +10,7 @@ import br.com.urbana.connect.domain.payment.model.JointChargeCancellationRequire
 import br.com.urbana.connect.domain.payment.model.JointChargeItem;
 import br.com.urbana.connect.domain.payment.model.JointChargeItemDraft;
 import br.com.urbana.connect.domain.payment.model.JointChargeStatus;
+import br.com.urbana.connect.domain.payment.model.PaymentCharge;
 import br.com.urbana.connect.domain.payment.model.PaymentMethod;
 import br.com.urbana.connect.domain.payment.model.PaymentProviderUnavailableException;
 import br.com.urbana.connect.domain.minorsconsent.port.out.MinorConsentGate;
@@ -25,14 +25,12 @@ import br.com.urbana.connect.domain.reception.model.TermsConsentAudit;
 import br.com.urbana.connect.domain.reception.model.TermsConsentStatus;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 import br.com.urbana.connect.domain.reception.model.ContractingOrder;
+import br.com.urbana.connect.domain.reception.model.ContractingOrderItem;
 import br.com.urbana.connect.domain.reception.port.out.ContractingOrderGateway;
 import br.com.urbana.connect.domain.reception.port.out.TermsConsentAuditGateway;
-import org.springframework.dao.DuplicateKeyException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
@@ -123,9 +121,11 @@ public class JointChargeService {
 
     public JointChargeResult createOrResumeForContact(String contactId, JointChargeCheckoutRequest request) {
         Objects.requireNonNull(request, "request");
-        ReceptionConversation conversation = conversations.findByContactId(contactId)
-                .orElseThrow(() -> new IllegalArgumentException("conversation does not exist"));
-        return createOrResume(conversation, request.termsPresentationIds(), request.method(), clock.instant());
+        return operations.run(ExclusiveOperation.paymentKey(contactId), () -> {
+            ReceptionConversation conversation = conversations.findByContactId(contactId)
+                    .orElseThrow(() -> new IllegalArgumentException("conversation does not exist"));
+            return createOrResumeLocked(conversation, request.termsPresentationIds(), request.method(), clock.instant());
+        });
     }
 
     public JointChargeResult statusForContact(String contactId) {
@@ -158,20 +158,24 @@ public class JointChargeService {
         requireConfigured(properties.getAsaas().getApiKey(), "apiKey");
 
         List<JointChargeItemDraft> drafts = evidenceDrafts(conversation, termsPresentationIds, now);
-        requireMinorConsents(conversation.id(), drafts);
-        if (unitCharges != null && unitCharges.findByConversationId(conversation.id()).stream()
-                .anyMatch(charge -> charge.current() && (charge.awaitingPayment()
-                        || charge.released() || charge.requiresHumanReview() || charge.providerChargeId() == null))) {
+        ContractingOrder order = orders == null ? null : orders.findByConversationId(conversation.id()).orElse(null);
+        requireCurrentOrder(order, drafts);
+        requireMinorConsents(order, drafts);
+        List<PaymentCharge> unitHistory = unitCharges == null ? List.of()
+                : unitCharges.findByConversationId(conversation.id());
+        CheckoutReconciliation.requireResolved(unitHistory, charges.findByContactId(conversation.contactId()));
+        if (unitHistory.stream().anyMatch(charge -> charge.current())) {
             throw new IllegalStateException("a unit charge already exists for this order");
         }
-        BigDecimal total = total(drafts);
-        String idempotencyKey = idempotencyKey(conversation.contactId(), drafts, total, paymentMethod);
 
         JointCharge current = charges.findCurrentByContactId(conversation.contactId()).orElse(null);
         if (current != null) {
             boolean sameItems = current.sameItems(drafts);
             boolean sameMethod = paymentMethod.matchesProviderBillingType(current.billingType());
             if (sameItems && sameMethod) {
+                if (current.awaitingPayment()) {
+                    prepareConversationProjection(current, now);
+                }
                 return existing(current);
             }
             if (current.status() == JointChargeStatus.RELEASED) {
@@ -188,11 +192,6 @@ public class JointChargeService {
                 throw new PaymentProviderUnavailableException(
                         "the payment provider cannot deactivate the superseded joint charge");
             }
-        } else {
-            JointCharge byKey = charges.findByIdempotencyKey(idempotencyKey).orElse(null);
-            if (byKey != null) {
-                return existing(byKey);
-            }
         }
 
         String customerId = customerId(conversation, now);
@@ -208,22 +207,16 @@ public class JointChargeService {
         if (current != null) {
             closePreviousCharge(current, newChargeId, now);
         }
-        JointCharge pending = JointCharge.pendingCreation(newChargeId, conversation.contactId(),
-                conversation.id(), drafts, tokenHashes, idempotencyKey, paymentMethod, now);
-        try {
-            pending = charges.create(pending);
-        } catch (DuplicateKeyException race) {
-            return existing(charges.findByIdempotencyKey(idempotencyKey)
-                    .orElseThrow(() -> race));
-        }
+        JointCharge pending = charges.create(JointCharge.pendingCreation(newChargeId, conversation.contactId(),
+                conversation.id(), drafts, tokenHashes, "asaas-joint:" + newChargeId, paymentMethod, true, now));
 
-        JointCharge active;
+        JointCharge staged;
         try {
-            active = switch (paymentMethod) {
-                case PIX -> pending.activate(asaas.createPixCharge(new PixChargeRequest(customerId,
+            staged = switch (paymentMethod) {
+                case PIX -> pending.stageActivation(asaas.createPixCharge(new PixChargeRequest(customerId,
                         pending.expectedAmount(), LocalDate.now(clock).plusDays(1),
                         pending.providerDescription(), pending.id())), now);
-                case CREDIT_CARD -> pending.activate(
+                case CREDIT_CARD -> pending.stageActivation(
                         asaas.createCardCheckout(cardCheckout(customerId, pending)), now);
             };
         } catch (RuntimeException failure) {
@@ -236,15 +229,21 @@ public class JointChargeService {
         }
 
         try {
-            active = charges.save(active);
-            active = charges.save(active.makeCurrent(now));
+            staged = charges.save(staged);
         } catch (RuntimeException replacementFailure) {
-            compensateFailedReplacement(active, now, replacementFailure);
+            compensateFailedReplacement(staged, now, replacementFailure);
             throw new JointChargeCancellationRequiresReviewException(
                     "the joint replacement could not be finalized", replacementFailure);
         }
 
-        recordDurableLocators(active, rawTokens, now);
+        recordDurableLocators(staged, rawTokens, now);
+        // Publication is the commit point; a lost acknowledgement cannot trigger cancellation.
+        JointCharge active;
+        try {
+            active = charges.save(staged.publishActivation(now));
+        } catch (RuntimeException failure) {
+            throw new PaymentProviderUnavailableException("joint checkout publication could not be confirmed", failure);
+        }
         prepareConversationProjection(active, now);
         return result(active, rawTokens, false);
     }
@@ -266,16 +265,34 @@ public class JointChargeService {
                 : fiscalData.resolveAsaasCustomerId(conversation, now);
     }
 
-    private void requireMinorConsents(String conversationId, List<JointChargeItemDraft> drafts) {
+    private static void requireCurrentOrder(ContractingOrder order, List<JointChargeItemDraft> drafts) {
+        if (order == null) {
+            return;
+        }
+        if (!order.allAccepted() || order.items().size() != drafts.size()
+                || order.items().stream().anyMatch(item -> drafts.stream().noneMatch(draft -> matches(item, draft)))) {
+            throw new TermsNotAcceptedException("a joint charge requires the current accepted items of the order");
+        }
+    }
+
+    private static boolean matches(ContractingOrderItem item, JointChargeItemDraft draft) {
+        return item.contractingUnitId().equals(draft.contractingUnitId())
+                && item.serviceType().equals(draft.serviceType())
+                && item.environmentLabel().equals(draft.environmentLabel())
+                && Objects.equals(item.environmentSourceMessageId(), draft.environmentSourceMessageId())
+                && item.amount().compareTo(draft.amount()) == 0
+                && item.termsPresentationId().equals(draft.termsPresentationId())
+                && item.termsResource().equals(draft.termsResource());
+    }
+
+    private void requireMinorConsents(ContractingOrder order, List<JointChargeItemDraft> drafts) {
         if (minorConsent == null || minorRequests == null) {
             return;
         }
-        long revision = orders == null ? -1L
-                : orders.findByConversationId(conversationId).map(ContractingOrder::revision).orElse(-1L);
         for (JointChargeItemDraft draft : drafts) {
             minorRequests.findLatestByContractingUnitId(draft.contractingUnitId())
                     .ifPresent(request -> minorConsent.requireAccepted(request.contractingUnitId(),
-                            revision >= 0 ? revision : request.orderRevision()));
+                            order == null ? request.orderRevision() : order.revision()));
         }
     }
 
@@ -320,14 +337,20 @@ public class JointChargeService {
         }
     }
 
-    private void compensateFailedReplacement(JointCharge replacement, Instant now, RuntimeException cause) {
+    private void compensateFailedReplacement(JointCharge staged, Instant now, RuntimeException cause) {
         try {
-            ProviderChargeCancellation.cancel(asaas, replacement.providerChargeId(), replacement.billingType());
-            charges.save(replacement.abandon("REVISION_CANCELLED_AFTER_PROVIDER_FAILURE", now));
-        } catch (RuntimeException compensationFailure) {
-            cause.addSuppressed(compensationFailure);
-            charges.save(replacement.markReview("REVISION_CHARGE_COULD_NOT_BE_CANCELLED",
-                    replacement.providerStatus(), now));
+            JointCharge stored = charges.findById(staged.id()).orElseThrow();
+            if (stored.status() != JointChargeStatus.PENDING_CREATION) {
+                return;
+            }
+            String reason = CheckoutReconciliation.ACTIVATION_NOT_CONFIRMED;
+            JointCharge review = stored.providerChargeId() == null
+                    ? staged.reviewUnpersistedActivation(reason, now) : stored.blockForReview(reason, now);
+            JointCharge blocked = charges.save(review);
+            ProviderChargeCancellation.cancel(asaas, blocked.providerChargeId(), blocked.billingType());
+            charges.save(blocked.supersede(blocked.id(), now));
+        } catch (RuntimeException compensation) {
+            cause.addSuppressed(compensation);
         }
     }
 
@@ -452,8 +475,8 @@ public class JointChargeService {
         boolean review = charge.requiresHumanReview()
                 || items.stream().anyMatch(JointChargeResult.Item::requiresHumanReview);
         return new JointChargeResult(charge.id(), charge.providerChargeId(), charge.status().name(),
-                charge.expectedAmount(), charge.itemizedSummary(), charge.invoiceUrl(),
-                charge.pixPayload(), charge.pixExpiresAt(), duplicate, charge.current(),
+                charge.expectedAmount(), charge.itemizedSummary(), charge.awaitingPayment() ? charge.invoiceUrl() : null,
+                charge.awaitingPayment() ? charge.pixPayload() : null, charge.pixExpiresAt(), duplicate, charge.current(),
                 charge.released(), review, charge.reviewReason(), charge.paidAmount(),
                 charge.paidAt(), charge.supersededByChargeId(), charge.createdAt(),
                 charge.updatedAt(), charge.releasedAt(), items);
@@ -465,25 +488,6 @@ public class JointChargeService {
             return "";
         }
         return value.endsWith("/") ? value.substring(0, value.length() - 1) : value;
-    }
-
-    private static BigDecimal total(List<JointChargeItemDraft> drafts) {
-        return drafts.stream()
-                .map(JointChargeItemDraft::amount)
-                .reduce(BigDecimal.ZERO, BigDecimal::add)
-                .setScale(2, RoundingMode.HALF_UP);
-    }
-
-    private static String idempotencyKey(String contactId, List<JointChargeItemDraft> drafts,
-                                         BigDecimal total, PaymentMethod method) {
-        String evidence = drafts.stream()
-                .sorted(Comparator.comparing(JointChargeItemDraft::contractingUnitId))
-                .map(draft -> draft.contractingUnitId() + "=" + draft.termsPresentationId())
-                .reduce((left, right) -> left + "|" + right)
-                .orElseThrow();
-        String key = "asaas-joint:" + contactId + ":" + evidence + ":"
-                + total.setScale(2, RoundingMode.HALF_UP).toPlainString();
-        return method == PaymentMethod.PIX ? key : key + ":" + method.providerBillingType();
     }
 
     private static String requireConfigured(String value, String field) {
