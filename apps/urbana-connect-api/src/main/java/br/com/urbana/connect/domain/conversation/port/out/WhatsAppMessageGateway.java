@@ -8,6 +8,11 @@ public interface WhatsAppMessageGateway {
 
     void sendTextMessage(String phoneNumber, String bodyText);
 
+    /** Sends a credential without recording the body in the message history. */
+    default void sendPrivateTextMessage(String phoneNumber, String bodyText) {
+        throw new UnsupportedOperationException("private WhatsApp delivery is unavailable");
+    }
+
     void sendGreeting(String phoneNumber);
 
     void sendGuidedTriageOptions(String phoneNumber, List<ServiceCatalogItem> availableServices);

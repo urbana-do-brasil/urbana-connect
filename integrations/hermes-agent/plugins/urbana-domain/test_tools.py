@@ -23,7 +23,7 @@ class FakeResponse:
 
 
 class PluginToolsTest(unittest.TestCase):
-    def test_official_register_exposes_only_the_six_domain_tools(self):
+    def test_official_register_exposes_only_the_twelve_domain_tools(self):
         registered = []
 
         class Context:
@@ -42,11 +42,13 @@ class PluginToolsTest(unittest.TestCase):
                          ["factType", "value", "evidence", "confidence"])
         self.assertIn("ENVIRONMENT", update_schema["parameters"]["properties"]["factType"]["enum"])
 
-    def test_surface_contains_only_six_domain_tools(self):
-        self.assertEqual(len(TOOL_NAMES), 6)
+    def test_surface_contains_only_thirteen_domain_tools(self):
+        self.assertEqual(len(TOOL_NAMES), 13)
         self.assertEqual(set(TOOL_NAMES), {
             "get_customer_profile", "update_customer_fact", "list_available_services",
-            "prepare_terms", "prepare_payment", "request_human_handoff",
+            "prepare_terms", "collect_fiscal_data", "open_minor_consent", "prepare_payment",
+            "get_open_order", "add_order_item", "change_order_item", "remove_order_item",
+            "prepare_order_payment", "request_human_handoff",
         })
 
     def test_tool_descriptions_make_informative_service_lookup_distinct_from_commercial_actions(self):
@@ -66,6 +68,9 @@ class PluginToolsTest(unittest.TestCase):
         self.assertIn("aceitos", descriptions["prepare_payment"].lower())
         self.assertIn("1 serviço por ambiente", descriptions["prepare_payment"].lower())
         self.assertIn("simulação", descriptions["prepare_payment"].lower())
+        self.assertIn("nextaction", descriptions["prepare_payment"].lower())
+        self.assertIn("confirmação é automática", descriptions["prepare_payment"].lower())
+        self.assertIn("não peça comprovante", descriptions["prepare_payment"].lower())
 
     def test_prepare_payment_schema_enumerates_canonical_methods_with_natural_labels(self):
         registered = []
@@ -83,6 +88,97 @@ class PluginToolsTest(unittest.TestCase):
         self.assertIn("PIX", method["description"])
         self.assertIn("cartão de crédito", method["description"].lower())
 
+    def test_order_schemas_are_business_only_and_require_a_number_to_change_or_remove(self):
+        registered = []
+
+        class Context:
+            def register_tool(self, **kwargs):
+                registered.append(kwargs)
+
+        plugin.register(Context())
+        add = next(item["schema"] for item in registered if item["name"] == "add_order_item")
+        change = next(item["schema"] for item in registered if item["name"] == "change_order_item")
+        remove = next(item["schema"] for item in registered if item["name"] == "remove_order_item")
+        pay = next(item["schema"] for item in registered if item["name"] == "prepare_order_payment")
+
+        self.assertEqual(add["parameters"]["required"], ["serviceType", "environment"])
+        self.assertEqual(change["parameters"]["required"], ["itemNumber"])
+        self.assertEqual(remove["parameters"]["required"], ["itemNumber"])
+        self.assertEqual(pay["parameters"]["properties"]["method"]["enum"], ["PIX", "CARD"])
+        self.assertTrue(all(item["schema"]["parameters"]["additionalProperties"] is False
+                            for item in registered))
+
+    def test_order_dispatch_forwards_only_the_number_and_business_fields(self):
+        requests = []
+
+        def opener(req, timeout):
+            requests.append(json.loads(req.data.decode("utf-8")))
+            return FakeResponse({"ok": True, "result": {"status": "ITEM_CHANGED"}})
+
+        result = dispatch_tool("change_order_item", {
+            "itemNumber": 2,
+            "environment": "varanda",
+        }, {"task_id": "session-1"}, PluginClient("http://internal", "token", opener))
+
+        self.assertEqual(json.loads(result)["ok"], True)
+        self.assertEqual(requests[0]["arguments"], {"itemNumber": 2, "environment": "varanda"})
+        self.assertNotIn("contactId", requests[0])
+
+    def test_change_order_item_rejects_an_ambiguous_call_without_a_change(self):
+        result = dispatch_tool("change_order_item", {"itemNumber": 1},
+                               {"task_id": "session-1"}, None)
+
+        self.assertFalse(json.loads(result)["ok"])
+
+    def test_fiscal_schema_opens_private_form_without_model_fields(self):
+        registered = []
+
+        class Context:
+            def register_tool(self, **kwargs):
+                registered.append(kwargs)
+
+        plugin.register(Context())
+        fiscal = next(item["schema"] for item in registered
+                      if item["name"] == "collect_fiscal_data")
+
+        self.assertEqual(fiscal["parameters"]["required"], [])
+        self.assertEqual(fiscal["parameters"]["properties"], {})
+        self.assertIn("link privado", fiscal["description"].lower())
+        self.assertIn("não passam pelo modelo", fiscal["description"].lower())
+
+    def test_private_delivery_descriptions_and_profile_leave_links_and_codes_to_backend(self):
+        for name in ("open_minor_consent", "collect_fiscal_data"):
+            with self.subTest(tool=name):
+                description = plugin._schema(name)["description"].lower()
+                self.assertIn("backend envia o link e o código em mensagens separadas", description)
+                self.assertIn("não peça, envie ou repita", description)
+
+        soul = (Path(__file__).resolve().parents[2] / "profile" / "SOUL.md").read_text()
+        collapsed = " ".join(soul.lower().split())
+        self.assertIn("o backend entrega o link e o código em mensagens separadas", collapsed)
+        self.assertIn("não peça, envie ou repita links nem códigos desses formulários", collapsed)
+        self.assertIn("só informe o envio quando a ferramenta confirmá-lo", collapsed)
+        self.assertNotIn("envie ao responsável legal o link", collapsed)
+        self.assertNotIn("envie o link, peça que a pessoa preencha", collapsed)
+
+    def test_fiscal_dispatch_forwards_no_personal_data(self):
+        requests = []
+
+        def opener(req, timeout):
+            requests.append(json.loads(req.data.decode("utf-8")))
+            return FakeResponse({"ok": True, "result": {
+                "status": "PENDING", "pageUrl": "https://connect.test/pagamento/dados-fiscais/token",
+            }})
+
+        result = dispatch_tool("collect_fiscal_data", {},
+                               {"task_id": "session-1"},
+                               PluginClient("http://internal", "token", opener))
+
+        self.assertEqual(json.loads(result)["ok"], True)
+        self.assertEqual(requests[0]["arguments"], {})
+        self.assertNotIn("contactId", requests[0])
+        self.assertNotIn("taxId", json.dumps(requests[0]))
+
     def test_soul_requires_progressive_replies_and_safe_payment_method_question(self):
         soul = (Path(__file__).resolve().parents[2] / "profile" / "SOUL.md").read_text()
         normalized = soul.lower()
@@ -97,6 +193,11 @@ class PluginToolsTest(unittest.TestCase):
         self.assertIn("tour virtual", collapsed)
         self.assertIn("suporte", collapsed)
         self.assertIn("uma pergunta de perfil por vez", collapsed)
+        self.assertIn("confirmação é automática", collapsed)
+        self.assertIn("não peça comprovante", collapsed)
+        self.assertNotIn("depois de um preparo bem-sucedido, envie o link recebido e peça o comprovante",
+                         collapsed)
+        self.assertIn("no fluxo legado", collapsed)
         self.assertNotIn("await_payment_approval", normalized)
         self.assertNotIn("terms_not_accepted", normalized)
 
@@ -123,6 +224,17 @@ class PluginToolsTest(unittest.TestCase):
         self.assertFalse(payload["ok"])
         self.assertIsInstance(payload["error"], dict)
         self.assertEqual(payload["error"]["code"], "TEMPORARILY_UNAVAILABLE")
+
+    def test_open_minor_consent_has_no_model_arguments_and_is_dispatchable(self):
+        def opener(_req, timeout):
+            return FakeResponse({"ok": True, "result": {"status": "PENDING"}})
+
+        payload = json.loads(dispatch_tool(
+            "open_minor_consent", {}, {"task_id": "session-1"},
+            PluginClient("http://internal", "token", opener)))
+
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["result"]["status"], "PENDING")
 
     def test_handler_catches_missing_runtime_session(self):
         payload = json.loads(dispatch_tool("list_available_services", {}, {}, None))

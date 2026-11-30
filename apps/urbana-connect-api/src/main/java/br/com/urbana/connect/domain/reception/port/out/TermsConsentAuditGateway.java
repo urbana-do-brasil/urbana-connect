@@ -11,4 +11,14 @@ public interface TermsConsentAuditGateway {
     TermsConsentAudit acceptIfPresented(String presentationId, String acceptanceEventId,
                                         String acceptanceMessageId, String acceptanceTextExact,
                                         long conversationVersion, java.time.Instant acceptedAt);
+
+    /**
+     * Latest accepted evidence for one unit. Implementations that cannot rank
+     * durable evidence may keep the empty default; callers then rely on the
+     * presentation id they already resolved.
+     */
+    default Optional<TermsConsentAudit> findLatestAccepted(String conversationId,
+                                                           String contractingUnitId) {
+        return Optional.empty();
+    }
 }

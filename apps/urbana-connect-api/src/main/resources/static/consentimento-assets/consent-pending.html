@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Termo de Consentimento — Urbana do Brasil</title>
+  <link rel="stylesheet" href="/consentimento-assets/consent.css">
+</head>
+<body>
+  <main class="card">
+    <header>
+      <p class="eyebrow">Urbana do Brasil</p>
+      <h1>Termo de Consentimento Informado</h1>
+      <p class="context">{{SERVICE}} · {{ENVIRONMENT}}</p>
+      <p class="meta">Versão {{TERMS_VERSION}} · hash {{TERMS_HASH}}</p>
+    </header>
+
+    <section aria-labelledby="term-title">
+      <h2 id="term-title">Leia o termo antes de registrar o aceite</h2>
+      <pre class="term">{{TERM}}</pre>
+    </section>
+
+    <section class="contacts" aria-labelledby="contacts-title">
+      <h2 id="contacts-title">Canal oficial para exercer direitos</h2>
+      <p>E-mail: <a href="mailto:{{OFFICIAL_EMAIL}}">{{OFFICIAL_EMAIL}}</a></p>
+      <p>Telefone: {{OFFICIAL_PHONE}}</p>
+    </section>
+
+    <form id="consent-form" action="/consentimento-menores/{{TOKEN}}/api/acceptance" method="post" novalidate>
+      <input type="hidden" name="termsVersion" value="{{TERMS_VERSION}}">
+      <input type="hidden" name="termsHash" value="{{TERMS_HASH}}">
+
+      <label for="verificationCode">Código de confirmação recebido na conversa</label>
+      <input id="verificationCode" name="verificationCode" type="text" inputmode="numeric"
+             pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="000000" required>
+
+      <fieldset>
+        <legend>Dados do responsável legal</legend>
+
+        <label for="guardianName">Nome completo do responsável legal</label>
+        <input id="guardianName" name="guardianName" type="text" autocomplete="name" maxlength="200" required>
+
+        <label for="guardianCpf">CPF</label>
+        <input id="guardianCpf" name="guardianCpf" type="text" inputmode="numeric"
+               autocomplete="off" maxlength="14" placeholder="000.000.000-00" required>
+        <small>Digite com ou sem pontuação. A Urbana valida o CPF e guarda apenas os 11 dígitos.</small>
+
+        <label for="guardianAddress">Endereço completo</label>
+        <textarea id="guardianAddress" name="guardianAddress" rows="3" maxlength="500" required></textarea>
+
+        <label for="guardianContact">Contato</label>
+        <input id="guardianContact" name="guardianContact" type="tel" autocomplete="tel"
+               maxlength="20" placeholder="(83) 98800-0000" required>
+
+        <label for="guardianEmail">E-mail</label>
+        <input id="guardianEmail" name="guardianEmail" type="email" autocomplete="email"
+               maxlength="200" required>
+      </fieldset>
+
+      <fieldset>
+        <legend>Dados da criança ou adolescente</legend>
+
+        <label for="childName">Nome completo da criança ou adolescente</label>
+        <input id="childName" name="childName" type="text" maxlength="200" required>
+
+        <label for="childBirthDate">Data de nascimento</label>
+        <input id="childBirthDate" name="childBirthDate" type="date" required>
+      </fieldset>
+
+      <fieldset>
+        <legend>Declaração</legend>
+        <label class="declaration" for="declarationAccepted">
+          <input id="declarationAccepted" name="declarationAccepted" type="checkbox" required>
+          <span>{{DECLARATION}}</span>
+        </label>
+      </fieldset>
+
+      <button type="submit">Registrar consentimento</button>
+      <p id="form-status" role="status" aria-live="polite"></p>
+    </form>
+
+    <footer>
+      <p>Este aceite é separado do aceite dos termos gerais e deve estar concluído antes da cobrança.</p>
+      <p>Versão de teste para homologação interna. A liberação ao público depende da revisão jurídica do documento atualizado.</p>
+    </footer>
+  </main>
+  <script src="/consentimento-assets/consent.js" defer></script>
+</body>
+</html>

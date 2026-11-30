@@ -47,6 +47,40 @@ class MongoIndexProvisioningIntegrationTest {
         assertThat(eventIdIndex.getBoolean("unique", false)).isTrue();
     }
 
+    @Test
+    void provisionsJointChargeIndexesWhenAutoCreationIsDisabled() {
+        List<Document> indexes = mongoTemplate.getCollection("joint_charges")
+                .listIndexes()
+                .into(new ArrayList<>());
+
+        Document currentContactIndex = indexWithKey(indexes, "contactId");
+        assertThat(currentContactIndex).isNotNull();
+        assertThat(currentContactIndex.getBoolean("unique", false)).isTrue();
+
+        Document providerChargeIndex = indexWithKey(indexes, "providerChargeId");
+        assertThat(providerChargeIndex).isNotNull();
+        assertThat(providerChargeIndex.getBoolean("unique", false)).isTrue();
+        assertThat(providerChargeIndex.getBoolean("sparse", false)).isTrue();
+
+        Document tokenIndex = indexes.stream()
+                .filter(index -> new Document("items.briefingTokenHash", 1).equals(index.get("key")))
+                .findFirst()
+                .orElse(null);
+        assertThat(tokenIndex).isNotNull();
+        assertThat(tokenIndex.getBoolean("unique", false)).isTrue();
+    }
+
+    @Test
+    void provisionsSchedulingHandoffRevisionIndexWhenAutoCreationIsDisabled() {
+        List<Document> indexes = mongoTemplate.getCollection("unit_scheduling_handoffs")
+                .listIndexes()
+                .into(new ArrayList<>());
+
+        Document revisionIndex = indexWithKey(indexes, "briefingRevisionKey");
+        assertThat(revisionIndex).isNotNull();
+        assertThat(revisionIndex.getBoolean("unique", false)).isTrue();
+    }
+
     private static Document indexWithKey(List<Document> indexes, String field) {
         return indexes.stream()
                 .filter(index -> new Document(field, 1).equals(index.get("key")))

@@ -1,0 +1,58 @@
+package br.com.urbana.connect.infrastructure.persistence.mongodb.payment;
+
+import br.com.urbana.connect.domain.payment.model.FiscalAddress;
+import br.com.urbana.connect.domain.payment.model.FiscalProfile;
+import br.com.urbana.connect.domain.payment.port.out.FiscalProfileGateway;
+
+import java.util.Optional;
+
+public final class MongoFiscalProfileGateway implements FiscalProfileGateway {
+    private final SpringDataFiscalProfileRepository repository;
+
+    public MongoFiscalProfileGateway(SpringDataFiscalProfileRepository repository) {
+        this.repository = repository;
+    }
+
+    @Override
+    public Optional<FiscalProfile> findByConversationId(String conversationId) {
+        return repository.findByConversationId(conversationId).map(this::toDomain);
+    }
+
+    @Override
+    public FiscalProfile save(FiscalProfile profile) {
+        return toDomain(repository.save(toDocument(profile)));
+    }
+
+    private FiscalProfileDocument toDocument(FiscalProfile profile) {
+        FiscalProfileDocument document = new FiscalProfileDocument();
+        document.setId(profile.id());
+        document.setConversationId(profile.conversationId());
+        document.setContactId(profile.contactId());
+        document.setPersonType(profile.personType());
+        document.setName(profile.name());
+        document.setTaxId(profile.taxId());
+        document.setEmail(profile.email());
+        document.setPostalCode(profile.address().postalCode());
+        document.setStreet(profile.address().street());
+        document.setNumber(profile.address().number());
+        document.setComplement(profile.address().complement());
+        document.setDistrict(profile.address().district());
+        document.setCity(profile.address().city());
+        document.setState(profile.address().state());
+        document.setCountry(profile.address().country());
+        document.setAsaasCustomerId(profile.asaasCustomerId());
+        document.setCreatedAt(profile.createdAt());
+        document.setUpdatedAt(profile.updatedAt());
+        return document;
+    }
+
+    private FiscalProfile toDomain(FiscalProfileDocument document) {
+        return new FiscalProfile(document.getId(), document.getConversationId(),
+                document.getContactId(), document.getPersonType(), document.getName(),
+                document.getTaxId(), document.getEmail(),
+                new FiscalAddress(document.getPostalCode(), document.getStreet(), document.getNumber(),
+                        document.getComplement(), document.getDistrict(), document.getCity(),
+                        document.getState(), document.getCountry()),
+                document.getAsaasCustomerId(), document.getCreatedAt(), document.getUpdatedAt());
+    }
+}

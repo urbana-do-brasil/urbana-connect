@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Urbana do Brasil · Últimas definições dos formulários</title>
+  <style>
+    :root { color-scheme: light; --ink: #301d38; --purple: #5b3474; --muted: #66566c; --border: #ded0e2; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #fbf7f1; color: var(--ink); font: 1rem/1.55 system-ui, sans-serif; }
+    main { width: min(100% - 2rem, 64rem); margin: 2rem auto 4rem; }
+    header { background: radial-gradient(ellipse at 90% 15%, #784c8b, transparent 62%), #392244; color: #fff8f3; border-radius: 1.75rem; padding: clamp(1.5rem, 5vw, 3.5rem); }
+    h1, h2 { font-family: Georgia, serif; font-weight: 500; line-height: 1.05; letter-spacing: -.035em; }
+    h1 { font-size: clamp(2.65rem, 8vw, 5rem); max-width: 15ch; margin: .25em 0; }
+    h2 { font-size: clamp(2rem, 5vw, 3.1rem); margin: .3em 0; }
+    p { margin: .55em 0; }
+    .eyebrow { font-size: .75rem; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; }
+    header p { max-width: 44rem; color: #f6e4f6; }
+    section { margin-block: 2.5rem; }
+    .notice, .card { border-radius: 1rem; padding: 1rem 1.2rem; }
+    .notice { background: #e2eddf; margin: 1.1rem 0; }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .8rem; margin: 1rem 0; }
+    .card { background: #f0e6f6; }
+    .card:nth-child(even) { background: #fbe5db; }
+    .card h3 { margin: 0 0 .3rem; }
+    .card ul { margin: .4rem 0; padding-left: 1.2rem; }
+    fieldset { min-inline-size: 0; margin: 1rem 0; border: 1px solid var(--border); background: #fffdfb; border-radius: 1rem; padding: 1rem 1.2rem; }
+    legend { font-size: 1.2rem; font-weight: 750; padding-inline: .4rem; }
+    .option { display: grid; grid-template-columns: auto 1fr; gap: .6rem; margin: .45rem 0; padding: .58rem .75rem; border: 1px solid var(--border); border-radius: .65rem; cursor: pointer; }
+    .option:has(:checked) { background: #f0e6f6; border-color: var(--purple); }
+    input { accent-color: var(--purple); align-self: start; margin-top: .4rem; }
+    small, .muted { color: var(--muted); }
+    .option small { display: block; font-size: .94rem; }
+    .notes { display: block; margin-top: .8rem; font-weight: 700; }
+    textarea { width: 100%; padding: .6rem; resize: vertical; border: 1px solid #a38da6; border-radius: .65rem; font: inherit; }
+    button { font: inherit; font-weight: 700; color: white; background: var(--purple); border: 1px solid var(--purple); border-radius: 3rem; padding: .55rem 1rem; margin: .25rem .3rem .25rem 0; cursor: pointer; }
+    button + button { background: white; color: var(--purple); }
+    a { color: var(--purple); text-underline-offset: .18em; }
+    :focus-visible { outline: 3px solid #9151af; outline-offset: 3px; }
+    .print-notes { display: none; white-space: pre-wrap; overflow-wrap: anywhere; }
+    @media (max-width: 40rem) { .grid { grid-template-columns: 1fr; } }
+    @media print {
+      header, .notice, .card { background: white; color: black; }
+      header p, small, .muted { color: black; }
+      fieldset, .card { break-inside: avoid; }
+      .actions, textarea, .notes { display: none; }
+      .print-notes { display: block; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <span class="eyebrow">Urbana do Brasil · MVP 1.0</span>
+    <h1>O que falta para copiar as fichas?</h1>
+    <p>Um mapa das perguntas que vamos conferir e três escolhas caso não consigamos recuperar alguma parte do formulário original.</p>
+  </header>
+
+  <section aria-labelledby="campos">
+    <span class="eyebrow">01 · Conferência da equipe</span>
+    <h2 id="campos">Quais são esses campos?</h2>
+    <p>Já sabemos o que as perguntas dizem. Em alguns campos ainda falta conferir se a pessoa pode pular, se pode marcar mais de uma opção e se existe alguma regra especial na hora de responder. É como copiar uma ficha da escola: além do texto, precisamos copiar também os asteriscos e as instruções. <strong>Quando o original estiver disponível, a equipe confere e copia. Você não precisa aprovar campo por campo.</strong></p>
+    <div class="grid">
+      <article class="card">
+        <h3>Interiores e Reforma</h3>
+        <ul>
+          <li>Estilo, mistura de estilos, cores que agradam e cores que não quer.</li>
+          <li>Combinações de pintura, padrões, efeitos e tipos de revestimento.</li>
+          <li>Tipos de móveis, tapetes, cortinas, madeiras e quadros.</li>
+          <li>Plantas, iluminação, nota de 1 a 5 e comentário final.</li>
+        </ul>
+      </article>
+      <article class="card">
+        <h3>Fachada</h3>
+        <ul>
+          <li>Combinações e cores que agradam ou que a pessoa não quer.</li>
+          <li>No caminho de pintura: padrões e efeitos. No de revestimento: tipos de revestimento. A escolha que abre cada caminho já foi conferida.</li>
+          <li>Plantas, iluminação de destaque, nota de 1 a 5 e comentário final.</li>
+        </ul>
+      </article>
+      <article class="card">
+        <h3>Campos iniciais dos três serviços</h3>
+        <p>Conferir as regras que faltam nos blocos de apresentação (como prefere ser chamada, primeira contratação e ocupação), nos dados para nota fiscal e no aceite. Os dados da nota continuam na etapa de pagamento; o aceite continua antes da cobrança.</p>
+      </article>
+      <article class="card">
+        <h3>Pintura e materiais de apoio</h3>
+        <p>Os tipos e a obrigatoriedade das 27 perguntas de Pintura já foram conferidos. Nos quatro serviços, ainda precisamos ter acesso às imagens de exemplo e ao material oficial para espaços de crianças e adolescentes. O vídeo que ensina a medir já foi localizado nos quatro.</p>
+      </article>
+    </div>
+    <div class="notice"><strong>Já aprovado:</strong> manter o fluxo dos formulários oficiais. No primeiro envio, a cliente manda fotos e desenho com medidas. O vídeo que <em>a cliente grava</em> é opcional. O vídeo que <em>ensina a medir</em> é uma ajuda na ficha.</div>
+  </section>
+
+  <section aria-labelledby="escolhas">
+    <span class="eyebrow">02 · Escolhas da CEO</span>
+    <h2 id="escolhas">E se faltar acesso ao original?</h2>
+    <div class="notice">
+      <p><strong>Decisão confirmada:</strong> cada pergunta continua obrigatória ou opcional conforme seu formulário original. As imagens originais serão guardadas e reutilizadas nas mesmas perguntas.</p>
+      <p>A liberação ao público espera a confirmação do consentimento para espaços de menores. Veja o <a href="mvp-decisoes-ceo.md#respostas-ao-guia-complementar--29112026">registro das respostas</a>.</p>
+    </div>
+    <p>Estas escolhas só valem se a equipe não conseguir conferir ou recuperar o material. Marque uma opção por pergunta ou escreva outra. As sugestões preservam o combinado de copiar fielmente as fichas.</p>
+    <form id="decisions">
+      <fieldset data-id="regras">
+        <legend>1. E se não der para saber se uma pergunta pode ficar em branco?</legend>
+        <p>Imagine uma pergunta sobre tapetes sem a estrelinha que mostra se é obrigatória. Sem o original, não dá para saber se a cliente pode pular.</p>
+        <label class="option"><input type="radio" name="regras" value="Esperar a confirmação do formulário"><span><strong>Esperar a confirmação do formulário (sugestão)</strong><small>A equipe trabalha nas partes já conhecidas. A pergunta só fica pronta para uso quando a regra original for confirmada.</small></span></label>
+        <label class="option"><input type="radio" name="regras" value="Pedir uma confirmação por escrito à arquiteta"><span><strong>Pedir uma confirmação por escrito à arquiteta</strong><small>Se o editor não abrir, a arquiteta pode mandar uma cópia ou explicar como o campo funciona. A equipe usa esse registro como referência.</small></span></label>
+        <label class="option"><input type="radio" name="regras" value="Ensaiar só as partes confirmadas"><span><strong>Ensaiar só as partes confirmadas</strong><small>No teste interno, dá para experimentar o que já conhecemos. A parte que falta fica de fora do teste e ainda não está pronta para clientes.</small></span></label>
+        <label class="option"><input type="radio" name="regras" value="Outra resposta"><span><strong>Outra resposta</strong><small>Escreva abaixo o que você faria.</small></span></label>
+        <label class="notes" for="regras-text">Sua proposta ou observação</label>
+        <textarea id="regras-text" name="regras-text" rows="2"></textarea>
+        <p class="print-notes"></p>
+      </fieldset>
+      <fieldset data-id="imagens">
+        <legend>2. E se uma imagem de exemplo não puder ser recuperada?</legend>
+        <p>Algumas perguntas mostram fotos de estilos ou acabamentos. É mais fácil escolher quando você consegue ver a diferença.</p>
+        <label class="option"><input type="radio" name="imagens" value="Pedir a imagem original"><span><strong>Pedir a imagem original (sugestão)</strong><small>A equipe pede a mesma imagem a quem mantém o formulário. Enquanto isso, pode montar a pergunta e deixar a imagem para depois.</small></span></label>
+        <label class="option"><input type="radio" name="imagens" value="Usar uma imagem equivalente aprovada"><span><strong>Usar uma imagem equivalente aprovada</strong><small>Se a antiga sumiu, a arquiteta escolhe outra que ensine a mesma coisa, sem mudar as opções da pergunta.</small></span></label>
+        <label class="option"><input type="radio" name="imagens" value="Testar só com os nomes das opções"><span><strong>Testar só com os nomes das opções</strong><small>No teste interno, aparecem os nomes. Antes de mostrar a ficha a clientes, a equipe volta para resolver as imagens que faltam.</small></span></label>
+        <label class="option"><input type="radio" name="imagens" value="Outra resposta"><span><strong>Outra resposta</strong><small>Escreva abaixo o que você faria.</small></span></label>
+        <label class="notes" for="imagens-text">Sua proposta ou observação</label>
+        <textarea id="imagens-text" name="imagens-text" rows="2"></textarea>
+        <p class="print-notes"></p>
+      </fieldset>
+      <fieldset data-id="consentimento">
+        <legend>3. E se o consentimento para espaços de menores ainda não estiver disponível?</legend>
+        <p>A Urba pergunta se o espaço é para uma criança ou adolescente antes de pedir o aceite. Se a resposta for sim, precisamos do documento certo e de saber como o responsável deve concordar.</p>
+        <label class="option"><input type="radio" name="consentimento" value="Seguir com os demais casos e aguardar o documento"><span><strong>Seguir com os demais casos e aguardar o documento (sugestão)</strong><small>A equipe monta as fichas e os outros caminhos. Nesse caso específico, a Urba não avança para a cobrança até o documento e a forma de aceite estarem confirmados.</small></span></label>
+        <label class="option"><input type="radio" name="consentimento" value="Pedir ajuda da equipe nesses casos"><span><strong>Pedir ajuda da equipe nesses casos</strong><small>A Urba passa a conversa para uma pessoa, que explica os próximos passos. A regra de só seguir depois do aceite correto continua valendo.</small></span></label>
+        <label class="option"><input type="radio" name="consentimento" value="Esperar para liberar os formulários ao público"><span><strong>Esperar para liberar os formulários ao público</strong><small>A equipe pode construir e testar, mas só abre as fichas para clientes quando também estiver pronto o caminho de espaços para menores.</small></span></label>
+        <label class="option"><input type="radio" name="consentimento" value="Outra resposta"><span><strong>Outra resposta</strong><small>Escreva abaixo o que você faria.</small></span></label>
+        <label class="notes" for="consentimento-text">Sua proposta ou observação</label>
+        <textarea id="consentimento-text" name="consentimento-text" rows="2"></textarea>
+        <p class="print-notes"></p>
+      </fieldset>
+      <div class="notice actions">
+        <p id="progress" aria-live="polite"></p>
+        <p id="storage" class="muted">O rascunho fica neste navegador, se ele permitir. Para compartilhar, baixe o arquivo de respostas.</p>
+        <button type="button" id="download">Baixar respostas</button>
+        <button type="button" id="print">Imprimir ou salvar em PDF</button>
+      </div>
+      <noscript><p>Ative o JavaScript para salvar o rascunho e baixar as respostas.</p></noscript>
+    </form>
+  </section>
+  <footer class="muted">
+    Referências: <a href="mvp-decisoes-ceo.html">guia anterior</a> · <a href="mvp-decisoes-ceo.md">decisões aprovadas</a> · <a href="briefings-oficiais-interiores-fachada-reforma.md">inventário de Interiores, Fachada e Reforma</a> · <a href="briefing-oficial-decor-pintura.md">inventário de Pintura</a>.
+  </footer>
+</main>
+<script>
+  const form = document.querySelector('#decisions');
+  const groups = [...form.querySelectorAll('fieldset')];
+  const key = 'urbana-mvp-pendencias-formularios-v1';
+  const read = () => new FormData(form);
+
+  function refresh() {
+    const data = read();
+    let complete = 0;
+    for (const group of groups) {
+      const id = group.dataset.id;
+      const choice = data.get(id);
+      const notes = data.get(`${id}-text`).trim();
+      if (choice && (choice !== 'Outra resposta' || notes)) complete += 1;
+      group.querySelector('.print-notes').textContent = notes ? `Observação: ${notes}` : '';
+    }
+    document.querySelector('#progress').textContent = `${complete} de ${groups.length} escolhas respondidas`;
+  }
+
+  function storageError() {
+    document.querySelector('#storage').textContent = 'O rascunho local não está disponível. Baixe as respostas antes de fechar a página.';
+  }
+
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) || '{}');
+    for (const group of groups) {
+      const id = group.dataset.id;
+      if (typeof saved[id] === 'string') form.elements[id].value = saved[id];
+      if (typeof saved[`${id}-text`] === 'string') form.elements[`${id}-text`].value = saved[`${id}-text`];
+    }
+  } catch {
+    storageError();
+  }
+
+  form.addEventListener('submit', event => event.preventDefault());
+  form.addEventListener('input', () => {
+    refresh();
+    try { localStorage.setItem(key, JSON.stringify(Object.fromEntries(read()))); }
+    catch { storageError(); }
+  });
+
+  document.querySelector('#download').addEventListener('click', () => {
+    const data = read();
+    const lines = groups.flatMap(group => {
+      const id = group.dataset.id;
+      const notes = data.get(`${id}-text`).trim();
+      return [group.querySelector('legend').textContent, `Escolha: ${data.get(id) || 'Sem escolha'}`, ...(notes ? [`Observação: ${notes}`] : []), ''];
+    });
+    const url = URL.createObjectURL(new Blob([['Urbana do Brasil — Pendências dos formulários do MVP', '', ...lines].join('\n')], { type: 'text/plain;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'urbana-pendencias-formularios.txt';
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+
+  window.addEventListener('beforeprint', refresh);
+  document.querySelector('#print').addEventListener('click', () => window.print());
+  refresh();
+</script>
+</body>
+</html>

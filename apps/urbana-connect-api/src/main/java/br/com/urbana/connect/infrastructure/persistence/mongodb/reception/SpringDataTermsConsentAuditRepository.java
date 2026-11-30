@@ -8,4 +8,7 @@ import java.util.Optional;
 public interface SpringDataTermsConsentAuditRepository extends MongoRepository<TermsConsentAuditDocument, String> {
     Optional<TermsConsentAuditDocument> findFirstByConversationIdAndContractingUnitIdAndStatusOrderByPresentedAtDesc(
             String conversationId, String contractingUnitId, TermsConsentStatus status);
+
+    Optional<TermsConsentAuditDocument> findFirstByConversationIdAndContractingUnitIdAndStatusOrderByAcceptedAtDesc(
+            String conversationId, String contractingUnitId, TermsConsentStatus status);
 }

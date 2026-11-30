@@ -25,6 +25,11 @@ public final class MongoTermsConsentAuditGateway implements TermsConsentAuditGat
         return repository.findFirstByConversationIdAndContractingUnitIdAndStatusOrderByPresentedAtDesc(
                 conversationId, unitId, TermsConsentStatus.PRESENTED).map(this::toDomain);
     }
+
+    public Optional<TermsConsentAudit> findLatestAccepted(String conversationId, String unitId) {
+        return repository.findFirstByConversationIdAndContractingUnitIdAndStatusOrderByAcceptedAtDesc(
+                conversationId, unitId, TermsConsentStatus.ACCEPTED).map(this::toDomain);
+    }
     public TermsConsentAudit savePresentationIfAbsent(TermsConsentAudit audit) {
         if (audit == null || audit.status() != TermsConsentStatus.PRESENTED) {
             throw new IllegalArgumentException("only a presented audit can be persisted");

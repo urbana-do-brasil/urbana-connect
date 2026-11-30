@@ -21,8 +21,15 @@ public class DefaultDomainToolService implements DomainToolService {
             case UPDATE_CUSTOMER_FACT -> Map.of("status", "RECORDED", "factType", arguments.get("factType"));
             case PREPARE_TERMS -> Map.of("status", "PRESENTED", "serviceType", arguments.get("serviceType"),
                     "url", "https://fixtures.urbana.local/terms");
+            case COLLECT_FISCAL_DATA -> Map.of("status", "RECORDED",
+                    "personType", arguments.get("personType"));
             case PREPARE_PAYMENT -> Map.of("status", "PREPARED", "serviceType", arguments.get("serviceType"),
                     "instruction", "fixture: pagamento não transacional");
+            case OPEN_MINOR_CONSENT -> throw new IllegalStateException(
+                    "minors consent requires the stateful service");
+            case GET_OPEN_ORDER -> Map.of("status", "OPEN", "items", List.of(), "total", "0.00");
+            case ADD_ORDER_ITEM, CHANGE_ORDER_ITEM, REMOVE_ORDER_ITEM, PREPARE_ORDER_PAYMENT ->
+                    throw new IllegalStateException("open order tools require the stateful service");
             case REQUEST_HUMAN_HANDOFF -> Map.of("status", "HUMAN_MODE", "reason", arguments.get("reason"));
         };
     }

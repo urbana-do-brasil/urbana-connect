@@ -121,6 +121,8 @@ terraform.rc
 
 # Arquivos de chaves e credenciais
 *.json
+# Official briefing schemas are product fixtures, not credentials.
+!apps/urbana-connect-api/src/main/resources/briefing-forms/**/*.json
 *.pem
 *.key
 

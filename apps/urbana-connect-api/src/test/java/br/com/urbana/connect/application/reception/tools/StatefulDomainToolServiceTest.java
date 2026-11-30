@@ -1,6 +1,20 @@
 package br.com.urbana.connect.application.reception.tools;
 
+import br.com.urbana.connect.application.reception.PrivateLinkDelivery;
+import br.com.urbana.connect.domain.minorsconsent.model.MinorConsentRequest;
+import br.com.urbana.connect.application.minorsconsent.MinorConsentService;
+import br.com.urbana.connect.application.notice.NoticePreferenceService;
+import br.com.urbana.connect.application.payment.FiscalFormService;
+import br.com.urbana.connect.application.payment.OrderPaymentResult;
+import br.com.urbana.connect.application.payment.PixCheckoutResult;
+import br.com.urbana.connect.application.payment.PixCheckoutService;
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
+import br.com.urbana.connect.application.reception.OpenOrderService;
+import br.com.urbana.connect.domain.payment.model.FiscalDataLockedException;
+import br.com.urbana.connect.domain.payment.model.FiscalDataRequiredException;
+import br.com.urbana.connect.domain.payment.model.FiscalDataTooEarlyException;
+import br.com.urbana.connect.domain.payment.model.JointChargeCancellationRequiresReviewException;
+import br.com.urbana.connect.domain.payment.model.PaymentProviderUnavailableException;
 import br.com.urbana.connect.domain.reception.model.ActiveTurnLease;
 import br.com.urbana.connect.domain.reception.model.ActiveTurnLeaseStatus;
 import br.com.urbana.connect.domain.reception.model.CustomerFact;
@@ -27,6 +41,7 @@ import br.com.urbana.connect.domain.reception.port.out.TermsConsentAuditGateway;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -36,10 +51,15 @@ import java.util.Collection;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class StatefulDomainToolServiceTest {
     private static final Instant NOW = Instant.parse("2026-08-05T12:00:00Z");
@@ -891,14 +911,23 @@ class StatefulDomainToolServiceTest {
 
             Map<String, Object> result = tools.execute(DomainToolName.PREPARE_PAYMENT, "contact-1",
                     Map.of("serviceType", "DECOR", "method", "PIX"), context("message-payment"));
-            if (status == PaymentStatus.PREPARED) {
-                assertThat(result).containsEntry("status", "ALREADY_PREPARED");
-            } else if (status == PaymentStatus.PROOF_RECEIVED) {
-                assertThat(result).containsEntry("status", "PROOF_RECEIVED");
-            } else if (status == PaymentStatus.CONFIRMED) {
-                assertThat(result).containsEntry("status", "CONFIRMED");
+            if (status == PaymentStatus.CONFIRMED) {
+                assertThat(result).doesNotContainKey("paymentMode");
             } else {
-                assertThat(result).containsEntry("status", "PREPARED");
+                assertThat(result).containsEntry("paymentMode", "LEGACY_PROOF");
+            }
+            if (status == PaymentStatus.PREPARED) {
+                assertThat(result).containsEntry("status", "ALREADY_PREPARED")
+                        .containsEntry("nextAction", "AWAIT_PAYMENT_PROOF");
+            } else if (status == PaymentStatus.PROOF_RECEIVED) {
+                assertThat(result).containsEntry("status", "PROOF_RECEIVED")
+                        .containsEntry("nextAction", "AWAIT_PAYMENT_APPROVAL");
+            } else if (status == PaymentStatus.CONFIRMED) {
+                assertThat(result).containsEntry("status", "CONFIRMED")
+                        .containsEntry("nextAction", "NONE");
+            } else {
+                assertThat(result).containsEntry("status", "PREPARED")
+                        .containsEntry("nextAction", "AWAIT_PAYMENT_PROOF");
             }
         }
     }
@@ -924,6 +953,408 @@ class StatefulDomainToolServiceTest {
 
         assertThat(result).containsEntry("status", "PRESENTED");
         assertThat(conversations.value.termsStatus()).isEqualTo(TermsStatus.PRESENTED);
+    }
+
+    @Test
+    void presentsTheNoticeChoiceAsASeparateOfferFromTheTerms() {
+        CommercialPolicyService policy = new CommercialPolicyService();
+        MemoryConversation conversations = new MemoryConversation();
+        conversations.value = ReceptionConversation.start("contact-1", NOW)
+                .bindContractingUnit("unit-1", "sala", "message-environment", NOW)
+                .selectService("DECOR_INTERIORES", NOW);
+        StatefulDomainToolService tools = new StatefulDomainToolService(policy, conversations,
+                new MemoryFacts(), new MemoryTranscript());
+        tools.setNoticePreferenceService(mock(NoticePreferenceService.class));
+
+        Map<String, Object> result = tools.execute(DomainToolName.PREPARE_TERMS, "contact-1",
+                Map.of("serviceType", "DECOR"), context("message-terms"));
+
+        assertThat(result).containsEntry("status", "PRESENTED");
+        assertThat(result.get("noticePreference")).isInstanceOf(Map.class);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> offer = (Map<String, Object>) result.get("noticePreference");
+        assertThat(offer).containsEntry("status", "OFFERED")
+                .containsEntry("prompt", NoticePreferenceService.OFFER_TEXT)
+                .containsEntry("optInReplyId", NoticePreferenceService.OPT_IN_REPLY_ID)
+                .containsEntry("optOutReplyId", NoticePreferenceService.OPT_OUT_REPLY_ID);
+    }
+
+    @Test
+    void delegatesPixPreparationToTheServerOwnedCheckoutAndAwaitsProviderConfirmation() {
+        CommercialPolicyService policy = new CommercialPolicyService();
+        MemoryConversation conversations = new MemoryConversation();
+        AuditedAcceptance audited = auditedAccepted(policy, conversations, "contact-1");
+        StatefulDomainToolService tools = new StatefulDomainToolService(policy, conversations,
+                new MemoryFacts(), new MemoryTranscript());
+        tools.setTermsAcceptanceUseCase(audited.useCase());
+        PixCheckoutService checkout = mock(PixCheckoutService.class);
+        when(checkout.enabled()).thenReturn(true);
+        when(checkout.createOrResume(any(ReceptionConversation.class), eq("PIX"), any(Instant.class)))
+                .thenReturn(new PixCheckoutResult("charge-1", "pay_1", "AWAITING_PAYMENT",
+                        new BigDecimal("400.00"), "https://sandbox.asaas.com/i/pay_1", "PIX-COPY-PASTE",
+                        NOW.plusSeconds(3600), null, false, false));
+        tools.setPixCheckoutService(checkout);
+
+        Map<String, Object> result = tools.execute(DomainToolName.PREPARE_PAYMENT, "contact-1",
+                Map.of("serviceType", "DECOR", "method", "PIX"), context("message-pix"));
+
+        assertThat(result).containsEntry("status", "AWAITING_PAYMENT")
+                .containsEntry("nextAction", "AWAIT_PAYMENT_CONFIRMATION")
+                .containsEntry("paymentMode", "PROVIDER")
+                .containsEntry("pixPayload", "PIX-COPY-PASTE")
+                .containsEntry("amount", "400.00")
+                .doesNotContainKey("instruction");
+        assertThat((String) result.get("customerMessage"))
+                .contains("confirmação é automática")
+                .doesNotContain("comprovante");
+        verify(checkout).createOrResume(any(ReceptionConversation.class), eq("PIX"), any(Instant.class));
+    }
+
+    @Test
+    void delegatesCardPreparationToTheHostedCheckoutAndReturnsOnlyTheProviderLink() {
+        CommercialPolicyService policy = new CommercialPolicyService();
+        MemoryConversation conversations = new MemoryConversation();
+        AuditedAcceptance audited = auditedAccepted(policy, conversations, "contact-1");
+        StatefulDomainToolService tools = new StatefulDomainToolService(policy, conversations,
+                new MemoryFacts(), new MemoryTranscript());
+        tools.setTermsAcceptanceUseCase(audited.useCase());
+        PixCheckoutService checkout = mock(PixCheckoutService.class);
+        when(checkout.enabled()).thenReturn(true);
+        when(checkout.createOrResume(any(ReceptionConversation.class), eq("CARD"), any(Instant.class)))
+                .thenReturn(new PixCheckoutResult("charge-1", "checkout_1", "AWAITING_PAYMENT",
+                        new BigDecimal("400.00"), "https://sandbox.asaas.com/checkoutSession/show/checkout_1",
+                        null, null, null, false, false, "CREDIT_CARD"));
+        tools.setPixCheckoutService(checkout);
+
+        Map<String, Object> result = tools.execute(DomainToolName.PREPARE_PAYMENT, "contact-1",
+                Map.of("serviceType", "DECOR", "method", "CARD"), context("message-card"));
+
+        assertThat(result).containsEntry("status", "AWAITING_PAYMENT")
+                .containsEntry("nextAction", "AWAIT_PAYMENT_CONFIRMATION")
+                .containsEntry("paymentMode", "PROVIDER")
+                .containsEntry("paymentMethod", "CREDIT_CARD")
+                .containsEntry("paymentUrl",
+                        "https://sandbox.asaas.com/checkoutSession/show/checkout_1")
+                .containsEntry("amount", "400.00")
+                .doesNotContainKey("pixPayload")
+                .doesNotContainKey("instruction");
+        assertThat((String) result.get("customerMessage"))
+                .contains("cartão")
+                .contains("confirmação é automática")
+                .doesNotContain("comprovante")
+                .doesNotContain("Pix");
+        verify(checkout).createOrResume(any(ReceptionConversation.class), eq("CARD"), any(Instant.class));
+    }
+
+    @Test
+    void mapsAnUnavailablePixProviderToASafeCommercialRejection() {
+        CommercialPolicyService policy = new CommercialPolicyService();
+        MemoryConversation conversations = new MemoryConversation();
+        AuditedAcceptance audited = auditedAccepted(policy, conversations, "contact-1");
+        StatefulDomainToolService tools = new StatefulDomainToolService(policy, conversations,
+                new MemoryFacts(), new MemoryTranscript());
+        tools.setTermsAcceptanceUseCase(audited.useCase());
+        PixCheckoutService checkout = mock(PixCheckoutService.class);
+        when(checkout.enabled()).thenReturn(true);
+        when(checkout.createOrResume(any(ReceptionConversation.class), eq("PIX"), any(Instant.class)))
+                .thenThrow(new PaymentProviderUnavailableException("provider offline"));
+        tools.setPixCheckoutService(checkout);
+
+        assertThatThrownBy(() -> tools.execute(DomainToolName.PREPARE_PAYMENT, "contact-1",
+                Map.of("serviceType", "DECOR", "method", "PIX"), context("message-pix")))
+                .isInstanceOf(DomainToolInvocationUseCase.DomainRejectionException.class)
+                .satisfies(error -> assertThat(
+                        ((DomainToolInvocationUseCase.DomainRejectionException) error).code())
+                        .isEqualTo("PAYMENT_PROVIDER_UNAVAILABLE"));
+    }
+
+    @Test
+    void rejectsOrderPaymentWithoutAPaymentMethodBeforeReadingTheOrder() {
+        MemoryConversation conversations = new MemoryConversation();
+        conversations.value = ReceptionConversation.start("conversation-1", "contact-1", NOW);
+        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+                conversations, new MemoryFacts(), new MemoryTranscript());
+
+        DomainToolInvocationUseCase.DomainRejectionException rejection = assertThrows(
+                DomainToolInvocationUseCase.DomainRejectionException.class,
+                () -> tools.execute(DomainToolName.PREPARE_ORDER_PAYMENT, "contact-1", Map.of(),
+                        context("message-order-payment")));
+
+        assertThat(rejection.code()).isEqualTo("PAYMENT_METHOD_INVALID");
+        assertThat(rejection.nextAction()).isEqualTo("ASK_FOR_PAYMENT_METHOD");
+        assertThat(rejection.missingFields()).containsExactly("method");
+    }
+
+    @Test
+    void mapsJointChargeCancellationFailureToTheHumanReviewRejection() {
+        DomainToolInvocationUseCase.DomainRejectionException rejection = orderPaymentRejectionFor(
+                new JointChargeCancellationRequiresReviewException("cancellation not confirmed",
+                        new IllegalStateException("provider rejected cancellation")));
+
+        assertThat(rejection.code()).isEqualTo("CHARGE_CANCELLATION_REQUIRES_REVIEW");
+        assertThat(rejection.nextAction()).isEqualTo("WAIT_OR_HANDOFF");
+        assertThat(rejection.customerMessage()).contains("arquiteta", "cobrança")
+                .doesNotContainIgnoringCase("provider", "exception", "cancellation");
+    }
+
+    @Test
+    void mapsReleasedHumanReviewAndAwaitingProviderPaymentsToStablePayloads() {
+        Map<String, Object> released = orderPaymentPayload(orderPaymentResult(true, false));
+        assertThat(released).containsEntry("status", "CONFIRMED")
+                .containsEntry("nextAction", "NONE")
+                .containsEntry("mode", "SINGLE")
+                .containsEntry("paymentMode", "PROVIDER")
+                .containsEntry("chargeId", "charge-1")
+                .containsEntry("providerChargeId", "pay_1")
+                .containsEntry("amount", "400.00")
+                .containsEntry("paymentMethod", "PIX")
+                .containsEntry("paymentUrl", "https://sandbox.asaas.com/i/pay_1")
+                .containsEntry("pixPayload", "PIX-COPY-PASTE")
+                .containsEntry("pixExpiresAt", NOW.plusSeconds(3600).toString())
+                .containsEntry("customerMessage", "Pagamento gerado para o resumo aprovado.");
+        assertThat(orderItems(released)).singleElement().satisfies(item -> assertThat(item)
+                .containsEntry("number", 1)
+                .containsEntry("serviceType", "DECOR_INTERIORES")
+                .containsEntry("serviceName", "Decor Interiores")
+                .containsEntry("environment", "sala")
+                .containsEntry("price", "400.00")
+                .containsEntry("released", true)
+                .containsEntry("briefingUrl", "https://briefing/1"));
+
+        Map<String, Object> review = orderPaymentPayload(orderPaymentResult(false, true));
+        assertThat(review).containsEntry("status", "PAYMENT_REVIEW")
+                .containsEntry("nextAction", "WAIT_OR_HANDOFF");
+
+        Map<String, Object> awaitingProvider = orderPaymentPayload(orderPaymentResult(false, false));
+        assertThat(awaitingProvider).containsEntry("status", "AWAITING_PAYMENT")
+                .containsEntry("nextAction", "AWAIT_PAYMENT_CONFIRMATION");
+    }
+
+    @Test
+    void returnsAcceptanceRequiredWhenTheOrderStillNeedsItemAcceptance() {
+        MemoryConversation conversations = new MemoryConversation();
+        conversations.value = ReceptionConversation.start("conversation-1", "contact-1", NOW);
+        OpenOrderService orders = mock(OpenOrderService.class);
+        when(orders.preparePayment(eq("contact-1"), eq("PIX"), any(Instant.class)))
+                .thenReturn(new OpenOrderService.PaymentOutcome("ACCEPTANCE_REQUIRED",
+                        orderView(List.of(orderItem(2, false)), false, 2), 2,
+                        "https://connect.test/termos/2",
+                        "Antes de pagar, preciso do seu aceite dos termos do item 2.", true, null));
+        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+                conversations, new MemoryFacts(), new MemoryTranscript());
+        tools.setOpenOrderService(orders);
+
+        Map<String, Object> result = tools.execute(DomainToolName.PREPARE_ORDER_PAYMENT, "contact-1",
+                Map.of("method", "PIX"), context("message-order-payment"));
+
+        assertThat(result).containsEntry("status", "ACCEPTANCE_REQUIRED")
+                .containsEntry("priceChanged", true)
+                .containsEntry("nextAction", "REQUEST_TERMS_ACCEPTANCE")
+                .containsEntry("itemNumber", 2)
+                .containsEntry("termsUrl", "https://connect.test/termos/2")
+                .containsEntry("customerMessage",
+                        "Antes de pagar, preciso do seu aceite dos termos do item 2.")
+                .doesNotContainKeys("mode", "chargeId", "paymentMode");
+    }
+
+    @Test
+    void mapsOrderPaymentFailuresToSafeCommercialRejections() {
+        DomainToolInvocationUseCase.DomainRejectionException alreadyReleased = orderPaymentRejectionFor(
+                new IllegalStateException("charge already released"));
+        assertThat(alreadyReleased.code()).isEqualTo("PAYMENT_ALREADY_CONFIRMED");
+        assertThat(alreadyReleased.nextAction()).isEqualTo("NONE");
+        assertThat(alreadyReleased.customerMessage()).contains("briefings estão liberados");
+
+        DomainToolInvocationUseCase.DomainRejectionException review = orderPaymentRejectionFor(
+                new IllegalStateException("joint charge requires human review before continuing"));
+        assertThat(review.code()).isEqualTo("PAYMENT_REVIEW");
+        assertThat(review.nextAction()).isEqualTo("WAIT_OR_HANDOFF");
+
+        DomainToolInvocationUseCase.DomainRejectionException generic = orderPaymentRejectionFor(
+                new IllegalStateException("unexpected order state"));
+        assertThat(generic.code()).isEqualTo("BUSINESS_RULE_REJECTED");
+        assertThat(generic.nextAction()).isEqualTo("ASK_FOR_CLARIFICATION");
+        assertThat(generic.customerMessage()).doesNotContainIgnoringCase("exception", "state");
+
+        DomainToolInvocationUseCase.DomainRejectionException fiscalRequired = orderPaymentRejectionFor(
+                new FiscalDataRequiredException("fiscal data is required before creating the charge"));
+        assertThat(fiscalRequired.code()).isEqualTo("FISCAL_DATA_REQUIRED");
+        assertThat(fiscalRequired.nextAction()).isEqualTo("ASK_FOR_FISCAL_DATA");
+        assertThat(fiscalRequired.missingFields()).containsExactly("personType", "name", "taxId",
+                "email", "postalCode", "street", "number", "district", "city", "state");
+    }
+
+    @Test
+    void rejectsOpenMinorConsentWhenTheServiceIsUnavailable() {
+        MemoryConversation conversations = new MemoryConversation();
+        conversations.value = ReceptionConversation.start("conversation-1", "contact-1", NOW);
+        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+                conversations, new MemoryFacts(), new MemoryTranscript());
+
+        DomainToolInvocationUseCase.DomainRejectionException rejection = assertThrows(
+                DomainToolInvocationUseCase.DomainRejectionException.class,
+                () -> tools.execute(DomainToolName.OPEN_MINOR_CONSENT, "contact-1", Map.of(),
+                        context("message-minor")));
+
+        assertThat(rejection.code()).isEqualTo("MINOR_CONSENT_REQUIRED");
+        assertThat(rejection.nextAction()).isEqualTo("ASK_FOR_MINOR_CONSENT");
+        assertThat(rejection.customerMessage()).contains("responsável legal");
+    }
+
+    @Test
+    void opensMinorConsentAgainstTheCurrentOrderRevision() {
+        MemoryConversation conversations = new MemoryConversation();
+        conversations.value = ReceptionConversation.start("conversation-1", "contact-1", NOW);
+        OpenOrderService orders = mock(OpenOrderService.class);
+        when(orders.get("contact-1")).thenReturn(orderView(List.of(orderItem(1, false)), false, 1));
+        MinorConsentService minorConsent = mock(MinorConsentService.class);
+        MinorConsentRequest request = mock(MinorConsentRequest.class);
+        when(request.expiresAt()).thenReturn(NOW.plusSeconds(3600));
+        when(minorConsent.open("contact-1", "conversation-1", 3L))
+                .thenReturn(new MinorConsentService.OpenResult(request, "raw-token",
+                        "/consentimento-menores/raw", "https://connect.test/consentimento-menores/raw",
+                        "654321"));
+        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+                conversations, new MemoryFacts(), new MemoryTranscript());
+        tools.setOpenOrderService(orders);
+        tools.setMinorConsentService(minorConsent);
+        tools.setPrivateLinkDelivery(mock(PrivateLinkDelivery.class));
+
+        Map<String, Object> result = tools.execute(DomainToolName.OPEN_MINOR_CONSENT, "contact-1",
+                Map.of(), context("message-minor"));
+
+        assertThat(result).containsEntry("status", "PENDING")
+                .doesNotContainKeys("pageUrl", "verificationCode");
+        verify(minorConsent).open("contact-1", "conversation-1", 3L);
+    }
+
+    @Test
+    void mapsCollectFiscalDataFailuresToSafeRejections() {
+        DomainToolInvocationUseCase.DomainRejectionException tooEarly = collectFiscalDataRejection(
+                throwingFiscalForms(new FiscalDataTooEarlyException("terms are not accepted")));
+        assertThat(tooEarly.code()).isEqualTo("FISCAL_DATA_TOO_EARLY");
+        assertThat(tooEarly.nextAction()).isEqualTo("ASK_FOR_CLEAR_ACCEPTANCE");
+        assertThat(tooEarly.customerMessage()).contains("aceite claro");
+
+        DomainToolInvocationUseCase.DomainRejectionException locked = collectFiscalDataRejection(
+                throwingFiscalForms(new FiscalDataLockedException("fiscal data is already recorded")));
+        assertThat(locked.code()).isEqualTo("FISCAL_DATA_LOCKED");
+        assertThat(locked.nextAction()).isEqualTo("WAIT_OR_HANDOFF");
+        assertThat(locked.customerMessage()).contains("arquiteta");
+
+        DomainToolInvocationUseCase.DomainRejectionException invalid = collectFiscalDataRejection(
+                throwingFiscalForms(new IllegalArgumentException("fiscal form is invalid")));
+        assertThat(invalid.code()).isEqualTo("FISCAL_DATA_INVALID");
+        assertThat(invalid.nextAction()).isEqualTo("ASK_FOR_FISCAL_DATA");
+        assertThat(invalid.missingFields()).hasSize(10);
+    }
+
+    @Test
+    void rejectsCollectFiscalDataWhenTheFormServiceIsUnavailable() {
+        DomainToolInvocationUseCase.DomainRejectionException rejection = collectFiscalDataRejection(null);
+
+        assertThat(rejection.code()).isEqualTo("FISCAL_DATA_INVALID");
+        assertThat(rejection.nextAction()).isEqualTo("ASK_FOR_FISCAL_DATA");
+    }
+
+    @Test
+    void choosesOpenOrderNextActionForEmptyAcceptedAndPendingOrders() {
+        Map<String, Object> empty = openOrderResult(orderView(List.of(), false, null));
+        assertThat(empty).containsEntry("status", "OPEN")
+                .containsEntry("nextAction", "ASK_FOR_ITEM")
+                .containsEntry("allAccepted", false);
+        assertThat((String) empty.get("customerMessage")).contains("ainda não tem itens");
+
+        Map<String, Object> fullyAccepted = openOrderResult(
+                orderView(List.of(orderItem(1, true)), true, null));
+        assertThat(fullyAccepted).containsEntry("nextAction", "ASK_FOR_PAYMENT_METHOD")
+                .containsEntry("allAccepted", true)
+                .containsEntry("revision", 3L);
+        assertThat(orderItems(fullyAccepted)).singleElement().satisfies(item -> assertThat(item)
+                .containsEntry("number", 1)
+                .containsEntry("accepted", true)
+                .containsEntry("termsPresentationId", "presentation-1")
+                .containsEntry("acceptedAt", NOW.toString()));
+        assertThat((String) fullyAccepted.get("customerMessage")).contains("todos os itens têm aceite");
+
+        Map<String, Object> pending = openOrderResult(
+                orderView(List.of(orderItem(1, false)), false, 1));
+        assertThat(pending).containsEntry("nextAction", "REQUEST_TERMS_ACCEPTANCE")
+                .containsEntry("nextAcceptanceItemNumber", 1);
+        assertThat((String) pending.get("customerMessage")).contains("lista numerada");
+
+        MemoryConversation conversations = new MemoryConversation();
+        conversations.value = ReceptionConversation.start("conversation-1", "contact-1", NOW);
+        StatefulDomainToolService withoutOrders = new StatefulDomainToolService(
+                new CommercialPolicyService(), conversations, new MemoryFacts(), new MemoryTranscript());
+        DomainToolInvocationUseCase.DomainRejectionException unavailable = assertThrows(
+                DomainToolInvocationUseCase.DomainRejectionException.class,
+                () -> withoutOrders.execute(DomainToolName.GET_OPEN_ORDER, "contact-1", Map.of(),
+                        context("message-order")));
+        assertThat(unavailable.code()).isEqualTo("ORDER_NOT_AVAILABLE");
+    }
+
+    @Test
+    void requiresServiceEnvironmentAndEvidenceBeforeAddingAnOrderItem() {
+        MemoryConversation conversations = new MemoryConversation();
+        MemoryTranscript transcript = new MemoryTranscript();
+        conversations.value = ReceptionConversation.start("conversation-1", "contact-1", NOW);
+        transcript.messages.put("message-service",
+                message("message-service", "Quero o serviço Decor Interiores."));
+        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+                conversations, new MemoryFacts(), transcript);
+
+        DomainToolInvocationUseCase.DomainRejectionException withoutService = assertThrows(
+                DomainToolInvocationUseCase.DomainRejectionException.class,
+                () -> tools.execute(DomainToolName.ADD_ORDER_ITEM, "contact-1", Map.of(),
+                        context("message-service")));
+        assertThat(withoutService.code()).isEqualTo("SERVICE_NOT_CONFIRMED");
+        assertThat(withoutService.missingFields()).containsExactly("serviceType");
+
+        DomainToolInvocationUseCase.DomainRejectionException unknownService = assertThrows(
+                DomainToolInvocationUseCase.DomainRejectionException.class,
+                () -> tools.execute(DomainToolName.ADD_ORDER_ITEM, "contact-1",
+                        Map.of("serviceType", "SERVICO_INEXISTENTE"), context("message-service")));
+        assertThat(unknownService.code()).isEqualTo("SERVICE_NOT_CONFIRMED");
+        assertThat(unknownService.customerMessage()).contains("qual serviço");
+
+        DomainToolInvocationUseCase.DomainRejectionException withoutEnvironment = assertThrows(
+                DomainToolInvocationUseCase.DomainRejectionException.class,
+                () -> tools.execute(DomainToolName.ADD_ORDER_ITEM, "contact-1",
+                        Map.of("serviceType", "DECOR"), context("message-service")));
+        assertThat(withoutEnvironment.code()).isEqualTo("ENVIRONMENT_NOT_CONFIRMED");
+        assertThat(withoutEnvironment.missingFields()).containsExactly("environment");
+
+        DomainToolInvocationUseCase.DomainRejectionException withoutEnvironmentEvidence = assertThrows(
+                DomainToolInvocationUseCase.DomainRejectionException.class,
+                () -> tools.execute(DomainToolName.ADD_ORDER_ITEM, "contact-1",
+                        Map.of("serviceType", "DECOR", "environment", "sala"),
+                        context("message-service")));
+        assertThat(withoutEnvironmentEvidence.code()).isEqualTo("ENVIRONMENT_NOT_CONFIRMED");
+        assertThat(withoutEnvironmentEvidence.customerMessage()).contains("ambiente");
+    }
+
+    @Test
+    void requiresAnItemNumberAndAnExplicitChangeToChangeAnOrderItem() {
+        MemoryConversation conversations = new MemoryConversation();
+        conversations.value = ReceptionConversation.start("conversation-1", "contact-1", NOW);
+        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+                conversations, new MemoryFacts(), new MemoryTranscript());
+
+        DomainToolInvocationUseCase.DomainRejectionException withoutItemNumber = assertThrows(
+                DomainToolInvocationUseCase.DomainRejectionException.class,
+                () -> tools.execute(DomainToolName.CHANGE_ORDER_ITEM, "contact-1",
+                        Map.of("serviceType", "DECOR"), context("message-change")));
+        assertThat(withoutItemNumber.code()).isEqualTo("ORDER_ITEM_REQUIRED");
+        assertThat(withoutItemNumber.missingFields()).containsExactly("itemNumber");
+
+        DomainToolInvocationUseCase.DomainRejectionException ambiguous = assertThrows(
+                DomainToolInvocationUseCase.DomainRejectionException.class,
+                () -> tools.execute(DomainToolName.CHANGE_ORDER_ITEM, "contact-1",
+                        Map.of("itemNumber", 1), context("message-change")));
+        assertThat(ambiguous.code()).isEqualTo("ORDER_CHANGE_AMBIGUOUS");
+        assertThat(ambiguous.missingFields())
+                .containsExactly("itemNumber", "serviceType", "environment");
     }
 
     private static ToolExecutionContext context(String sourceMessageId) {
@@ -965,6 +1396,96 @@ class StatefulDomainToolServiceTest {
                 accepted.version(), NOW.plusSeconds(2));
         conversations.value = accepted;
         return new AuditedAcceptance(accepted, new br.com.urbana.connect.application.reception.TermsAcceptanceUseCase(audits));
+    }
+
+    private static DomainToolInvocationUseCase.DomainRejectionException orderPaymentRejectionFor(
+            RuntimeException failure) {
+        MemoryConversation conversations = new MemoryConversation();
+        conversations.value = ReceptionConversation.start("conversation-1", "contact-1", NOW);
+        OpenOrderService orders = mock(OpenOrderService.class);
+        when(orders.preparePayment(eq("contact-1"), eq("PIX"), any(Instant.class))).thenThrow(failure);
+        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+                conversations, new MemoryFacts(), new MemoryTranscript());
+        tools.setOpenOrderService(orders);
+        return assertThrows(DomainToolInvocationUseCase.DomainRejectionException.class,
+                () -> tools.execute(DomainToolName.PREPARE_ORDER_PAYMENT, "contact-1",
+                        Map.of("method", "PIX"), context("message-order-payment")));
+    }
+
+    private static Map<String, Object> orderPaymentPayload(OrderPaymentResult payment) {
+        MemoryConversation conversations = new MemoryConversation();
+        conversations.value = ReceptionConversation.start("conversation-1", "contact-1", NOW);
+        OpenOrderService orders = mock(OpenOrderService.class);
+        when(orders.preparePayment(eq("contact-1"), eq("PIX"), any(Instant.class)))
+                .thenReturn(new OpenOrderService.PaymentOutcome(payment.status(),
+                        orderView(List.of(orderItem(1, true)), true, null), null, null,
+                        "Pagamento gerado para o resumo aprovado.", false, payment));
+        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+                conversations, new MemoryFacts(), new MemoryTranscript());
+        tools.setOpenOrderService(orders);
+        return tools.execute(DomainToolName.PREPARE_ORDER_PAYMENT, "contact-1",
+                Map.of("method", "PIX"), context("message-order-payment"));
+    }
+
+    private static OrderPaymentResult orderPaymentResult(boolean released, boolean requiresHumanReview) {
+        String status = released ? "RELEASED" : requiresHumanReview ? "HUMAN_REVIEW" : "AWAITING_PAYMENT";
+        return new OrderPaymentResult("SINGLE", status, "charge-1", "pay_1", new BigDecimal("400.00"),
+                "PIX", "https://sandbox.asaas.com/i/pay_1", "PIX-COPY-PASTE", NOW.plusSeconds(3600),
+                "resumo", false, released, requiresHumanReview,
+                requiresHumanReview ? "manual review" : null,
+                List.of(new OrderPaymentResult.Item(1, "DECOR_INTERIORES", "Decor Interiores", "sala",
+                        new BigDecimal("400.00"), "https://briefing/1", released)));
+    }
+
+    private static Map<String, Object> openOrderResult(OpenOrderService.OrderView view) {
+        MemoryConversation conversations = new MemoryConversation();
+        conversations.value = ReceptionConversation.start("conversation-1", "contact-1", NOW);
+        OpenOrderService orders = mock(OpenOrderService.class);
+        when(orders.get("contact-1")).thenReturn(view);
+        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+                conversations, new MemoryFacts(), new MemoryTranscript());
+        tools.setOpenOrderService(orders);
+        return tools.execute(DomainToolName.GET_OPEN_ORDER, "contact-1", Map.of(),
+                context("message-order"));
+    }
+
+    private static DomainToolInvocationUseCase.DomainRejectionException collectFiscalDataRejection(
+            FiscalFormService forms) {
+        MemoryConversation conversations = new MemoryConversation();
+        conversations.value = ReceptionConversation.start("conversation-1", "contact-1", NOW);
+        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+                conversations, new MemoryFacts(), new MemoryTranscript());
+        if (forms != null) {
+            tools.setFiscalFormService(forms);
+            tools.setPrivateLinkDelivery(mock(PrivateLinkDelivery.class));
+        }
+        return assertThrows(DomainToolInvocationUseCase.DomainRejectionException.class,
+                () -> tools.execute(DomainToolName.COLLECT_FISCAL_DATA, "contact-1", Map.of(),
+                        context("message-fiscal")));
+    }
+
+    private static FiscalFormService throwingFiscalForms(RuntimeException failure) {
+        FiscalFormService forms = mock(FiscalFormService.class);
+        when(forms.open(any(), any())).thenThrow(failure);
+        return forms;
+    }
+
+    private static OpenOrderService.OrderView orderView(List<OpenOrderService.OrderView.Item> items,
+                                                        boolean allAccepted,
+                                                        Integer nextAcceptanceItemNumber) {
+        return new OpenOrderService.OrderView(items, new BigDecimal("400.00"), "1 item", allAccepted,
+                nextAcceptanceItemNumber, 3L, List.of());
+    }
+
+    private static OpenOrderService.OrderView.Item orderItem(int number, boolean accepted) {
+        return new OpenOrderService.OrderView.Item(number, "item-" + number, "DECOR_INTERIORES",
+                "Decor Interiores", "sala", new BigDecimal("400.00"), accepted,
+                accepted ? "presentation-" + number : null, accepted ? NOW : null);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> orderItems(Map<String, Object> payload) {
+        return (List<Map<String, Object>>) payload.get("items");
     }
 
     private record AuditedAcceptance(ReceptionConversation conversation,

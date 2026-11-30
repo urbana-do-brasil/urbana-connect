@@ -122,6 +122,21 @@ services:
       HERMES_SESSION_TIMEOUT_MS: ${HERMES_SESSION_TIMEOUT_MS:-180000}
       HERMES_ACTIVE_TURN_LEASE_SECONDS: ${HERMES_ACTIVE_TURN_LEASE_SECONDS:-240}
       HERMES_POC_CLAIM_TTL: ${HERMES_POC_CLAIM_TTL:-240s}
+      # Safe default-off operator panel. Enabling it requires a non-blank
+      # token; production operator identity provisioning remains out of scope.
+      OPERATOR_PANEL_ENABLED: ${OPERATOR_PANEL_ENABLED:-false}
+      OPERATOR_PANEL_API_TOKEN: ${OPERATOR_PANEL_API_TOKEN:-}
+      OPERATOR_PANEL_BASE_URL: ${OPERATOR_PANEL_BASE_URL:-http://127.0.0.1:3000}
+      OPERATOR_PANEL_NOTIFICATIONS_ENABLED: ${OPERATOR_PANEL_NOTIFICATIONS_ENABLED:-false}
+      OPERATOR_PANEL_NOTIFICATIONS_RECIPIENT: ${OPERATOR_PANEL_NOTIFICATIONS_RECIPIENT:-}
+      # The browser reaches the protected briefing page through the poc-chat
+      # ingress, not the backend port. A sandbox checkout needs an explicitly
+      # public URL here; the localhost default is test-only.
+      BRIEFING_BASE_URL: ${BRIEFING_BASE_URL:-http://localhost:3000}
+      # Payment provider and demo endpoints stay explicitly off in this stack.
+      # No Asaas client is constructed while ASAAS_ENABLED is false.
+      ASAAS_ENABLED: ${ASAAS_ENABLED:-false}
+      PAYMENTS_POC_API_ENABLED: ${PAYMENTS_POC_API_ENABLED:-false}
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=64m

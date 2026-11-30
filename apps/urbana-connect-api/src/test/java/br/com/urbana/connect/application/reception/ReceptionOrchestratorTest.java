@@ -21,6 +21,7 @@ import br.com.urbana.connect.domain.reception.model.TermsStatus;
 import br.com.urbana.connect.domain.reception.model.TermsConsentAudit;
 import br.com.urbana.connect.domain.reception.model.TermsConsentStatus;
 import br.com.urbana.connect.domain.reception.model.CommercialStage;
+import br.com.urbana.connect.application.operator.WindowGuardedResumeGateway;
 import br.com.urbana.connect.domain.reception.port.out.AgentSessionLinkGateway;
 import br.com.urbana.connect.domain.reception.port.out.ActiveTurnLeaseGateway;
 import br.com.urbana.connect.domain.reception.model.AgentSessionLink;
@@ -32,6 +33,21 @@ import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGate
 import br.com.urbana.connect.domain.reception.port.out.ReceptionTranscriptGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionTurnGateway;
 import br.com.urbana.connect.domain.reception.port.out.TermsConsentAuditGateway;
+import br.com.urbana.connect.application.notice.NoticePreferenceService;
+import br.com.urbana.connect.application.payment.BriefingLinkDeliveryService;
+import br.com.urbana.connect.application.payment.PaymentProperties;
+import br.com.urbana.connect.domain.briefing.port.out.BriefingRetentionGateway;
+import br.com.urbana.connect.domain.payment.model.AsaasPixCharge;
+import br.com.urbana.connect.domain.payment.model.JointCharge;
+import br.com.urbana.connect.domain.payment.model.PaymentCharge;
+import br.com.urbana.connect.domain.payment.port.out.JointChargeGateway;
+import br.com.urbana.connect.domain.payment.port.out.PaymentChargeGateway;
+import br.com.urbana.connect.domain.notice.model.NoticePreference;
+import br.com.urbana.connect.domain.notice.model.NoticePreferenceStatus;
+import br.com.urbana.connect.domain.notice.port.out.NoticePreferenceGateway;
+import br.com.urbana.connect.domain.funds.model.AiFundsState;
+import br.com.urbana.connect.application.funds.AiFundsGate;
+import br.com.urbana.connect.domain.funds.port.out.AiFundsStateGateway;
 import br.com.urbana.connect.domain.reception.model.ReceptionMessageDirection;
 import org.junit.jupiter.api.Test;
 
@@ -586,6 +602,39 @@ class ReceptionOrchestratorTest {
         assertThat(failedConversations.value.mode()).isEqualTo(
                 br.com.urbana.connect.domain.reception.model.ReceptionMode.HUMAN);
         assertThat(failedTranscript.messages).hasSize(1);
+    }
+
+    @Test
+    void closedCustomerWindowSuppressesTheProactiveMessageWithoutFabricatingAnOutboundRecord() {
+        MemoryConversation conversations = new MemoryConversation();
+        ReceptionConversation human = new ReceptionConversation("conversation-window", "poc:ana",
+                ReceptionMode.HUMAN, CommercialStage.BRIEFING, "DECOR_INTERIORES", TermsStatus.ACCEPTED,
+                PaymentStatus.CONFIRMED, "cliente pediu uma pessoa", NOW, NOW, 0);
+        conversations.value = human;
+        MemoryTranscript transcript = new MemoryTranscript();
+        transcript.messages.add(new ReceptionMessage("contact-message", "contact-event", "turn-1",
+                human.id(), human.contactId(), ReceptionMessageDirection.INBOUND,
+                ReceptionMessageSender.CONTACT, ReceptionMessageType.TEXT, "Olá", null, null,
+                NOW.minus(Duration.ofHours(25))));
+        CapturingResumeGateway send = new CapturingResumeGateway(
+                HermesResumeGateway.Action.SEND_MESSAGE, "Retomamos o atendimento por aqui.");
+        send.nextStep = "BRIEFING";
+        WindowGuardedResumeGateway guarded = new WindowGuardedResumeGateway(send, () -> false);
+        ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
+                new HermesSessionService(new FakeSessions("unused"), new MemoryLinks()), conversations,
+                new MemoryFacts(), transcript, new MemoryTurns(), new CommercialPolicyService(),
+                new ReceptionTurnCoordinator(), Clock.fixed(NOW, ZoneOffset.UTC));
+
+        ReceptionOrchestrator.ResumeReceipt receipt = orchestrator.returnToUrba(
+                "poc:ana", "return-window", human.version(), guarded);
+
+        assertThat(receipt.ownership()).isEqualTo("URBA");
+        assertThat(receipt.status()).isEqualTo(ResumeStatus.COMPLETED);
+        assertThat(receipt.customerMessage()).isNull();
+        assertThat(conversations.value.mode()).isEqualTo(ReceptionMode.AI);
+        assertThat(transcript.messages).hasSize(1);
+        assertThat(transcript.messages).noneMatch(message ->
+                message.direction() == ReceptionMessageDirection.OUTBOUND);
     }
 
     @Test
@@ -1179,6 +1228,139 @@ class ReceptionOrchestratorTest {
     }
 
     @Test
+    void recordsNoticeWithdrawalWhileHumanOwnsConversationWithoutAnswering() {
+        MemoryConversation conversations = new MemoryConversation();
+        conversations.value = ReceptionConversation.start("conversation-1", "poc:ana", NOW)
+                .bindContractingUnit("unit-1", "sala", "message-environment", NOW)
+                .requestHumanHandoff("cliente pediu uma pessoa", NOW);
+        MemoryPreferences preferences = new MemoryPreferences();
+        preferences.granted("poc:ana", "unit-1");
+        MemoryTranscript transcript = new MemoryTranscript();
+        CapturingSessions sessions = new CapturingSessions();
+        ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
+                new HermesSessionService(sessions, new MemoryLinks()), conversations, new MemoryFacts(),
+                transcript, new MemoryTurns(), new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                Clock.fixed(NOW, ZoneOffset.UTC));
+        orchestrator.setNoticePreferenceService(new NoticePreferenceService(preferences, conversations));
+
+        ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(new InboundConversationEvent(
+                "withdraw-human", "poc:ana", ReceptionMessageType.TEXT, "AVISOS NÃO", NOW.plusSeconds(5)));
+
+        assertThat(receipt.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.BLOCKED_BY_HUMAN);
+        assertThat(receipt.output()).isNull();
+        assertThat(preferences.find("poc:ana", "unit-1").orElseThrow().status())
+                .isEqualTo(NoticePreferenceStatus.WITHDRAWN);
+        assertThat(conversations.value.mode()).isEqualTo(ReceptionMode.HUMAN);
+        assertThat(conversations.value.handoffReason()).isEqualTo("cliente pediu uma pessoa");
+        assertThat(transcript.messages).filteredOn(message ->
+                message.direction() == ReceptionMessageDirection.OUTBOUND).isEmpty();
+        assertThat(sessions.chatCalls).isZero();
+    }
+
+    @Test
+    void recordsNoticeWithdrawalBeforeAiFundsGateWithoutAnswering() {
+        MemoryConversation conversations = new MemoryConversation();
+        conversations.value = ReceptionConversation.start("conversation-1", "poc:ana", NOW)
+                .bindContractingUnit("unit-1", "sala", "message-environment", NOW)
+                .selectService("DECOR_INTERIORES", NOW);
+        MemoryPreferences preferences = new MemoryPreferences();
+        preferences.granted("poc:ana", "unit-1");
+        MemoryTranscript transcript = new MemoryTranscript();
+        CapturingSessions sessions = new CapturingSessions();
+        ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
+                new HermesSessionService(sessions, new MemoryLinks()), conversations, new MemoryFacts(),
+                transcript, new MemoryTurns(), new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                Clock.fixed(NOW, ZoneOffset.UTC));
+        orchestrator.setNoticePreferenceService(new NoticePreferenceService(preferences, conversations));
+        orchestrator.setAiFundsGate(new AiFundsGate(new ExhaustedFundsState()));
+
+        ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(new InboundConversationEvent(
+                "withdraw-funds", "poc:ana", ReceptionMessageType.TEXT, "AVISOS NÃO", NOW.plusSeconds(5)));
+
+        assertThat(receipt.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.BLOCKED_BY_HUMAN);
+        assertThat(receipt.output()).isNull();
+        assertThat(preferences.find("poc:ana", "unit-1").orElseThrow().status())
+                .isEqualTo(NoticePreferenceStatus.WITHDRAWN);
+        assertThat(conversations.value.mode()).isEqualTo(ReceptionMode.HUMAN);
+        assertThat(conversations.value.handoffReason())
+                .isEqualTo(br.com.urbana.connect.application.funds.AiFundsHandoff.REASON);
+        assertThat(transcript.messages).filteredOn(message ->
+                message.direction() == ReceptionMessageDirection.OUTBOUND).isEmpty();
+        assertThat(sessions.chatCalls).isZero();
+    }
+
+    @Test
+    void recordsNoticeWithdrawalInTheNormalFlowAndAcknowledgesWithoutCallingTheModel() {
+        MemoryConversation conversations = new MemoryConversation();
+        conversations.value = ReceptionConversation.start("conversation-1", "poc:ana", NOW)
+                .bindContractingUnit("unit-1", "sala", "message-environment", NOW)
+                .selectService("DECOR_INTERIORES", NOW);
+        MemoryPreferences preferences = new MemoryPreferences();
+        preferences.granted("poc:ana", "unit-1");
+        MemoryTranscript transcript = new MemoryTranscript();
+        CapturingSessions sessions = new CapturingSessions();
+        ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
+                new HermesSessionService(sessions, new MemoryLinks()), conversations, new MemoryFacts(),
+                transcript, new MemoryTurns(), new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                Clock.fixed(NOW, ZoneOffset.UTC));
+        orchestrator.setNoticePreferenceService(new NoticePreferenceService(preferences, conversations));
+
+        ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(new InboundConversationEvent(
+                "withdraw-normal", "poc:ana", ReceptionMessageType.TEXT, "AVISOS NÃO", NOW.plusSeconds(5)));
+
+        assertThat(receipt.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.COMPLETED);
+        assertThat(preferences.find("poc:ana", "unit-1").orElseThrow().status())
+                .isEqualTo(NoticePreferenceStatus.WITHDRAWN);
+        assertThat(transcript.messages).filteredOn(message ->
+                message.direction() == ReceptionMessageDirection.OUTBOUND)
+                .singleElement()
+                .satisfies(message -> assertThat(message.text()).contains("não receberá os avisos"));
+        assertThat(sessions.chatCalls).isZero();
+    }
+
+    @Test
+    void reissuesTheReleasedBriefingLinkWithoutCallingTheModelOrStoringTheLocator() {
+        MemoryConversation conversations = new MemoryConversation();
+        conversations.value = ReceptionConversation.start("conversation-1", "poc:ana", NOW)
+                .bindContractingUnit("unit-1", "sala", "message-environment", NOW)
+                .selectService("DECOR_INTERIORES", NOW);
+        MemoryTranscript transcript = new MemoryTranscript();
+        CapturingSessions sessions = new CapturingSessions();
+        MemoryCharges charges = new MemoryCharges();
+        charges.current = releasedCharge();
+        PaymentProperties properties = new PaymentProperties();
+        properties.setBriefingBaseUrl("https://briefing.urbana.test");
+        ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
+                new HermesSessionService(sessions, new MemoryLinks()), conversations, new MemoryFacts(),
+                transcript, new MemoryTurns(), new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                Clock.fixed(NOW, ZoneOffset.UTC));
+        BriefingLinkDeliveryService linkDelivery = new BriefingLinkDeliveryService(
+                conversations, charges, new EmptyJointCharges(), properties);
+        BriefingRetentionGateway retentions = mock(BriefingRetentionGateway.class);
+        when(retentions.findByContractingUnitId("unit-1")).thenReturn(Optional.empty());
+        linkDelivery.setBriefingRetentionGateway(retentions);
+        orchestrator.setBriefingLinkDeliveryService(linkDelivery);
+
+        ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(new InboundConversationEvent(
+                "briefing-link-1", "poc:ana", ReceptionMessageType.TEXT,
+                "Pode reenviar o link do briefing?", NOW.plusSeconds(5)));
+
+        assertThat(receipt.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.COMPLETED);
+        assertThat(receipt.output()).isNotNull();
+        assertThat(receipt.output().message())
+                .contains("https://briefing.urbana.test/briefing/")
+                .contains("confirmação pelo WhatsApp");
+        assertThat(sessions.chatCalls).isZero();
+        assertThat(transcript.messages).filteredOn(message ->
+                message.direction() == ReceptionMessageDirection.OUTBOUND)
+                .singleElement()
+                .satisfies(message -> assertThat(message.text())
+                        .contains("Reenviei o link")
+                        .doesNotContain("https://"));
+        assertThat(charges.current.briefingTokenHash()).isNotEqualTo("old-hash");
+    }
+
+    @Test
     void validatesBatchPresenceAndContactOwnershipBeforePersistingAnything() {
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(new FakeSessions("unused"), new MemoryLinks()), new MemoryConversation(),
@@ -1313,6 +1495,100 @@ class ReceptionOrchestratorTest {
         ReceptionConversation value;
         @Override public Optional<ReceptionConversation> findByContactId(String contactId) { return Optional.ofNullable(value); }
         @Override public ReceptionConversation save(ReceptionConversation conversation) { return value = conversation; }
+    }
+
+    private static PaymentCharge releasedCharge() {
+        return PaymentCharge.pendingCreation("charge-1", "conversation-1", "poc:ana", "unit-1",
+                        "DECOR_INTERIORES", "terms-1", "https://fixtures.urbana.local/terms",
+                        new java.math.BigDecimal("400.00"), "old-hash", "idem-1", NOW)
+                .activate(new AsaasPixCharge("pay-1", "PENDING",
+                        "https://sandbox.asaas.com/i/pay-1", "PIX", null, null), NOW)
+                .release("RECEIVED", NOW.plusSeconds(1));
+    }
+
+    private static final class MemoryCharges implements PaymentChargeGateway {
+        private PaymentCharge current;
+
+        @Override public Optional<PaymentCharge> findById(String id) { return Optional.ofNullable(current); }
+        @Override public Optional<PaymentCharge> findByIdempotencyKey(String key) { return Optional.empty(); }
+        @Override public Optional<PaymentCharge> findCurrentByContractingUnitId(String unitId) {
+            return Optional.ofNullable(current);
+        }
+        @Override public Optional<PaymentCharge> findByProviderChargeId(String id) { return Optional.empty(); }
+        @Override public Optional<PaymentCharge> findByBriefingTokenHash(String hash) {
+            return current != null && current.briefingTokenHash().equals(hash)
+                    ? Optional.of(current) : Optional.empty();
+        }
+        @Override public List<PaymentCharge> findByConversationId(String conversationId) {
+            return current == null ? List.of() : List.of(current);
+        }
+        @Override public PaymentCharge create(PaymentCharge charge) { return current = charge; }
+        @Override public PaymentCharge save(PaymentCharge charge) { return current = charge; }
+        @Override public boolean markReleased(String chargeId, String providerStatus, Instant now) {
+            return false;
+        }
+    }
+
+    private static final class EmptyJointCharges implements JointChargeGateway {
+        @Override public Optional<JointCharge> findById(String id) { return Optional.empty(); }
+        @Override public Optional<JointCharge> findByIdempotencyKey(String key) { return Optional.empty(); }
+        @Override public Optional<JointCharge> findCurrentByContactId(String contactId) { return Optional.empty(); }
+        @Override public Optional<JointCharge> findByProviderChargeId(String id) { return Optional.empty(); }
+        @Override public Optional<JointCharge> findByBriefingTokenHash(String hash) { return Optional.empty(); }
+        @Override public List<JointCharge> findByContactId(String contactId) { return List.of(); }
+        @Override public JointCharge create(JointCharge charge) { return charge; }
+        @Override public JointCharge save(JointCharge charge) { return charge; }
+        @Override public boolean markReleased(String chargeId, String providerStatus, Instant now) {
+            return false;
+        }
+    }
+
+    private static final class MemoryPreferences implements NoticePreferenceGateway {
+        private final Map<String, NoticePreference> values = new HashMap<>();
+
+        void granted(String contactId, String contractingUnitId) {
+            NoticePreference preference = new NoticePreference(
+                    NoticePreference.idFor(contactId, contractingUnitId), contactId, contractingUnitId,
+                    "conversation-1", "terms-1", NoticePreferenceStatus.GRANTED, NOW.minusSeconds(60),
+                    "offer-message", "choice-message", "choice-event", "AVISOS SIM", NOW.minusSeconds(30), 1);
+            values.put(preference.id(), preference);
+        }
+
+        @Override
+        public Optional<NoticePreference> find(String contactId, String contractingUnitId) {
+            return Optional.ofNullable(values.get(NoticePreference.idFor(contactId, contractingUnitId)));
+        }
+
+        @Override
+        public NoticePreference offerIfAbsent(NoticePreference offer) {
+            return values.computeIfAbsent(offer.id(), ignored -> offer);
+        }
+
+        @Override
+        public Optional<NoticePreference> applyChoice(String id, long expectedVersion,
+                                                      NoticePreference decision, Instant now) {
+            NoticePreference current = values.get(id);
+            if (current == null || current.version() != expectedVersion) {
+                return Optional.empty();
+            }
+            values.put(id, decision);
+            return Optional.of(decision);
+        }
+    }
+
+    private static final class ExhaustedFundsState implements AiFundsStateGateway {
+        @Override
+        public Optional<AiFundsState> find() {
+            return Optional.of(new AiFundsState(AiFundsState.SINGLETON_ID, 1L,
+                    java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO,
+                    "2026-11", java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO,
+                    false, true, NOW, 1L));
+        }
+
+        @Override
+        public AiFundsState save(AiFundsState state) {
+            return state;
+        }
     }
     private static final class MemoryFacts implements CustomerFactGateway {
         int findCalls;

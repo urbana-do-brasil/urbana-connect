@@ -1,6 +1,7 @@
 package br.com.urbana.connect.application.reception;
 
 import br.com.urbana.connect.application.reception.tools.StatefulDomainToolService;
+import br.com.urbana.connect.application.funds.AiFundsHandoff;
 import br.com.urbana.connect.domain.reception.model.AgentNextAction;
 import br.com.urbana.connect.domain.reception.model.AgentOutput;
 import br.com.urbana.connect.domain.reception.model.DomainToolInvocation;
@@ -96,18 +97,21 @@ public final class ReceptionTurnReconciliationService {
 
         ReceptionConversation current = conversations.findByContactId(turn.contactId()).orElse(null);
         if (current != null && current.mode() == ReceptionMode.HUMAN) {
-            String ackEventId = StatefulDomainToolService.handoffAckEventId(current);
-            if (transcript.findByEventId(ackEventId).isEmpty()) {
-                transcript.appendIfAbsent(new ReceptionMessage(UUID.randomUUID().toString(), ackEventId,
-                        turn.correlationId(), current.id(), turn.contactId(), ReceptionMessageDirection.OUTBOUND,
-                        ReceptionMessageSender.URBA, ReceptionMessageType.TEXT,
-                        StatefulDomainToolService.HUMAN_HANDOFF_ACK, null, null, clock.instant()));
+            if (!AiFundsHandoff.isQueued(current)) {
+                String ackEventId = StatefulDomainToolService.handoffAckEventId(current);
+                if (transcript.findByEventId(ackEventId).isEmpty()) {
+                    transcript.appendIfAbsent(new ReceptionMessage(UUID.randomUUID().toString(), ackEventId,
+                            turn.correlationId(), current.id(), turn.contactId(), ReceptionMessageDirection.OUTBOUND,
+                            ReceptionMessageSender.URBA, ReceptionMessageType.TEXT,
+                            StatefulDomainToolService.HUMAN_HANDOFF_ACK, null, null, clock.instant()));
+                }
             }
             turns.save(turn.blockByHuman(clock.instant()));
             if (leases != null) {
                 leases.releaseForReconciliation(turn.hermesSessionId(), turn.id());
             }
-            return Optional.of(StatefulDomainToolService.HUMAN_HANDOFF_ACK);
+            return Optional.of(AiFundsHandoff.isQueued(current)
+                    ? AiFundsHandoff.REASON : StatefulDomainToolService.HUMAN_HANDOFF_ACK);
         }
 
         Checkpoint checkpoint = Checkpoint.parse(turn.historyCheckpoint()).orElse(null);
@@ -131,18 +135,21 @@ public final class ReceptionTurnReconciliationService {
         ReceptionConversation conversation = conversations.findByContactId(turn.contactId()).orElse(null);
         if (conversation == null) return Optional.empty();
         if (conversation.mode() == ReceptionMode.HUMAN) {
-            String ackEventId = StatefulDomainToolService.handoffAckEventId(conversation);
-            if (transcript.findByEventId(ackEventId).isEmpty()) {
-                transcript.appendIfAbsent(new ReceptionMessage(UUID.randomUUID().toString(), ackEventId,
-                        turn.correlationId(), conversation.id(), turn.contactId(), ReceptionMessageDirection.OUTBOUND,
-                        ReceptionMessageSender.URBA, ReceptionMessageType.TEXT,
-                        StatefulDomainToolService.HUMAN_HANDOFF_ACK, null, null, clock.instant()));
+            if (!AiFundsHandoff.isQueued(conversation)) {
+                String ackEventId = StatefulDomainToolService.handoffAckEventId(conversation);
+                if (transcript.findByEventId(ackEventId).isEmpty()) {
+                    transcript.appendIfAbsent(new ReceptionMessage(UUID.randomUUID().toString(), ackEventId,
+                            turn.correlationId(), conversation.id(), turn.contactId(), ReceptionMessageDirection.OUTBOUND,
+                            ReceptionMessageSender.URBA, ReceptionMessageType.TEXT,
+                            StatefulDomainToolService.HUMAN_HANDOFF_ACK, null, null, clock.instant()));
+                }
             }
             turns.save(turn.blockByHuman(clock.instant()));
             if (leases != null) {
                 leases.releaseForReconciliation(turn.hermesSessionId(), turn.id());
             }
-            return Optional.of(StatefulDomainToolService.HUMAN_HANDOFF_ACK);
+            return Optional.of(AiFundsHandoff.isQueued(conversation)
+                    ? AiFundsHandoff.REASON : StatefulDomainToolService.HUMAN_HANDOFF_ACK);
         }
         boolean newerInbound = transcript.findByConversationId(conversation.id()).stream()
                 .filter(message -> message.direction() == ReceptionMessageDirection.INBOUND)
@@ -203,6 +210,10 @@ public final class ReceptionTurnReconciliationService {
                     "O pagamento está preparado. Esta etapa da POC é uma simulação: considere 1 serviço para "
                             + "cada ambiente contratado e envie o comprovante por aqui.",
                     AgentNextAction.AWAIT_PAYMENT_PROOF);
+            case AWAITING_PROVIDER -> new AgentOutput(
+                    "O Pix já foi gerado. A confirmação é automática; o briefing será liberado após o "
+                            + "pagamento integral da cobrança.",
+                    AgentNextAction.AWAIT_PAYMENT_CONFIRMATION);
             case NOT_STARTED, REJECTED -> new AgentOutput(
                     conversation.paymentStatus() == br.com.urbana.connect.domain.reception.model.PaymentStatus.NOT_STARTED
                             ? "Para continuar, escolha uma forma de pagamento: PIX ou cartão de crédito."
@@ -243,13 +254,13 @@ public final class ReceptionTurnReconciliationService {
             return conversation;
         }
         Optional<DomainToolInvocation> invocation = invocations.findByTurnId(turn.id()).stream()
-                .filter(value -> value.toolName() == DomainToolName.PREPARE_TERMS)
+                .filter(value -> value.toolName() == DomainToolName.PREPARE_TERMS
+                        || value.toolName() == DomainToolName.PREPARE_ORDER_PAYMENT)
                 .filter(value -> value.status() == DomainToolInvocationStatus.SUCCEEDED)
                 .reduce((first, last) -> last);
         if (invocation.isEmpty()) return conversation;
         Object payload = invocation.get().resultPayload();
-        String resource = payload instanceof Map<?, ?> map && map.get("url") != null
-                ? map.get("url").toString() : null;
+        String resource = TermsPresentationResources.resource(payload);
         if (resource == null || resource.isBlank() || outbound.text() == null
                 || !outbound.text().contains(resource)) return conversation;
         String presentationId = "terms:" + conversation.id() + ":" + conversation.contractingUnitId()

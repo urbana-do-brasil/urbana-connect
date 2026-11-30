@@ -112,7 +112,7 @@ public class DomainToolInvocationUseCase {
         try {
             Map<String, Object> result = tools.execute(toolName, lease.contactId(), normalized,
                     new ToolExecutionContext(lease, clock.instant()));
-            Object payloadSnapshot = snapshot(result);
+            Object payloadSnapshot = snapshot(safeResult(toolName, result));
             invocations.save(started.finish(DomainToolInvocationStatus.SUCCEEDED, "OK", payloadSnapshot,
                     clock.instant()));
             return new InvocationResult(snapshot(payloadSnapshot), key, false);
@@ -135,13 +135,25 @@ public class DomainToolInvocationUseCase {
 
     private InvocationResult replayOrReject(DomainToolInvocation prior, String key) {
         return switch (prior.status()) {
-            case SUCCEEDED -> new InvocationResult(snapshot(prior.resultPayload()), key, true);
+            case SUCCEEDED -> new InvocationResult(snapshot(safeResult(prior.toolName(), prior.resultPayload())),
+                    key, true);
             case STARTED -> throw new InvocationInProgressException(
                     "tool invocation is already in progress");
             case REJECTED -> throw DomainRejectionException.from(prior.resultCode(), prior.resultPayload());
             case FAILED -> throw new DurableToolFailureException(
                     "Não consegui concluir esta etapa agora.", prior.resultCode(), prior.resultPayload());
         };
+    }
+
+    private static Object safeResult(DomainToolName name, Object result) {
+        if ((name != DomainToolName.COLLECT_FISCAL_DATA && name != DomainToolName.OPEN_MINOR_CONSENT)
+                || !(result instanceof Map<?, ?> payload)) {
+            return result;
+        }
+        Map<Object, Object> safe = new java.util.LinkedHashMap<>(payload);
+        safe.remove("pageUrl");
+        safe.remove("verificationCode");
+        return safe;
     }
 
     private static String hash(Map<String, Object> normalized) {

@@ -1,0 +1,645 @@
+{
+  "origem": "https://docs.google.com/forms/d/1utIGQ5gNrvc4eR-6Xcw76Rdj-f0dQJO8slEzLI856WU/edit",
+  "titulo": "Decor Pintura",
+  "coletaEmailAutomatica": true,
+  "tema": {
+    "fonte": "League Spartan",
+    "tituloPt": 24,
+    "perguntaPt": 16,
+    "textoPt": 12,
+    "corDestaque": "#7e22ba",
+    "corFundo": "#f2e9f8",
+    "dimensoesCapa": [
+      1916,
+      477
+    ],
+    "capa": "imagens/capa.png",
+    "capaSha256": "d01fbd347a478754f5500cb871bf7e6569161a2429dd7aca04379efcd9b528db"
+  },
+  "secoes": [
+    {
+      "titulo": "Decor Pintura",
+      "descricao": "Na Urbana do Brasil, sua privacidade é importante para nós. Este formulário e nossa Política de Privacidade cumprem a Lei Geral de Proteção de Dados.\nEste Briefing tem a finalidade de coletar suas preferências de estilo, necessidade e orçamento para elaboração de consultoria de decoração de espaço.",
+      "descricaoHtml": "<p dir=\"ltr\">Na Urbana do Brasil, sua privacidade é importante para nós. Este formulário e nossa <a href=\"https://urbanadobrasil.com/politicadeprivacidade\">Política de Privacidade</a> cumprem a <span>Lei Geral de Proteção de Dados.</span></p><p dir=\"ltr\"><span>Este Briefing tem a finalidade de coletar suas preferências de estilo, necessidade e orçamento para elaboração de consultoria de decoração de espaço.</span></p>",
+      "itens": [
+        {
+          "titulo": "Conheça nosso Termo de Adesão Decor Pintura e Política de Privacidade.",
+          "tipo": "caixas de seleção",
+          "tituloHtml": "<strong>Conheça nosso</strong><strong> </strong><a href=\"https://drive.google.com/file/d/10ZFSwmVHybvuaYTYE4lW5XspLN7tZa67/view?usp=sharing\">Termo de Adesão Decor Pintura</a> <b>e </b><a href=\"https://urbanadobrasil.com/politicadeprivacidade\">Política de Privacidade</a><strong>.</strong>",
+          "obrigatoria": true,
+          "validacao": {
+            "regra": "número exato de escolhas",
+            "parametros": [
+              "1"
+            ],
+            "mensagem": "Aceite dos termos"
+          },
+          "opcoes": [
+            {
+              "rotulo": "Confirmo ter lido e compreendido o Termo de Adesão e Política de Privacidade e concordo com todos os seus termos e condições."
+            }
+          ]
+        },
+        {
+          "titulo": "O serviço é para Pessoa Física ou Jurídica?",
+          "tipo": "escolha única",
+          "tituloHtml": "<b>O serviço é para Pessoa Física ou Jurídica?</b>",
+          "obrigatoria": true,
+          "opcoes": [
+            {
+              "rotulo": "Pessoa Física",
+              "irParaSecao": 3
+            },
+            {
+              "rotulo": "Pessoa Jurídica",
+              "irParaSecao": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "titulo": "Dados da Empresa",
+      "descricao": "Iremos precisar de alguns dados para emissão da Nota Fiscal.",
+      "itens": [
+        {
+          "titulo": "Nome da Empresa",
+          "tipo": "resposta curta",
+          "tituloHtml": "<b>Nome da Empresa</b>",
+          "obrigatoria": true
+        },
+        {
+          "titulo": "CNPJ",
+          "tipo": "resposta curta",
+          "descricao": "00.000.000/0001-00",
+          "tituloHtml": "<b>CNPJ</b>",
+          "descricaoHtml": "00.000.000/0001-00",
+          "obrigatoria": true,
+          "validacao": {
+            "regra": "expressão regular: contém",
+            "parametros": [
+              "(^\\d{2}\\x2E\\d{3}\\x2E\\d{3}\\x2F\\d{4}\\x2D\\d{2}$)"
+            ],
+            "mensagem": "Informe um CNPJ válido"
+          }
+        },
+        {
+          "titulo": "E-mail",
+          "tipo": "resposta curta",
+          "tituloHtml": "<b>E-mail</b>",
+          "obrigatoria": true,
+          "validacao": {
+            "regra": "expressão regular: contém",
+            "parametros": [
+              "[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+.[a-zA-Z0-9-.]+"
+            ],
+            "mensagem": "Informe um e-mail válido"
+          }
+        },
+        {
+          "titulo": "Endereço Completo",
+          "tipo": "parágrafo",
+          "descricao": "R. Xavier Nunes, n 765, José Pinheiro, Campina Grande. CEP: 58400-220",
+          "tituloHtml": "<b>Endereço Completo</b>",
+          "descricaoHtml": "R. Xavier Nunes, n 765, José Pinheiro, Campina Grande. CEP: 58400-220",
+          "obrigatoria": true
+        }
+      ],
+      "aposSecao": 5
+    },
+    {
+      "titulo": "Vamos nos conhecer melhor",
+      "descricao": "Temos duas perguntinhas só pra gente se conhecer melhor.",
+      "itens": [
+        {
+          "titulo": "Como você prefere que a nossa equipe se refira a você? ",
+          "tipo": "escolha única",
+          "tituloHtml": "<b>Como você prefere que a nossa equipe se refira a você? </b>",
+          "obrigatoria": true,
+          "opcoes": [
+            {
+              "rotulo": "Ela / Dela (Feminino)"
+            },
+            {
+              "rotulo": "Ele / Dele (Masculino)"
+            },
+            {
+              "rotulo": "Elu / Delu (Neutro)"
+            },
+            {
+              "rotulo": "Prefiro não responder"
+            }
+          ]
+        },
+        {
+          "titulo": "Conta pra gente: é a sua primeira vez contratando arquiteto/design?",
+          "tipo": "escolha única",
+          "tituloHtml": "<b>Conta pra gente: é a sua primeira vez contratando arquiteto/design?</b>",
+          "obrigatoria": true,
+          "opcoes": [
+            {
+              "rotulo": "Sim, é a minha primeira vez! (Não entendo muito do processo ainda)"
+            },
+            {
+              "rotulo": "Não, já contratei antes e já conheço um pouco de como funciona."
+            }
+          ]
+        },
+        {
+          "titulo": "Qual é a sua ocupação?",
+          "tipo": "escolha única",
+          "tituloHtml": "<b>Qual é a sua ocupação?</b>",
+          "obrigatoria": true,
+          "opcoes": [
+            {
+              "rotulo": "Microempreendor"
+            },
+            {
+              "rotulo": "Assalariado"
+            },
+            {
+              "rotulo": "Outro"
+            }
+          ]
+        }
+      ],
+      "aposSecao": 4
+    },
+    {
+      "titulo": "Dados Pessoais",
+      "descricao": "Iremos precisar de alguns dados para emissão da Nota Fiscal.",
+      "itens": [
+        {
+          "titulo": "Nome Completo",
+          "tipo": "parágrafo",
+          "tituloHtml": "<b>Nome Completo</b>",
+          "obrigatoria": true
+        },
+        {
+          "titulo": "CPF",
+          "tipo": "resposta curta",
+          "tituloHtml": "<b>CPF</b>",
+          "obrigatoria": true,
+          "validacao": {
+            "regra": "expressão regular: corresponde",
+            "parametros": [
+              "^([0-9]){3}\\.([0-9]){3}\\.([0-9]){3}-([0-9]){2}$"
+            ],
+            "mensagem": "O CPF informado deve ser 000.000.000-00"
+          }
+        },
+        {
+          "titulo": "E-mail",
+          "tipo": "resposta curta",
+          "tituloHtml": "<b>E-mail</b>",
+          "obrigatoria": true,
+          "validacao": {
+            "regra": "expressão regular: contém",
+            "parametros": [
+              "[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+.[a-zA-Z0-9-.]+"
+            ],
+            "mensagem": "Informe um e-mail válido"
+          }
+        },
+        {
+          "titulo": "Endereço Completo",
+          "tipo": "parágrafo",
+          "descricao": "R. Xavier Nunes, n 765, José Pinheiro, Campina Grande. CEP: 58400-220",
+          "tituloHtml": "<b>Endereço Completo</b>",
+          "descricaoHtml": "R. Xavier Nunes, n 765, José Pinheiro, Campina Grande. CEP: 58400-220",
+          "obrigatoria": true
+        }
+      ]
+    },
+    {
+      "titulo": "Conheçendo o Espaço",
+      "descricao": "Nos conta melhor como é o espaço e suas necessidades.",
+      "itens": [
+        {
+          "titulo": "Como você usa ou quer utilizar esse espaço?",
+          "tipo": "parágrafo",
+          "tituloHtml": "<b>Como você usa ou quer utilizar esse espaço?</b>",
+          "obrigatoria": true
+        },
+        {
+          "titulo": "O que você imagina para esse espaço?",
+          "tipo": "parágrafo",
+          "tituloHtml": "<b>O que você imagina para esse espaço?</b>",
+          "obrigatoria": true
+        },
+        {
+          "titulo": "Quanto quer gastar para transformá-lo?",
+          "tipo": "parágrafo",
+          "tituloHtml": "<b>Quanto quer gastar para transformá-lo?</b>",
+          "obrigatoria": true
+        },
+        {
+          "titulo": "Se você já tem ideias ou preferências, insira aqui algumas delas.",
+          "tipo": "envio de arquivos",
+          "descricao": "Insira imagens ou vídeos curtos",
+          "tituloHtml": "<b>Se você já tem ideias ou preferências, insira aqui algumas delas.</b>",
+          "descricaoHtml": "Insira imagens ou vídeos curtos",
+          "obrigatoria": false,
+          "anexos": {
+            "maximoArquivos": 10,
+            "maximoMBPorArquivo": 100,
+            "tipos": [
+              "imagem",
+              "vídeo"
+            ]
+          }
+        },
+        {
+          "titulo": "Não sabe como fazer o Levantamento de Medidas?\nVeja o vídeo direto no Youtube ▶️",
+          "tipo": "vídeo de orientação",
+          "tituloHtml": "<b>Não sabe como fazer o Levantamento de Medidas?<br></b><a href=\"https://youtu.be/XYjfZPQwnbw\">Veja o vídeo direto no Youtube</a> ▶️",
+          "video": "https://youtu.be/XYjfZPQwnbw"
+        },
+        {
+          "titulo": "Insira o levantamento de medidas, imagens e vídeos curtos do espaço.",
+          "tipo": "envio de arquivos",
+          "descricao": "Desenhe a planta do seu espaço, como se fosse uma vista de cima com todas as medidas. Relaxa, não precisa ser perfeito! 😄 Se tiver dúvidas, entre em contato pelo WhatsApp. 💬",
+          "tituloHtml": "<b>Insira o levantamento de medidas, imagens e vídeos curtos do espaço.</b><br>",
+          "descricaoHtml": "<p>Desenhe a planta do seu espaço, como se fosse uma vista de cima com todas as medidas. Relaxa, não precisa ser perfeito! <span>😄 </span><span>Se tiver dúvidas, entre em contato pelo WhatsApp. </span><span>💬</span></p><p><span></span></p>",
+          "obrigatoria": true,
+          "anexos": {
+            "maximoArquivos": 10,
+            "maximoMBPorArquivo": 100,
+            "tipos": [
+              "imagem",
+              "vídeo",
+              "PDF"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "titulo": "Conheçendo o estilo",
+      "descricao": "Vamos conheçer suas preferências, sinta-se a vontade para marcar mais de uma opção.",
+      "itens": [
+        {
+          "titulo": "Você irá fazer você mesmo ou vai contratar um pintor?",
+          "tipo": "escolha única",
+          "tituloHtml": "<b>Você irá fazer você mesmo ou vai contratar um pintor?</b>",
+          "obrigatoria": true,
+          "opcoes": [
+            {
+              "rotulo": "Irei colocar a mão na massa"
+            },
+            {
+              "rotulo": "Irei chamar um pintor"
+            }
+          ]
+        },
+        {
+          "titulo": "Você está disposto a investir um pouco mais para ter uma pintura artística?",
+          "tipo": "escolha única",
+          "tituloHtml": "<b>Você está disposto a investir um pouco mais para ter uma pintura artística?</b>",
+          "obrigatoria": true,
+          "opcoes": [
+            {
+              "rotulo": "Sim, gostaria nesse momento",
+              "imagem": "imagens/67d331f59f26cf3d.png",
+              "dimensoesExibicao": [
+                260,
+                260
+              ]
+            },
+            {
+              "rotulo": "Não, nesse momento quero algo mais básico",
+              "imagem": "imagens/e15542b6154b7bb2.png",
+              "dimensoesExibicao": [
+                260,
+                272
+              ]
+            }
+          ]
+        },
+        {
+          "titulo": "Quais combinações mais lhe agrada?",
+          "tipo": "caixas de seleção",
+          "descricao": " Observe as combinações, para o seu espaço as cores podem ser diferentes.",
+          "tituloHtml": "<b>Quais combinações mais lhe agrada?</b>",
+          "descricaoHtml": " Observe as combinações, para o seu espaço as cores podem ser diferentes.",
+          "obrigatoria": true,
+          "opcoes": [
+            {
+              "rotulo": "Claro",
+              "imagem": "imagens/fcc5631a08513feb.png",
+              "dimensoesExibicao": [
+                260,
+                393
+              ]
+            },
+            {
+              "rotulo": "Escuro",
+              "imagem": "imagens/dee12620ad668bb3.png",
+              "dimensoesExibicao": [
+                260,
+                391
+              ]
+            },
+            {
+              "rotulo": "Contrastante",
+              "imagem": "imagens/4dc4d5bd76d65307.png",
+              "dimensoesExibicao": [
+                260,
+                389
+              ]
+            },
+            {
+              "rotulo": "Monocromático",
+              "imagem": "imagens/8b9bad5f80964a32.jpg",
+              "dimensoesExibicao": [
+                260,
+                381
+              ]
+            },
+            {
+              "rotulo": "Tons Pastel",
+              "imagem": "imagens/6180a50e5ce40a0b.jpg",
+              "dimensoesExibicao": [
+                260,
+                344
+              ]
+            },
+            {
+              "rotulo": "Vibrante",
+              "imagem": "imagens/3e9723dc4718dddb.jpg",
+              "dimensoesExibicao": [
+                260,
+                346
+              ]
+            }
+          ]
+        },
+        {
+          "titulo": "Quais padrões mais lhe agradam?",
+          "tipo": "caixas de seleção",
+          "descricao": "Observe os padrões, para o seu espaço as cores podem ser diferentes.",
+          "tituloHtml": "<b>Quais padrões mais lhe agradam?</b>",
+          "descricaoHtml": "Observe os padrões, para o seu espaço as cores podem ser diferentes.",
+          "obrigatoria": true,
+          "opcoes": [
+            {
+              "rotulo": "Liso",
+              "imagem": "imagens/b5487e6862e7fc41.jpg",
+              "dimensoesExibicao": [
+                260,
+                260
+              ]
+            },
+            {
+              "rotulo": "Listras",
+              "imagem": "imagens/15c5c531f8bdac1f.jpg",
+              "dimensoesExibicao": [
+                260,
+                260
+              ]
+            },
+            {
+              "rotulo": "Geométrico",
+              "imagem": "imagens/c09f98356a5ecccf.jpg",
+              "dimensoesExibicao": [
+                260,
+                346
+              ]
+            },
+            {
+              "rotulo": "Setorizado Geométrico",
+              "imagem": "imagens/e15542b6154b7bb2.png",
+              "dimensoesExibicao": [
+                260,
+                272
+              ]
+            },
+            {
+              "rotulo": "Setorizado Geométrico Orgânico",
+              "imagem": "imagens/98a5161f791d338e.jpg",
+              "dimensoesExibicao": [
+                260,
+                325
+              ]
+            },
+            {
+              "rotulo": "Meia parede",
+              "imagem": "imagens/199a684a673e6bc6.png",
+              "dimensoesExibicao": [
+                260,
+                272
+              ]
+            },
+            {
+              "rotulo": "Flores",
+              "imagem": "imagens/00ecc0ac5f832e17.jpg",
+              "dimensoesExibicao": [
+                260,
+                307
+              ]
+            },
+            {
+              "rotulo": "Flores e Folhas",
+              "imagem": "imagens/34bc280117ebaf37.png",
+              "dimensoesExibicao": [
+                260,
+                260
+              ]
+            },
+            {
+              "rotulo": "Flores e Formas",
+              "imagem": "imagens/61da6f005017774d.png",
+              "dimensoesExibicao": [
+                260,
+                260
+              ]
+            },
+            {
+              "rotulo": "Folhas e Formas",
+              "imagem": "imagens/67d331f59f26cf3d.png",
+              "dimensoesExibicao": [
+                260,
+                260
+              ]
+            },
+            {
+              "rotulo": "Formas Orgânicas",
+              "imagem": "imagens/a971c3e4197bc860.png",
+              "dimensoesExibicao": [
+                260,
+                272
+              ]
+            },
+            {
+              "rotulo": "Tipografia Cursiva",
+              "imagem": "imagens/f7f0bbfbb7915ea1.jpg",
+              "dimensoesExibicao": [
+                260,
+                260
+              ]
+            },
+            {
+              "rotulo": "Tipografia Mesclada",
+              "imagem": "imagens/aefe0eb0aa2c01f2.jpg",
+              "dimensoesExibicao": [
+                260,
+                260
+              ]
+            },
+            {
+              "rotulo": "Tipografia com formas",
+              "imagem": "imagens/ca114767ca9e3c82.jpg",
+              "dimensoesExibicao": [
+                236,
+                314
+              ]
+            }
+          ]
+        },
+        {
+          "titulo": "Quais cores lhe agradam?",
+          "tipo": "caixas de seleção",
+          "descricao": "Observe quais cores te agradam e como você se sente.",
+          "tituloHtml": "<b>Quais cores lhe agradam?</b>",
+          "descricaoHtml": "Observe quais cores te agradam e como você se sente.",
+          "obrigatoria": true,
+          "opcoes": [
+            {
+              "rotulo": "Cores primárias (azul, vermelho e amarelo)",
+              "imagem": "imagens/33c41aa25f72bd8f.png",
+              "dimensoesExibicao": [
+                260,
+                260
+              ]
+            },
+            {
+              "rotulo": "Cores secundárias (violeta, verde e laranja )",
+              "imagem": "imagens/6fb3e365cf058335.png",
+              "dimensoesExibicao": [
+                260,
+                260
+              ]
+            },
+            {
+              "rotulo": "Cores terciárias e intermediárias (verde limão, azul turquesa, púrpura, abóbora, ocre, amarelo limão, etc.)",
+              "imagem": "imagens/efa89625ba560f1b.png",
+              "dimensoesExibicao": [
+                260,
+                260
+              ]
+            },
+            {
+              "rotulo": "Cores neutras (branco, preto, cinza e marrom)",
+              "imagem": "imagens/5db9bd9bab80647b.png",
+              "dimensoesExibicao": [
+                260,
+                260
+              ]
+            },
+            {
+              "rotulo": "Cores quentes (amarelo limão, amarelo, laranja, ocre, vermelho)",
+              "imagem": "imagens/abc36bccc2030a03.png",
+              "dimensoesExibicao": [
+                260,
+                260
+              ]
+            },
+            {
+              "rotulo": "Cores frias (verde, azul turquesa, azul, violeta, púrpura, rosa)",
+              "imagem": "imagens/db3e04a5e10e78d5.png",
+              "dimensoesExibicao": [
+                260,
+                260
+              ]
+            }
+          ]
+        },
+        {
+          "titulo": "Quais cores você NÃO gostaria para esse espaço?",
+          "tipo": "resposta curta",
+          "tituloHtml": "<b>Quais cores você NÃO gostaria para esse espaço?</b>",
+          "obrigatoria": true
+        },
+        {
+          "titulo": "Você está disposto a gastar um pouco mais por esses efeitos?",
+          "tipo": "caixas de seleção",
+          "descricao": "Observe a textura, para o seu espaço as cores podem ser diferentes.",
+          "tituloHtml": "<b>Você está disposto a gastar um pouco mais por esses efeitos?</b>",
+          "descricaoHtml": "Observe a textura, para o seu espaço as cores podem ser diferentes.",
+          "obrigatoria": true,
+          "opcoes": [
+            {
+              "rotulo": "Cimento Queimado",
+              "imagem": "imagens/65bcfad071d0e6a3.jpg",
+              "dimensoesExibicao": [
+                260,
+                325
+              ]
+            },
+            {
+              "rotulo": "Cimento Queimado Colorido",
+              "imagem": "imagens/fb852d22330b85aa.jpg",
+              "dimensoesExibicao": [
+                260,
+                325
+              ]
+            },
+            {
+              "rotulo": "Marmorizado",
+              "imagem": "imagens/07a5684461588664.jpg",
+              "dimensoesExibicao": [
+                260,
+                342
+              ]
+            },
+            {
+              "rotulo": "Não",
+              "imagem": "imagens/19c3bb5d46d3720b.png",
+              "dimensoesExibicao": [
+                260,
+                260
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "titulo": "Avalie esse Briefing",
+      "descricao": "Estamos sempre buscando aprimorar nosso briefing, assim gostariamos da sua opinião. Agradeçemos pela colaboração. 💜",
+      "itens": [
+        {
+          "titulo": "Nos diga, de 1 a 5, o que você achou deste briefing?",
+          "tipo": "avaliação por estrelas",
+          "descricao": "Sendo 1 'péssimo' e 5 'excelente'",
+          "tituloHtml": "Nos diga, de 1 a 5, o que você achou deste briefing?",
+          "descricaoHtml": "Sendo 1 'péssimo' e 5 'excelente'",
+          "obrigatoria": false,
+          "opcoes": [
+            {
+              "rotulo": "1"
+            },
+            {
+              "rotulo": "2"
+            },
+            {
+              "rotulo": "3"
+            },
+            {
+              "rotulo": "4"
+            },
+            {
+              "rotulo": "5"
+            }
+          ]
+        },
+        {
+          "titulo": "Qualquer comentário adicional será muito bem-vindo!",
+          "tipo": "parágrafo",
+          "tituloHtml": "Qualquer comentário adicional será muito bem-vindo!",
+          "obrigatoria": false
+        }
+      ]
+    }
+  ]
+}

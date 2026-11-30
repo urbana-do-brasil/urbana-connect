@@ -1,0 +1,397 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Urbana do Brasil · Decisões do MVP</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --paper: #fbf7f1;
+      --white: #fffdfb;
+      --ink: #2e1b35;
+      --muted: #62546a;
+      --line: #ded2df;
+      --purple: #593278;
+      --light: #f1e7f7;
+      --green: #dcebdc;
+      --peach: #fce5d9;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font: 1rem/1.6 system-ui, sans-serif; }
+    h1, h2, h3, legend { line-height: 1.12; }
+    h1, h2 { font-family: Georgia, serif; font-weight: 500; letter-spacing: -.04em; }
+    h1 { font-size: clamp(3rem, 8vw, 6.8rem); margin: .18em 0; max-width: 9em; }
+    h2 { font-size: clamp(2.1rem, 5vw, 3.6rem); margin: .15em 0 .3em; }
+    h3, p { margin: 0 0 .65em; }
+    a { color: var(--purple); text-underline-offset: .18em; }
+    :focus-visible { outline: 3px solid #9754b4; outline-offset: 4px; }
+    .wrap { width: min(100% - 2rem, 68rem); margin-inline: auto; }
+    .top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .65rem 2rem; padding-block: 1rem; }
+    .brand { font-family: Georgia, serif; font-size: 1.18rem; }
+    .label { display: inline-block; font-size: .74rem; font-weight: 800; letter-spacing: .13em; text-transform: uppercase; }
+    .hero {
+      background: radial-gradient(ellipse at 85% 20%, #754788, transparent 58%), #382142;
+      color: #fff9f4; border-radius: 2rem; padding: clamp(1.6rem, 5vw, 4rem);
+      display: grid; grid-template-columns: minmax(0, 1fr) minmax(10rem, .38fr); align-items: center; gap: 1.5rem;
+    }
+    .hero p { color: #f1dcf2; font-size: 1.16rem; max-width: 39rem; }
+    .hero svg { width: 100%; max-height: 21rem; }
+    .hero a { display: inline-block; margin-top: .75rem; border-radius: 99rem; background: var(--peach); color: var(--ink); padding: .65rem 1.15rem; font-weight: 700; }
+    main section { margin-block: clamp(2.5rem, 6vw, 5rem); }
+    .lede { color: var(--muted); max-width: 48rem; }
+    .products, .journey { display: grid; gap: .8rem; padding: 0; list-style: none; margin: 1.3rem 0; }
+    .products { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .journey { grid-template-columns: repeat(3, minmax(0, 1fr)); counter-reset: step; }
+    .products li, .journey li, .notice { padding: 1.1rem 1.2rem; border-radius: 1rem; }
+    .products li { background: var(--light); }
+    .products li:nth-child(2n) { background: var(--peach); }
+    .products li:nth-child(3) { background: var(--green); }
+    .price { display: block; font: 1.9rem Georgia, serif; margin-top: .2rem; }
+    .journey li { border: 1px solid var(--line); background: var(--white); counter-increment: step; }
+    .journey li::before { content: "0" counter(step); display: block; color: var(--purple); font-weight: 800; margin-bottom: .45rem; }
+    .journey strong { display: block; }
+    .notice { background: var(--green); margin: 1rem 0; }
+    .notice p:last-child { margin-bottom: 0; }
+    .question { margin: 1rem 0; padding: 1.15rem 1.3rem 1.3rem; border: 1px solid var(--line); border-radius: 1rem; background: var(--white); min-inline-size: 0; }
+    .question legend { max-width: 100%; padding: 0 .45rem; font-size: clamp(1.1rem, 3vw, 1.4rem); font-weight: 750; }
+    .number { color: var(--purple); margin-right: .45rem; }
+    .option { display: grid; grid-template-columns: auto 1fr; align-items: start; gap: .65rem; padding: .65rem .75rem; margin: .45rem 0; border: 1px solid var(--line); border-radius: .65rem; cursor: pointer; }
+    .option:has(input:checked) { background: var(--light); border-color: var(--purple); }
+    input[type=radio] { accent-color: var(--purple); width: 1rem; height: 1rem; margin: .34rem 0 0; }
+    .option small { display: block; font-size: .94rem; color: var(--muted); }
+    .free-label { display: block; font-weight: 700; margin-top: .8rem; }
+    textarea { width: 100%; min-height: 4.5rem; padding: .55rem .7rem; border: 1px solid #a18da4; border-radius: .65rem; color: inherit; background: var(--white); font: inherit; resize: vertical; }
+    .answers { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .actions { display: flex; flex-wrap: wrap; gap: .55rem; }
+    button { background: var(--purple); color: white; border: 1px solid var(--purple); border-radius: 99rem; font: inherit; font-weight: 700; padding: .55rem 1rem; cursor: pointer; }
+    button.secondary { color: var(--purple); background: var(--white); }
+    footer { color: var(--muted); border-top: 1px solid var(--line); padding-block: 1.35rem 2rem; }
+    .print-only { display: none; }
+    @media (max-width: 43rem) {
+      .hero { grid-template-columns: 1fr; }
+      .hero svg { display: none; }
+      .products, .journey { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 25rem) {
+      .journey { grid-template-columns: 1fr; }
+    }
+    @media print {
+      body, .hero, .products li, .journey li, .question, .notice { background: white; color: black; }
+      .hero { display: block; padding: 0; }
+      .hero p, .lede, .option small { color: black; }
+      .hero svg, .hero a, .actions, textarea, .free-label, #storage-status { display: none; }
+      .print-only { display: block; }
+      .question, .products li, .journey li { break-inside: avoid; }
+      main section { margin-block: 1.5rem; }
+      .wrap { width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <header class="wrap">
+    <div class="top">
+      <span class="brand">Urbana do Brasil</span>
+      <span class="label">Guia de decisão · Urbana Connect</span>
+    </div>
+    <div class="hero">
+      <div>
+        <span class="label">Primeira versão · MVP 1.0</span>
+        <h1>Da primeira mensagem ao bate-papo.</h1>
+        <p>Como uma cliente compra uma Decor, envia o que a arquiteta precisa e marca um horário. E quais escolhas faltam para preparar essa primeira versão.</p>
+        <a href="#escolhas">Ir para as escolhas</a>
+      </div>
+      <svg aria-hidden="true" viewBox="0 0 220 250" fill="none">
+        <rect x="45" y="20" width="132" height="211" rx="62" stroke="#eac7eb" stroke-width="1.5"/>
+        <path d="M13 128h53l43-44h92M30 192h61l40-39h65" stroke="#dbaeeb" stroke-width="1.5" stroke-dasharray="4 6"/>
+        <rect x="66" y="50" width="82" height="55" rx="15" fill="#fce5d9"/>
+        <path d="M84 91v23l24-23" fill="#fce5d9"/>
+        <path d="M84 70h47M84 82h31" stroke="#593278" stroke-width="3" stroke-linecap="round"/>
+        <circle cx="150" cy="157" r="34" fill="#dcebdc"/>
+        <rect x="134" y="145" width="32" height="26" rx="4" stroke="#382142" stroke-width="2.5"/>
+        <path d="M134 153h32m-24 2v-14m16 14v-14m-15 20 5 4 8-8" stroke="#382142" stroke-width="2" stroke-linecap="round"/>
+        <path d="m38 152 5 11 11 5-11 5-5 11-5-11-11-5 11-5zm145-97 4 8 8 4-8 4-4 8-4-8-8-4 8-4z" fill="#fce5d9"/>
+      </svg>
+    </div>
+  </header>
+  <main class="wrap">
+    <section aria-labelledby="combinado">
+      <span class="label">01 · O que já combinamos</span>
+      <h2 id="combinado">Quatro serviços, uma jornada</h2>
+      <p class="lede">Os preços abaixo são por ambiente. Cada compra identifica o serviço e o espaço atendido. Se a cliente muda o pedido antes de pagar, ela vê um novo resumo e confirma de novo.</p>
+      <ul class="products" aria-label="Preços do catálogo por ambiente">
+        <li>Decor Interiores <strong class="price">R$ 400</strong></li>
+        <li>Decor Pintura <strong class="price">R$ 250</strong></li>
+        <li>Decor Fachada <strong class="price">R$ 350</strong></li>
+        <li>Decor Reforma <strong class="price">R$ 450</strong></li>
+      </ul>
+      <ol class="journey">
+        <li><strong>Escolher pelo WhatsApp.</strong> A Urba ajuda a escolher. A cliente confere o resumo e aceita os termos por escrito antes da cobrança.</li>
+        <li><strong>Pagar à vista.</strong> Pix ou cartão. O briefing só abre quando o Asaas confirma o valor inteiro da cobrança certa. Um comprovante sozinho não libera o acesso.</li>
+        <li><strong>Preencher no celular.</strong> Briefing é a ficha com respostas e materiais do espaço. A cliente pode salvar, fechar e voltar. Se alguém receber o link encaminhado, não consegue abrir os dados só com o link.</li>
+        <li><strong>Revisar com a arquiteta.</strong> A cliente termina a ficha e toca em <strong>Enviar para revisão</strong>. A arquiteta recebe um e-mail só com o aviso e um link para o painel; o e-mail não leva respostas, fotos, vídeos nem dados pessoais. No painel, ela aprova ou marca os itens que precisam mudar. A cliente mexe só nos itens marcados e reenvia. Antes da aprovação, não há agendamento.</li>
+        <li><strong>Reservar o bate-papo.</strong> Depois da aprovação, a cliente recebe o link. A reserva e a confirmação vêm do Google Agenda; o encontro acontece no Google Meet.</li>
+        <li><strong>Chamar uma pessoa.</strong> A arquiteta pode assumir na mesma conversa. Enquanto ela responde, a Urba espera. Ao receber a conversa de volta, a Urba não repete mensagens antigas.</li>
+      </ol>
+      <details class="notice">
+        <summary><strong>Entenda o passo 4 com calma</strong></summary>
+        <p>Imagine um caderno de dever de casa. A cliente pode escrever, apagar e fechar o caderno. Só quando ela entrega o caderno para a professora é que a correção começa. No nosso caso, “entregar” é tocar em <strong>Enviar para revisão</strong>.</p>
+        <p>O aviso para a arquiteta é como um bilhete que diz: “chegou uma ficha nova, abra o painel”. O bilhete não leva as respostas nem as fotos, para proteger a privacidade. Se a arquiteta marcar três itens para corrigir, a cliente vê só esses três, ajusta e entrega de novo. Os outros itens continuam salvos.</p>
+      </details>
+      <div class="notice">
+        <p><strong>Controle e privacidade.</strong> A cliente escolhe separadamente se quer avisos no WhatsApp. Recusar não impede a compra. Só a cliente e a arquiteta responsável acessam respostas e arquivos; a Urba não recebe esse conteúdo. A ficha e os arquivos são apagados ao fim do suporte, três meses após a entrega, ou após cancelamento definitivo autorizado, salvo preservação justificada. Os registros de termos e pagamentos ficam separados.</p>
+        <p><strong>Quando algo sai do plano.</strong> Estornos, descontos e pagamentos da cobrança errada passam por uma pessoa autorizada. Se o saldo da Urba ficar baixo, a equipe é avisada; se acabar, os atendimentos afetados vão para uma pessoa, com o histórico preservado.</p>
+      </div>
+    </section>
+
+    <section aria-labelledby="escolhas">
+      <span class="label">02 · O que precisamos decidir</span>
+      <h2 id="escolhas">Sua vez de escolher</h2>
+      <div class="notice">
+        <p><strong>Respostas recebidas em 27/11/2026.</strong> Elas já aparecem marcadas abaixo. Se algo mudou, edite a resposta e baixe uma nova versão. O registro completo está em <a href="mvp-decisoes-ceo.md">decisões do MVP</a>.</p>
+      </div>
+      <p class="lede">Marque uma opção por pergunta. Se nenhuma servir, escolha “Outra resposta” e escreva a sua. Você pode deixar uma pergunta em branco para conversar depois.</p>
+      <p class="lede"><strong>Confirmado pela CEO:</strong> nos quatro serviços, a cliente manda fotos e um desenho simples com as medidas. O vídeo ajuda, mas ela pode enviar a ficha sem ele. Se precisar do vídeo, a arquiteta pede na revisão.</p>
+      <form id="decision-form">
+        <div id="questions"></div>
+        <noscript><p>Ative o JavaScript no navegador para responder e exportar o formulário.</p></noscript>
+        <div class="notice">
+          <p><strong id="progress" aria-live="polite"></strong></p>
+          <p id="storage-status" role="status"></p>
+          <div class="actions">
+            <button type="button" id="download">Baixar minhas respostas</button>
+            <button type="button" class="secondary" id="print">Imprimir ou salvar em PDF</button>
+          </div>
+        </div>
+      </form>
+    </section>
+
+    <section aria-labelledby="teste">
+      <span class="label">03 · Antes de lançar</span>
+      <h2 id="teste">Um ensaio de ponta a ponta</h2>
+      <p>Vamos fazer compras de mentira para os quatro serviços, usando tanto Pix quanto cartão de teste. A CEO confere o caminho todo: pagar, enviar a ficha, corrigir um item quando for preciso e ver uma reserva aparecer de verdade na agenda de teste.</p>
+      <p>Para preparar o ensaio, a equipe ainda precisa confirmar a conta da arquiteta, a agenda, o e-mail e os números de teste. Também precisa conferir os textos vigentes de privacidade e os termos. Uma confirmação só para várias compras fica para depois da avaliação jurídica; até lá, o aceite é por item.</p>
+      <p class="lede">Também simulamos pagamento errado, link encaminhado, conversa assumida pela arquiteta e falta de saldo. O ensaio ainda não foi feito. Responder este documento ajuda a preparar o teste; o parecer sobre a jornada vem depois do ensaio.</p>
+    </section>
+  </main>
+  <footer class="wrap">
+    Referências: <a href="https://github.com/urbana-do-brasil/urbana-connect/issues/69">escopo do MVP</a> · <a href="mvp-aceite-homologacao.md">roteiro de teste</a> · <a href="briefing-oficial-decor-pintura.md">formulário de Pintura</a> · <a href="briefings-oficiais-interiores-fachada-reforma.md">formulários de Interiores, Fachada e Reforma</a>
+  </footer>
+  <script>
+    function materials(id, service, drawing, context) {
+      return {
+        id,
+        title: `O que a cliente precisa mandar para a arquiteta começar o Decor ${service}?`,
+        explanation: `${context} O vídeo continua opcional. A arquiteta vai confirmar o que é suficiente antes de colocarmos a regra no site.`,
+        options: [
+          ['Um desenho com todas as medidas', `A cliente envia ${drawing}. A foto ajuda, mas não impede o envio da ficha se estiver faltando.`],
+          ['Um desenho com todas as medidas e pelo menos uma foto', `A cliente envia ${drawing} e mostra como o espaço é hoje. Dá mais informação de cara, mas exige mais um arquivo.`],
+          ['Uma foto para começar; medidas só com orientação', 'A cliente consegue pedir uma revisão com uma foto. Se faltarem medidas, a arquiteta pede o desenho antes de aprovar a ficha.']
+        ]
+      };
+    }
+
+    const questions = [
+      materials('interiores', 'Interiores', 'a planta do cômodo, como se olhasse de cima', 'Imagine que a arquiteta precisa entender o tamanho e a forma do cômodo sem ir até lá.'),
+      materials('pintura', 'Pintura', 'o desenho do espaço visto de cima', 'Imagine que a arquiteta precisa entender onde a pintura vai ficar e como é o espaço ao redor.'),
+      materials('fachada', 'Fachada', 'o desenho da fachada ou do muro visto de frente', 'Imagine que a arquiteta está do outro lado da rua olhando para a fachada. Ela precisa entender o que está vendo e o tamanho de cada parte.'),
+      materials('reforma', 'Reforma', 'a planta do espaço, como se olhasse de cima', 'Imagine que a arquiteta precisa entender como o espaço é hoje antes de pensar em mudanças.'),
+      {
+        id: 'perguntas', title: 'Quantas perguntas entram na ficha da primeira versão?',
+        explanation: 'Os formulários atuais perguntam sobre uso, orçamento, gostos e outros detalhes. Queremos evitar uma ficha enorme sem deixar a arquiteta sem informação.',
+        options: [
+          ['Só o que a arquiteta precisa para começar', 'A arquiteta escolhe as perguntas essenciais de cada formulário atual. A cliente responde menos coisas de uma vez.'],
+          ['Perguntas essenciais primeiro, preferências extras se a cliente quiser', 'A cliente preenche o básico e pode contar mais sobre seu gosto antes de enviar. Ela não precisa preencher os extras.'],
+          ['Trazer todas as perguntas sobre o projeto que já existem', 'A ficha traz as perguntas atuais sobre o espaço e as preferências. A arquiteta recebe mais detalhes, mas a cliente demora mais para preencher.']
+        ]
+      },
+      {
+        id: 'fiscal', title: 'Como vamos pedir os dados para a nota fiscal?',
+        explanation: 'Hoje, os formulários misturam perguntas de decoração com nome, CPF ou CNPJ e endereço. São informações usadas para coisas diferentes.',
+        options: [
+          ['Pedir em uma etapa separada', 'A cliente preenche os dados da nota quando chega a hora de emitir. A ficha de decoração fica só com o que ajuda no projeto.'],
+          ['Pedir junto da ficha, em uma parte separada', 'A cliente resolve tudo no mesmo lugar, mas vê claramente o que é para a nota e o que é para o projeto.'],
+          ['A equipe pede diretamente à cliente quando precisar', 'A ficha fica mais curta. Uma pessoa da equipe cuida dos dados da nota por um canal aprovado.']
+        ]
+      },
+      {
+        id: 'infantil', title: 'O que fazemos quando a Decor é para um espaço de criança ou adolescente?',
+        explanation: 'O material antigo cita uma ficha extra. Ainda precisamos conferir o que ela pede e quando é preciso a autorização de uma pessoa responsável.',
+        options: [
+          ['Pedir ajuda humana nesses casos', 'A arquiteta explica o que é necessário e orienta a pessoa responsável, sem a Urba tentar resolver sozinha.'],
+          ['Adicionar a ficha extra depois de aprovada', 'A cliente vê o complemento só quando ele se aplica. A equipe confere primeiro o conteúdo e a autorização necessária.'],
+          ['Deixar esses casos para depois do lançamento inicial', 'A primeira versão cobre os outros casos. A equipe combina à parte como atender quem pedir esse tipo de espaço.']
+        ]
+      },
+      {
+        id: 'termos', title: 'Como vamos preparar os termos corretos para a compra?',
+        explanation: 'O termo antigo de Pintura mostra um preço que já mudou. Os preços certos são os do catálogo acima. Antes da cobrança, a cliente precisa receber o texto certo para o seu serviço.',
+        options: [
+          ['Revisar um termo por serviço', 'Cada Decor tem seu próprio texto atualizado. A equipe confere os quatro antes de usá-los.'],
+          ['Revisar um termo comum com um quadro por serviço', 'As regras iguais ficam juntas. O quadro explica o que muda em cada Decor, como o preço e o que está incluído.'],
+          ['Preparar os termos em etapas', 'A equipe começa pelos serviços mais urgentes. Cada serviço espera seu termo ser aprovado para poder cobrar de clientes.']
+        ]
+      },
+      {
+        id: 'multiambiente', title: 'Se a cliente quiser comprar para dois espaços, como a Urba deve apresentar o pedido?',
+        explanation: 'Pense numa compra para sala e quarto: precisamos deixar claro o que foi escolhido para cada um. Até validação jurídica, a cliente confirma os termos de cada item separadamente.',
+        options: [
+          ['Montar uma lista na mesma conversa', 'A Urba pergunta um espaço por vez, mostra tudo no fim e explica o que a cliente está confirmando antes da cobrança.'],
+          ['Concluir uma compra por vez', 'A cliente fecha primeiro a sala e depois o quarto. É mais fácil de acompanhar, mas ela passa pela compra duas vezes.'],
+          ['Chamar a equipe quando houver mais de um espaço', 'Uma pessoa monta a lista e confere com a cliente. A Urba continua cuidando sozinha dos pedidos de um espaço.']
+        ]
+      },
+      {
+        id: 'avisos', title: 'Quais avisos vale mandar quando a conversa do WhatsApp já esfriou?',
+        explanation: 'Depois que passa o tempo em que o WhatsApp permite responder normalmente, enviar um aviso pode custar dinheiro. Qualquer envio nessa situação depende de a cliente aceitar, de o WhatsApp aprovar a mensagem e de a equipe autorizar o custo.',
+        options: [
+          ['Esperar a cliente voltar a escrever', 'Não pagamos por avisos fora desse período. A cliente vê o próximo passo quando retoma a conversa.'],
+          ['Priorizar só o aviso de pagamento aprovado', 'A cliente recebe o caminho para começar a ficha. Os avisos de correção e aprovação esperam a conversa voltar.'],
+          ['Preparar os três avisos da jornada', 'A cliente pode receber o link da ficha, um pedido de correção e o link para marcar um horário. A equipe confere os custos antes de liberar.']
+        ]
+      }
+    ];
+
+    const recordedAnswers = [
+      {
+        id: 'interiores', choice: '3', notes: 'O cliente deve enviar fotos e vídeos, além de um desenho (bem simples, podendo ser feito a mão mesmo), com as medidas do espaço. Esse desenho é importante pois serve como nosso levantamento de medidas.\n\nCaso o cliente queira aproveitar móveis pré-existentes, ele deve enviar medidas e fotos desses móveis para a arquiteta saber e conseguir encaixar na solução.'
+      },
+      {
+        id: 'pintura', choice: '3', notes: 'O cliente deve enviar fotos e vídeos, além de um desenho (bem simples, podendo ser feito a mão mesmo), com as medidas do espaço. Esse desenho é importante pois serve como nosso levantamento de medidas.'
+      },
+      {
+        id: 'fachada', choice: '3', notes: 'O cliente deve enviar fotos e vídeos, além de um desenho (bem simples, podendo ser feito a mão mesmo), com as medidas da fachada/muro externo. Esse desenho é importante pois serve como nosso levantamento de medidas.'
+      },
+      {
+        id: 'reforma', choice: '3', notes: 'O cliente deve enviar fotos e vídeos, além de um desenho (bem simples, podendo ser feito a mão mesmo), com as medidas do espaço, tomadas e localização dos interruptores. Esse desenho é importante pois serve como nosso levantamento de medidas.\n\nCaso o cliente queira aproveitar móveis pré-existentes, ele deve enviar medidas e fotos desses móveis para a arquiteta saber e conseguir encaixar na solução.'
+      },
+      { id: 'perguntas', choice: '2', notes: '' },
+      {
+        id: 'fiscal', choice: '3', notes: 'É basicamente a opção 2 (pedir junto da ficha, em uma parte separada), porém os dados referentes à nota fiscal são pedidos na etapa de pagamento, como acontece em lojas online.'
+      },
+      {
+        id: 'infantil', choice: '3', notes: 'Durante as perguntas feitas pela Urba, ela precisa perguntar, antes do aceite dos termos gerais, se o espaço será destinado a um menor de idade. Se a resposta for sim, ao mandar o termo de aceite, ela também acrescenta a opção de aceite do Termo de Consentimento Informado para Tratamento de Dados de Crianças e Adolescentes.'
+      },
+      { id: 'termos', choice: '0', notes: '' },
+      { id: 'multiambiente', choice: '0', notes: '' },
+      { id: 'avisos', choice: '2', notes: '' }
+    ];
+
+    const form = document.querySelector('#decision-form');
+    const container = document.querySelector('#questions');
+    const storageKey = 'urbana-mvp-decisoes-ceo-v1';
+    const status = document.querySelector('#storage-status');
+
+    function element(tag, text, className) {
+      const node = document.createElement(tag);
+      if (text) node.textContent = text;
+      if (className) node.className = className;
+      return node;
+    }
+
+    for (const [index, question] of questions.entries()) {
+      const card = element('fieldset', '', 'question');
+      const heading = element('legend');
+      heading.append(element('span', String(index + 1).padStart(2, '0'), 'number'), question.title);
+      card.append(heading, element('p', question.explanation, 'lede'));
+      const options = [...question.options, ['Outra resposta', 'Escreva abaixo o que faria mais sentido para a Urbana.']];
+      for (const [optionIndex, [title, description]] of options.entries()) {
+        const label = element('label', '', 'option');
+        const radio = element('input');
+        radio.type = 'radio';
+        radio.name = question.id;
+        radio.value = String(optionIndex);
+        const copy = element('span');
+        copy.append(element('strong', title), element('small', description));
+        label.append(radio, copy);
+        card.append(label);
+      }
+      const free = element('label', 'Sua proposta ou observação', 'free-label');
+      free.htmlFor = `${question.id}-text`;
+      const notes = element('textarea');
+      notes.id = free.htmlFor;
+      notes.name = free.htmlFor;
+      notes.rows = 2;
+      const printNotes = element('p', '', 'print-only answers');
+      printNotes.id = `${question.id}-print`;
+      card.append(free, notes, printNotes);
+      container.append(card);
+    }
+
+    function currentAnswers() {
+      const data = new FormData(form);
+      return questions.map(question => ({
+        id: question.id,
+        choice: data.get(question.id),
+        notes: data.get(`${question.id}-text`).trim()
+      }));
+    }
+
+    function refresh() {
+      const answers = currentAnswers();
+      const completed = answers.filter(({ choice, notes }) =>
+        choice !== null && (choice !== '3' || notes.length > 0)).length;
+      document.querySelector('#progress').textContent =
+        `${completed} de ${questions.length} perguntas respondidas`;
+      for (const { id, notes } of answers) {
+        document.getElementById(`${id}-print`).textContent = notes ? `Sua proposta ou observação: ${notes}` : '';
+      }
+      return answers;
+    }
+
+    function applyAnswers(saved) {
+      for (const { id, choice, notes } of saved) {
+        const radios = form.elements.namedItem(id);
+        const field = form.elements.namedItem(`${id}-text`);
+        if (radios instanceof RadioNodeList && typeof choice === 'string') radios.value = choice;
+        if (field instanceof HTMLTextAreaElement && typeof notes === 'string') field.value = notes;
+      }
+    }
+
+    applyAnswers(recordedAnswers);
+    try {
+      const saved = JSON.parse(localStorage.getItem(storageKey) || '[]');
+      if (Array.isArray(saved) && saved.length) {
+        applyAnswers(saved);
+        status.textContent = 'Rascunho local recuperado. As respostas registradas em 27/11/2026 foram usadas como base. Baixe uma nova versão se editar.';
+      } else {
+        status.textContent = 'As respostas registradas em 27/11/2026 já estão marcadas. Edite se precisar e baixe uma nova versão.';
+      }
+    } catch {
+      status.textContent = 'O navegador não conseguiu ler o rascunho local. As respostas registradas em 27/11/2026 já estão marcadas; você ainda pode editar e baixar.';
+    }
+
+    form.addEventListener('submit', event => event.preventDefault());
+    form.addEventListener('input', () => {
+      const answers = refresh();
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(answers));
+      } catch {
+        status.textContent = 'O navegador não salvou o rascunho. Baixe suas respostas antes de fechar a página.';
+      }
+    });
+
+    document.querySelector('#download').addEventListener('click', () => {
+      const lines = currentAnswers().flatMap(({ choice, notes }, index) => {
+        const { title, options } = questions[index];
+        const chosen = choice === '3' ? (notes ? 'Outra resposta' : 'Outra resposta (sem texto)') :
+          (choice === null ? 'Sem escolha' : options[Number(choice)][0]);
+        return [`${index + 1}. ${title}`, `Escolha: ${chosen}`, ...(notes ? [`Observação: ${notes}`] : []), ''];
+      });
+      const file = new Blob([['Urbana do Brasil — Decisões do MVP', '', ...lines].join('\n')], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(file);
+      const link = element('a');
+      link.href = url;
+      link.download = 'urbana-respostas-mvp.txt';
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+
+    window.addEventListener('beforeprint', refresh);
+    document.querySelector('#print').addEventListener('click', () => window.print());
+    refresh();
+  </script>
+</body>
+</html>

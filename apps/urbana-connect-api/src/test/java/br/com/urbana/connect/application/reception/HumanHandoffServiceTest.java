@@ -18,8 +18,13 @@ import br.com.urbana.connect.domain.reception.model.DomainToolName;
 import br.com.urbana.connect.domain.reception.port.out.DomainToolInvocationGateway;
 import br.com.urbana.connect.domain.reception.port.out.AgentSessionLinkGateway;
 import br.com.urbana.connect.domain.reception.model.AgentSessionLink;
+import br.com.urbana.connect.domain.reception.model.CommercialStage;
+import br.com.urbana.connect.domain.reception.model.HumanHandoffNotification;
+import br.com.urbana.connect.domain.reception.model.PaymentStatus;
 import br.com.urbana.connect.domain.reception.model.ReceptionMessageType;
+import br.com.urbana.connect.domain.reception.model.TermsStatus;
 import br.com.urbana.connect.domain.reception.port.out.CustomerFactGateway;
+import br.com.urbana.connect.domain.reception.port.out.HumanHandoffNotificationGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionTranscriptGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionTurnGateway;
@@ -73,6 +78,43 @@ class HumanHandoffServiceTest {
         ArgumentCaptor<ReceptionTurn> savedTurns = ArgumentCaptor.forClass(ReceptionTurn.class);
         verify(turns).save(savedTurns.capture());
         assertThat(savedTurns.getValue().status()).isEqualTo(ReceptionTurnStatus.BLOCKED_BY_HUMAN);
+    }
+
+    @Test
+    void paymentProofHandoffNotifiesTheOperatorExactlyOnce() {
+        ReceptionConversationGateway conversations = mock(ReceptionConversationGateway.class);
+        CustomerFactGateway facts = mock(CustomerFactGateway.class);
+        ReceptionTranscriptGateway transcript = mock(ReceptionTranscriptGateway.class);
+        ReceptionTurnGateway turns = mock(ReceptionTurnGateway.class);
+        HermesSessionService hermes = mock(HermesSessionService.class);
+        HumanHandoffNotificationGateway notifications = mock(HumanHandoffNotificationGateway.class);
+        ReceptionConversation prepared = new ReceptionConversation("conversation-proof", "poc:ana",
+                ReceptionMode.AI, CommercialStage.PAYMENT, "DECOR_INTERIORES", TermsStatus.ACCEPTED,
+                PaymentStatus.PREPARED, null, NOW, NOW, 4);
+        ReceptionConversation human = prepared.requestHumanHandoff(
+                "comprovante de pagamento aguardando validação da arquiteta", NOW);
+        when(conversations.findByContactId("poc:ana")).thenReturn(Optional.of(prepared), Optional.of(human));
+        when(conversations.save(any(ReceptionConversation.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(facts.findCurrentByContactId(any(), any())).thenReturn(List.of());
+        when(transcript.findByEventId("proof-event")).thenReturn(Optional.empty());
+        when(transcript.appendIfAbsent(any(ReceptionMessage.class))).thenReturn(true);
+        when(turns.save(any(ReceptionTurn.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(hermes.resolve("poc:ana")).thenReturn(new HermesSessionService.SessionResolution(
+                "session-1", false, false, AgentSessionLink.active("poc:ana", "session-1", NOW)));
+        ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(hermes, conversations, facts, transcript,
+                turns, new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                Clock.fixed(NOW, ZoneOffset.UTC));
+        orchestrator.setHumanHandoffNotificationGateway(notifications);
+
+        orchestrator.process(new InboundConversationEvent("proof-event", "poc:ana",
+                ReceptionMessageType.PAYMENT_PROOF, null, null, "poc/comprovante.png", null, NOW, "wamid-proof"));
+
+        ArgumentCaptor<HumanHandoffNotification> captured =
+                ArgumentCaptor.forClass(HumanHandoffNotification.class);
+        verify(notifications).notifyIfAbsent(captured.capture());
+        assertThat(captured.getValue().conversationId()).isEqualTo("conversation-proof");
+        assertThat(captured.getValue().reason()).contains("comprovante");
+        assertThat(captured.getValue().serviceType()).isEqualTo("DECOR_INTERIORES");
     }
 
     @Test

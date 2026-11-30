@@ -31,14 +31,60 @@ TOOL_DESCRIPTIONS = {
         "Prepara os termos de um serviço já escolhido para uma intenção clara de contratação. "
         "Use somente nesse momento; não use para dúvidas, explicações ou comparação de serviços."
     ),
+    "collect_fiscal_data": (
+        "Abre um link privado para o cliente preencher os dados fiscais do pedido. Use depois "
+        "dos aceites aplicáveis e antes de gerar Pix ou link de cartão. O backend envia o link "
+        "e o código em mensagens separadas. Não peça, envie ou repita o link ou o código; só "
+        "informe o envio se a ferramenta confirmar. Aguarde a confirmação do preenchimento. "
+        "Não peça CPF, CNPJ, e-mail ou endereço no chat: esses dados não passam pelo modelo. "
+        "O mesmo tomador vale para a cobrança conjunta. Não prometa emissão automática de nota fiscal."
+    ),
+    "get_open_order": (
+        "Consulta o pedido em aberto da conversa com a lista numerada de serviço, ambiente, "
+        "preço e total. Use sempre que a pessoa pedir o resumo ou antes de alterar um item. "
+        "Não invente itens, números ou preços."
+    ),
+    "add_order_item": (
+        "Adiciona um par serviço/ambiente ao único pedido em aberto e devolve a lista numerada "
+        "atualizada. Use somente quando a pessoa disser claramente o serviço e o ambiente. "
+        "Toda mudança de composição invalida os aceites anteriores; não prometa pagamento antes "
+        "de novo aceite por item."
+    ),
+    "change_order_item": (
+        "Altera o serviço ou o ambiente de um item pelo número da lista. Se a pessoa não disser "
+        "o número ou o que mudar, pergunte antes de chamar a ferramenta. A alteração gera novo "
+        "resumo e invalida todos os aceites anteriores."
+    ),
+    "remove_order_item": (
+        "Remove um item pelo número da lista e devolve o resumo atualizado. Se o número não "
+        "existir ou não for informado, peça esclarecimento sem adivinhar."
+    ),
+    "prepare_order_payment": (
+        "Prepara o pagamento do pedido em aberto depois que todos os itens tiverem aceite atual. "
+        "Se faltar aceite, a ferramenta devolve o próximo item e o link dos termos; apresente "
+        "somente esse item e peça o aceite. Quando houver dois ou mais itens, usa a cobrança "
+        "conjunta discriminada; com um item, usa a cobrança de uma unidade. Aceita PIX ou CARD. "
+        "Nunca chame sem a forma escolhida; pergunte PIX ou cartão de crédito primeiro. "
+        "Depois do preparo, siga o nextAction e o paymentMode retornados."
+    ),
+    "open_minor_consent": (
+        "Abre o termo de consentimento para o responsável legal quando o espaço é destinado a "
+        "uma pessoa menor de idade. Use antes de apresentar os termos gerais. O backend envia o link "
+        "e o código em mensagens separadas. Não peça, envie ou repita o link ou o código; só informe "
+        "o envio se a ferramenta confirmar. Aguarde o aceite registrado antes dos termos gerais e da cobrança."
+    ),
     "prepare_payment": (
         "Prepara o pagamento de um serviço somente depois de os termos terem sido apresentados "
-        "e aceitos de forma textual clara e de a pessoa escolher uma forma válida. "
+        "e aceitos de forma textual clara, de os dados fiscais estarem registrados e de a pessoa "
+        "escolher uma forma válida. "
         "As formas aceitas são PIX ou CARD (cartão de crédito). Se a forma não tiver sido "
         "informada, não use a ferramenta: pergunte se a pessoa prefere PIX ou cartão de crédito. "
         "Nunca use `link` como método; o link é a instrução retornada após o preparo. "
-        "Depois do preparo, oriente 1 serviço por ambiente e peça o comprovante; a POC usa uma simulação "
-        "e não confirma que o player real permite escolher quantidade. "
+        "Depois do preparo, siga o `nextAction` e o `paymentMode` retornados: em "
+        "`AWAIT_PAYMENT_CONFIRMATION`/`PROVIDER`, a confirmação é automática; não peça comprovante. "
+        "Em `AWAIT_PAYMENT_PROOF`/`LEGACY_PROOF`, o fluxo legado pede comprovante; a POC usa uma "
+        "simulação e não confirma que o player real permite escolher quantidade. "
+        "Em ambos, oriente 1 serviço por ambiente. "
         "Não repita a chamada com os mesmos argumentos depois de uma rejeição: corrija a informação "
         "ou faça a pergunta necessária ao cliente."
     ),
@@ -51,7 +97,7 @@ TOOL_DESCRIPTIONS = {
 
 def _schema(tool_name: str) -> dict:
     parameters = {"type": "object", "additionalProperties": False, "properties": {}}
-    if tool_name in {"get_customer_profile", "list_available_services"}:
+    if tool_name in {"get_customer_profile", "list_available_services", "get_open_order"}:
         return _function_schema(tool_name, parameters)
     if tool_name == "update_customer_fact":
         parameters["properties"] = {
@@ -66,6 +112,36 @@ def _schema(tool_name: str) -> dict:
     elif tool_name == "prepare_terms":
         parameters["properties"] = {"serviceType": {"type": "string"}}
         parameters["required"] = ["serviceType"]
+    elif tool_name == "collect_fiscal_data":
+        parameters["properties"] = {}
+        parameters["required"] = []
+    elif tool_name == "add_order_item":
+        parameters["properties"] = {
+            "serviceType": {"type": "string"},
+            "environment": {"type": "string"},
+        }
+        parameters["required"] = ["serviceType", "environment"]
+    elif tool_name == "change_order_item":
+        parameters["properties"] = {
+            "itemNumber": {"type": "integer", "minimum": 1},
+            "serviceType": {"type": "string"},
+            "environment": {"type": "string"},
+        }
+        parameters["required"] = ["itemNumber"]
+    elif tool_name == "remove_order_item":
+        parameters["properties"] = {
+            "itemNumber": {"type": "integer", "minimum": 1},
+        }
+        parameters["required"] = ["itemNumber"]
+    elif tool_name == "prepare_order_payment":
+        parameters["properties"] = {
+            "method": {
+                "type": "string",
+                "enum": ["PIX", "CARD"],
+                "description": "Forma válida: PIX ou cartão de crédito.",
+            },
+        }
+        parameters["required"] = ["method"]
     elif tool_name == "prepare_payment":
         parameters["properties"] = {
             "serviceType": {"type": "string"},
@@ -91,7 +167,7 @@ def _function_schema(tool_name: str, parameters: dict) -> dict:
 
 
 def register(ctx) -> None:
-    """Register exactly the six typed Urbana tools with Hermes' registry."""
+    """Register the typed Urbana tools with Hermes' registry."""
     for name in TOOL_NAMES:
         def handler(arguments, _name=name, **runtime):
             return dispatch_tool(_name, arguments, runtime)

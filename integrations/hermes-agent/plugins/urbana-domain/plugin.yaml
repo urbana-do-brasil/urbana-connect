@@ -6,5 +6,11 @@ provides_tools:
   - update_customer_fact
   - list_available_services
   - prepare_terms
+  - collect_fiscal_data
   - prepare_payment
+  - get_open_order
+  - add_order_item
+  - change_order_item
+  - remove_order_item
+  - prepare_order_payment
   - request_human_handoff

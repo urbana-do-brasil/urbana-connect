@@ -62,6 +62,23 @@ class DomainToolInvocationUseCaseTest {
     }
 
     @Test
+    void privateLinkCredentialsNeverEnterTheSavedOrReplayedToolResult() {
+        ActiveTurnLeaseService leases = activeLease(new FakeLeaseGateway());
+        FakeInvocationGateway invocations = new FakeInvocationGateway();
+        DomainToolService tool = (name, contact, args) -> Map.of("status", "PENDING",
+                "pageUrl", "https://example.test/private", "verificationCode", "123456");
+        var useCase = new DomainToolInvocationUseCase(leases, invocations, tool, Clock.fixed(NOW, ZoneOffset.UTC));
+
+        var first = useCase.invoke("session-1", "hermes-urbana-domain", DomainToolName.COLLECT_FISCAL_DATA, Map.of());
+        var stored = invocations.findByIdempotencyKey(first.idempotencyKey()).orElseThrow();
+        var replay = useCase.invoke("session-1", "hermes-urbana-domain", DomainToolName.COLLECT_FISCAL_DATA, Map.of());
+
+        assertThat(first.result()).isEqualTo(Map.of("status", "PENDING"));
+        assertThat(stored.resultPayload()).isEqualTo(first.result());
+        assertThat(replay.result()).isEqualTo(first.result());
+    }
+
+    @Test
     void recordsOnlyNewDurableToolClaimsInReceptionMetrics() {
         FakeLeaseGateway leaseGateway = new FakeLeaseGateway();
         ActiveTurnLeaseService leases = activeLease(leaseGateway);

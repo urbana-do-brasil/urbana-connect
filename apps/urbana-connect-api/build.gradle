@@ -71,6 +71,7 @@ dependencyManagement {
 
 tasks.named('test') {
     useJUnitPlatform()
+    systemProperty 'PRIVATE_LINK_CODE_SECRET', 'private-link-test-fixture'
     finalizedBy jacocoTestReport
 }
 

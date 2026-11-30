@@ -1,10 +1,17 @@
 package br.com.urbana.connect.application.reception;
 
+import br.com.urbana.connect.application.notice.NoticePreferenceService;
+import br.com.urbana.connect.application.payment.BriefingLinkDeliveryService;
+import br.com.urbana.connect.application.payment.BriefingLinkRequestDetector;
 import br.com.urbana.connect.application.reception.tools.StatefulDomainToolService;
+import br.com.urbana.connect.application.funds.AiFundsGate;
+import br.com.urbana.connect.application.funds.AiFundsHandoff;
 import br.com.urbana.connect.domain.reception.model.AgentNextAction;
 import br.com.urbana.connect.domain.reception.model.AgentOutput;
 import br.com.urbana.connect.domain.reception.model.AgentUsage;
 import br.com.urbana.connect.domain.reception.model.CustomerFact;
+import br.com.urbana.connect.domain.reception.model.HumanHandoffIds;
+import br.com.urbana.connect.domain.reception.model.HumanHandoffNotification;
 import br.com.urbana.connect.domain.reception.model.PaymentStatus;
 import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
 import br.com.urbana.connect.domain.reception.model.ReceptionMessage;
@@ -24,6 +31,7 @@ import br.com.urbana.connect.domain.reception.port.out.CustomerFactGateway;
 import br.com.urbana.connect.domain.reception.port.out.DomainToolInvocationGateway;
 import br.com.urbana.connect.domain.reception.port.out.HermesResumeGateway;
 import br.com.urbana.connect.domain.reception.port.out.HermesSessionsGateway;
+import br.com.urbana.connect.domain.reception.port.out.HumanHandoffNotificationGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionTranscriptGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionTurnGateway;
@@ -72,14 +80,19 @@ public final class ReceptionOrchestrator {
             "Para continuar, escolha uma forma de pagamento: PIX ou cartão de crédito.";
     private static final String SAFE_PAYMENT_PROOF_MESSAGE =
             "O pagamento está preparado. No link da POC, que é uma simulação, considere 1 serviço para cada ambiente contratado. Depois do pagamento, envie o comprovante por aqui.";
+    private static final String BRIEFING_LINK_REISSUED_REDACTED =
+            "Reenviei o link do briefing nesta conversa. O acesso continua exigindo a confirmação pelo WhatsApp desta contratação.";
     private static final String SAFE_PAYMENT_PROOF_HANDOFF_MESSAGE =
             "Recebi o comprovante. Vou encaminhar sua conversa para a arquiteta, que fará a validação do pagamento por aqui.";
+    private static final String SAFE_PAYMENT_PROVIDER_MESSAGE =
+            "O Pix já foi gerado. A confirmação é automática; o briefing será liberado após o pagamento integral da cobrança.";
     private static final String SAFE_COMMERCIAL_RECOVERY_MESSAGE =
             "Não consigo confirmar essa etapa com segurança. Posso te orientar sobre o próximo passo?";
     private static final ObjectMapper RESUME_JSON = new ObjectMapper()
             .configure(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY, true)
             .configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true);
     private static final String FAILED_RETRYABLE = "FAILED_RETRYABLE";
+    private static final String AI_FUNDS_RESUME_FAILURE = "AI_FUNDS_EXHAUSTED";
     private static final Duration DEFAULT_DELAY_THRESHOLD = Duration.ofSeconds(5);
     private final HermesSessionService hermes;
     private final ReceptionConversationGateway conversations;
@@ -97,6 +110,11 @@ public final class ReceptionOrchestrator {
     private final NonProspectPolicy nonProspectPolicy;
     private final Duration delayThreshold;
     private TermsAcceptanceUseCase termsAcceptance;
+    private HumanHandoffNotificationGateway handoffNotifications;
+    private AiFundsGate aiFunds;
+    private NoticePreferenceService noticePreferences;
+    private BriefingLinkDeliveryService briefingLinks;
+    private PrivateLinkDelivery privateLinks;
     private final Map<String, NonProspectPolicy.State> nonProspectStates = new ConcurrentHashMap<>();
     private final Map<String, LongAdder> hermesChatCallsByContact = new ConcurrentHashMap<>();
 
@@ -201,6 +219,30 @@ public final class ReceptionOrchestrator {
     /** Optional additive wiring preserves existing test constructors. */
     public void setTermsAcceptanceUseCase(TermsAcceptanceUseCase termsAcceptance) {
         this.termsAcceptance = termsAcceptance;
+    }
+
+    /** Optional additive wiring keeps notice consent outside the commercial policy. */
+    public void setNoticePreferenceService(NoticePreferenceService noticePreferences) {
+        this.noticePreferences = noticePreferences;
+    }
+
+    /** Optional additive wiring for a reactive, non-billed briefing locator reissue. */
+    public void setBriefingLinkDeliveryService(BriefingLinkDeliveryService briefingLinks) {
+        this.briefingLinks = briefingLinks;
+    }
+
+    public void setPrivateLinkDelivery(PrivateLinkDelivery privateLinks) {
+        this.privateLinks = privateLinks;
+    }
+
+    /** Optional additive wiring keeps handoff e-mail out of the domain policy. */
+    public void setHumanHandoffNotificationGateway(HumanHandoffNotificationGateway handoffNotifications) {
+        this.handoffNotifications = handoffNotifications;
+    }
+
+    /** Optional additive wiring keeps the default-off balance gate out of legacy constructors. */
+    public void setAiFundsGate(AiFundsGate aiFunds) {
+        this.aiFunds = aiFunds;
     }
 
     public ReceptionOrchestrator(HermesSessionService hermes,
@@ -411,6 +453,12 @@ public final class ReceptionOrchestrator {
             return new ResumeReceipt(failed.resumeId(), failed.resumeStatus(), "HUMAN", null,
                     false, "A conversa permanece com a arquiteta.");
         }
+        if (!paidInferenceAllowed()) {
+            ReceptionConversation failed = conversations.saveExpected(
+                    conversation.failResume(AI_FUNDS_RESUME_FAILURE, clock.instant()), conversation.version());
+            return new ResumeReceipt(failed.resumeId(), failed.resumeStatus(), "HUMAN", null,
+                    false, "A conversa permanece com a arquiteta.");
+        }
 
         List<ReceptionMessage> messages = transcript.findByConversationId(conversation.id()).stream()
                 .sorted(Comparator.comparing(ReceptionMessage::createdAt).thenComparing(ReceptionMessage::eventId))
@@ -472,8 +520,10 @@ public final class ReceptionOrchestrator {
             if (decision.action() == HermesResumeGateway.Action.SEND_MESSAGE) {
                 appendOutbound(completed, "resume:" + resumeId, resumeId, decision.message());
             }
+            String customerMessage = decision.action() == HermesResumeGateway.Action.SEND_MESSAGE
+                    ? decision.message() : null;
             return new ResumeReceipt(completed.resumeId(), completed.resumeStatus(), "URBA",
-                    decision.message(), false, "A Urba retomou o atendimento.");
+                    decision.message(), false, customerMessage);
         } catch (RuntimeException failure) {
             LOGGER.warn("resume transition failed closed for contact {}", contactId, failure);
             ReceptionConversation human = failResumeAfterError(contactId, state, SAFE_RESUME_FAILURE);
@@ -579,6 +629,31 @@ public final class ReceptionOrchestrator {
                 && "BRIEFING".equalsIgnoreCase(decision.nextStep());
     }
 
+    private void notifyHumanHandoff(ReceptionConversation conversation, String turnId) {
+        if (handoffNotifications == null || conversation == null || !conversation.isHuman()) {
+            return;
+        }
+        Instant now = clock.instant();
+        List<CustomerFact> currentFacts = facts.findCurrentByContactId(conversation.contactId(), now);
+        if (currentFacts == null) {
+            currentFacts = List.of();
+        }
+        List<String> missing = policy.missingIcpFields(currentFacts, now);
+        List<String> present = policy.mandatoryIcpFields().stream()
+                .filter(field -> !missing.contains(field)).toList();
+        HumanHandoffNotification notification = HumanHandoffNotification.create(
+                HumanHandoffIds.idempotencyKey(conversation.id(), conversation.version()),
+                conversation.id(), turnId, conversation.handoffReason(), conversation.selectedService(),
+                conversation.commercialStage().name(), conversation.paymentStatus().name(),
+                present, missing, now);
+        try {
+            handoffNotifications.notifyIfAbsent(notification);
+        } catch (RuntimeException ignored) {
+            // Human ownership and the visible acknowledgement remain safe
+            // even when the optional internal notification sink is down.
+        }
+    }
+
     private void appendHumanDecision(ReceptionConversation conversation, String eventId,
                                      String correlationId, String text) {
         ReceptionMessage message = new ReceptionMessage(UUID.randomUUID().toString(),
@@ -623,6 +698,12 @@ public final class ReceptionOrchestrator {
                 "approvePaymentProof", conversation != null
                         && conversation.paymentStatus() == PaymentStatus.PROOF_RECEIVED));
         projection.put("facts", customerFacts);
+        if (conversation != null && privateLinks != null && contactId.startsWith("poc:")) {
+            messages = java.util.stream.Stream.concat(messages.stream(),
+                            privateLinks.simulatorMessages(contactId).stream())
+                    .sorted(Comparator.comparing(ReceptionMessage::createdAt))
+                    .toList();
+        }
         projection.put("messages", messages);
         projection.put("turn", turns.findLatestByContactId(contactId)
                 .map(ReceptionOrchestrator::safeTurnProjection).orElse(null));
@@ -693,6 +774,10 @@ public final class ReceptionOrchestrator {
         if (activePrior.isPresent()) {
             return inProgressReceipt(last, activePrior.orElseThrow());
         }
+        // A withdrawal is a safety action, not a conversational answer. Record
+        // it before the human and paid-inference gates so a paused conversation
+        // or exhausted balance can never preserve stale notice permission.
+        boolean withdrawalRecorded = recordNoticeWithdrawalBeforeGates(events, now);
         // Human handoff is an exclusive mode. Persist this inbound message,
         // record a blocked turn for audit, and return without resolving a
         // Hermes session, acquiring a lease, invoking tools, or publishing an
@@ -700,7 +785,9 @@ public final class ReceptionOrchestrator {
         if (conversation.mode() == ReceptionMode.HUMAN) {
             String acknowledgement = events.stream().anyMatch(InboundConversationEvent::isPaymentProof)
                     ? SAFE_PAYMENT_PROOF_HANDOFF_MESSAGE : StatefulDomainToolService.HUMAN_HANDOFF_ACK;
-            ensureHandoffAck(conversation, correlationId, now, acknowledgement);
+            if (!withdrawalRecorded && !AiFundsHandoff.isQueued(conversation)) {
+                ensureHandoffAck(conversation, correlationId, now, acknowledgement);
+            }
             ReceptionTurn blockedTurn = new ReceptionTurn(UUID.randomUUID().toString(), correlationId,
                     first.contactId(), "human:" + conversation.id(), inboundMessages.stream()
                             .map(ReceptionMessage::id).toList(),
@@ -711,7 +798,105 @@ public final class ReceptionOrchestrator {
             return new TurnReceipt(last.eventId(), correlationId, TurnStatus.BLOCKED_BY_HUMAN, null, null);
         }
 
+        if (!paidInferenceAllowed()) {
+            return blockForAiFunds(conversation, events, inboundMessages, correlationId, now);
+        }
+
         return startTurn(events, conversation, inboundMessages, correlationId, now);
+    }
+
+    /**
+     * Records only an unambiguous notice withdrawal before ownership or funds
+     * can suppress the normal turn. It never publishes a message, changes the
+     * conversation mode, or touches another contracting unit.
+     */
+    private boolean recordNoticeWithdrawalBeforeGates(List<InboundConversationEvent> events, Instant now) {
+        if (noticePreferences == null) {
+            return false;
+        }
+        Optional<InboundConversationEvent> withdrawal = events.stream()
+                .filter(event -> NoticePreferenceService.decisionFor(
+                                event.interactiveReplyId(), event.conversationalText())
+                        .filter(status -> status
+                                == br.com.urbana.connect.domain.notice.model.NoticePreferenceStatus.WITHDRAWN)
+                        .isPresent())
+                .findFirst();
+        if (withdrawal.isEmpty()) {
+            return false;
+        }
+        InboundConversationEvent choice = withdrawal.orElseThrow();
+        String messageId = transcript.findByEventId(choice.eventId())
+                .map(ReceptionMessage::id).orElse(choice.eventId());
+        try {
+            return noticePreferences.withdrawIfExplicit(choice.contactId(),
+                    choice.interactiveReplyId(), choice.conversationalText(), messageId,
+                    choice.eventId(), now);
+        } catch (RuntimeException ignored) {
+            // A malformed choice stays a normal inbound and never becomes an
+            // implicit permission or a customer-visible failure.
+            return false;
+        }
+    }
+
+    private TurnReceipt blockForAiFunds(ReceptionConversation conversation,
+                                        List<InboundConversationEvent> events,
+                                        List<ReceptionMessage> inboundMessages,
+                                        String correlationId, Instant now) {
+        InboundConversationEvent first = events.getFirst();
+        InboundConversationEvent last = events.getLast();
+        boolean newlyQueued = conversation.mode() != ReceptionMode.HUMAN;
+        ReceptionConversation human = newlyQueued
+                ? conversations.save(conversation.requestHumanHandoff(AiFundsHandoff.REASON, now))
+                : conversation;
+        ReceptionTurn blocked = new ReceptionTurn(UUID.randomUUID().toString(), correlationId,
+                first.contactId(), "ai-funds:" + human.id(), inboundMessages.stream()
+                        .map(ReceptionMessage::id).toList(),
+                ReceptionTurnStatus.QUEUED, null, null, AgentUsage.empty(), null)
+                .blockByHuman(now);
+        turns.save(blocked);
+        if (newlyQueued) {
+            notifyHumanHandoff(human, blocked.id());
+        }
+        metrics.recordTurn(blocked);
+        return new TurnReceipt(last.eventId(), correlationId, TurnStatus.BLOCKED_BY_HUMAN, null, null);
+    }
+
+    private TurnReceipt blockRunningTurnForAiFunds(ReceptionTurn turn, String eventId) {
+        Instant now = clock.instant();
+        ReceptionConversation current = conversations.findByContactId(turn.contactId())
+                .orElseThrow(() -> new IllegalStateException("conversation does not exist"));
+        boolean newlyQueued = current.mode() != ReceptionMode.HUMAN;
+        ReceptionConversation human = newlyQueued
+                ? conversations.save(current.requestHumanHandoff(AiFundsHandoff.REASON, now))
+                : current;
+        ReceptionTurn blocked = turn.blockByHuman(now);
+        turns.save(blocked);
+        if (newlyQueued) {
+            notifyHumanHandoff(human, blocked.id());
+        }
+        metrics.recordTurn(blocked, toolLedger(turn));
+        return new TurnReceipt(eventId, turn.correlationId(), TurnStatus.BLOCKED_BY_HUMAN, null, null);
+    }
+
+    private TurnReceipt blockRetryForAiFunds(InboundConversationEvent event,
+                                             ReceptionConversation conversation,
+                                             ReceptionTurn failedTurn) {
+        Instant now = event.occurredAt();
+        boolean newlyQueued = conversation.mode() != ReceptionMode.HUMAN;
+        ReceptionConversation human = newlyQueued
+                ? conversations.save(conversation.requestHumanHandoff(AiFundsHandoff.REASON, now))
+                : conversation;
+        ReceptionTurn blocked = ReceptionTurn.queued(UUID.randomUUID().toString(),
+                        failedTurn.correlationId(), event.contactId(), failedTurn.hermesSessionId(),
+                        failedTurn.inboundMessageIds(), now, failedTurn.historyCheckpoint())
+                .blockByHuman(now);
+        turns.save(blocked);
+        if (newlyQueued) {
+            notifyHumanHandoff(human, blocked.id());
+        }
+        metrics.recordTurn(blocked);
+        return new TurnReceipt(event.eventId(), blocked.correlationId(), TurnStatus.BLOCKED_BY_HUMAN,
+                null, null);
     }
 
     private static List<InboundConversationEvent> deduplicateEvents(List<InboundConversationEvent> events) {
@@ -724,6 +909,9 @@ public final class ReceptionOrchestrator {
                               ReceptionTurn failedTurn) {
         ReceptionConversation conversation = conversations.findByContactId(event.contactId())
                 .orElseThrow(() -> new IllegalStateException("conversation does not exist for retry"));
+        if (!paidInferenceAllowed()) {
+            return blockRetryForAiFunds(event, conversation, failedTurn);
+        }
         ReceptionTurn retryTurn;
         String sessionId = failedTurn.hermesSessionId();
         try {
@@ -807,6 +995,9 @@ public final class ReceptionOrchestrator {
                 "policy:" + canonical.id(), inboundMessages.stream().map(ReceptionMessage::id).toList(),
                 ReceptionTurnStatus.QUEUED, null, null, AgentUsage.empty(), null).start(last.occurredAt());
         turns.save(turn);
+        if (canonical.isHuman()) {
+            notifyHumanHandoff(canonical, turn.id());
+        }
         appendOutbound(canonical, last.eventId() + ":outbound", correlationId, decision.output().message());
         ReceptionTurn completed = turn.complete(AgentUsage.empty(), clock.instant(), decision.output());
         turns.save(completed);
@@ -818,6 +1009,82 @@ public final class ReceptionOrchestrator {
                                 ReceptionTurn turn) {
         InboundConversationEvent first = events.getFirst();
         InboundConversationEvent last = events.getLast();
+        if (noticePreferences != null && !initial.isHuman()) {
+            Optional<InboundConversationEvent> noticeChoice = events.stream()
+                    .filter(event -> NoticePreferenceService.isNoticeReply(
+                            event.interactiveReplyId(), event.conversationalText()))
+                    .findFirst();
+            if (noticeChoice.isPresent()) {
+                InboundConversationEvent choice = noticeChoice.orElseThrow();
+                boolean recorded = false;
+                String choiceMessageId = transcript.findByEventId(choice.eventId())
+                        .map(ReceptionMessage::id).orElse(choice.eventId());
+                try {
+                    recorded = noticePreferences.handleReply(first.contactId(),
+                            choice.interactiveReplyId(), choice.conversationalText(),
+                            choiceMessageId, choice.eventId(), last.occurredAt());
+                } catch (RuntimeException ignored) {
+                    // A malformed choice must not become a customer-visible
+                    // failure or an implicit permission.
+                }
+                if (!paidInferenceAllowed()) {
+                    return blockRunningTurnForAiFunds(turn, last.eventId());
+                }
+                if (recorded) {
+                    var decision = NoticePreferenceService.decisionFor(
+                            choice.interactiveReplyId(), choice.conversationalText()).orElse(null);
+                    String ack = decision == br.com.urbana.connect.domain.notice.model.NoticePreferenceStatus.GRANTED
+                            ? "Pronto! Você receberá os avisos desta contratação no WhatsApp. "
+                            + "A compra e os termos seguem como você escolheu."
+                            : "Pronto! Você não receberá os avisos desta contratação no WhatsApp. "
+                            + "A compra e os termos seguem como você escolheu.";
+                    ReceptionConversation canonical = conversations.findByContactId(first.contactId())
+                            .orElse(initial);
+                    appendOutbound(canonical, last.eventId() + ":notice-choice",
+                            turn.correlationId(), ack);
+                    AgentOutput output = new AgentOutput(ack, AgentNextAction.AWAIT_CUSTOMER);
+                    ReceptionTurn completed = turn.complete(AgentUsage.empty(), clock.instant(), output);
+                    turns.save(completed);
+                    metrics.recordTurn(completed);
+                    return new TurnReceipt(last.eventId(), turn.correlationId(),
+                            TurnStatus.COMPLETED, output, null);
+                }
+            }
+        }
+        if (!paidInferenceAllowed()) {
+            return blockRunningTurnForAiFunds(turn, last.eventId());
+        }
+        String inboundText = events.stream()
+                .map(InboundConversationEvent::conversationalText)
+                .filter(text -> text != null && !text.isBlank())
+                .reduce((left, right) -> left + "\n" + right).orElse("");
+        if (briefingLinks != null && BriefingLinkRequestDetector.matches(inboundText)) {
+            Optional<String> reissued;
+            try {
+                reissued = briefingLinks.reissueCurrentLink(first.contactId(), last.occurredAt());
+            } catch (RuntimeException unavailable) {
+                LOGGER.warn("briefing_link_reissue_failed contact={} reason={}",
+                        first.contactId(), unavailable.getClass().getSimpleName());
+                reissued = Optional.empty();
+            }
+            if (reissued.isPresent()) {
+                // The durable transcript and turn keep only a redacted marker;
+                // the locator exists only in the channel-bound receipt.
+                appendOutbound(initial, last.eventId() + ":briefing-link",
+                        turn.correlationId(), BRIEFING_LINK_REISSUED_REDACTED);
+                AgentOutput stored = new AgentOutput(BRIEFING_LINK_REISSUED_REDACTED,
+                        AgentNextAction.AWAIT_CUSTOMER);
+                ReceptionTurn completed = turn.complete(AgentUsage.empty(), clock.instant(), stored);
+                turns.save(completed);
+                metrics.recordTurn(completed);
+                AgentOutput channel = new AgentOutput(
+                        "Aqui está o link do seu briefing: " + reissued.orElseThrow()
+                                + "\nO acesso continua exigindo a confirmação pelo WhatsApp desta contratação.",
+                        AgentNextAction.AWAIT_CUSTOMER);
+                return new TurnReceipt(last.eventId(), turn.correlationId(),
+                        TurnStatus.COMPLETED, channel, null);
+            }
+        }
         ReceptionConversation beforeChat = initial;
         Optional<InboundConversationEvent> interactiveSelection = events.stream()
                 .filter(event -> event.type() == ReceptionMessageType.INTERACTIVE
@@ -853,6 +1120,7 @@ public final class ReceptionOrchestrator {
             if (human != beforeChat) {
                 human = conversations.save(human);
             }
+            notifyHumanHandoff(human, turn.id());
             ensureHandoffAck(human, turn.correlationId(), clock.instant(), SAFE_PAYMENT_PROOF_HANDOFF_MESSAGE);
             ReceptionTurn blocked = turn.blockByHuman(clock.instant());
             turns.save(blocked);
@@ -883,7 +1151,9 @@ public final class ReceptionOrchestrator {
         // automated publication, so do not pass the agent output through the
         // commercial policy, which intentionally rejects human-mode checks.
         if (canonical.mode() == ReceptionMode.HUMAN) {
-            ensureHandoffAck(canonical, turn.correlationId(), clock.instant());
+            if (!AiFundsHandoff.isQueued(canonical)) {
+                ensureHandoffAck(canonical, turn.correlationId(), clock.instant());
+            }
             ReceptionTurn blocked = turn.blockByHuman(clock.instant());
             turns.save(blocked);
             metrics.recordTurn(blocked, ledger);
@@ -909,6 +1179,10 @@ public final class ReceptionOrchestrator {
                     turnStatus(currentTurn.status()), currentTurn.output(), currentTurn.failureClass());
         }
         String customerMessage = ensureInitialPresentation(canonical, output.message());
+        if (noticePreferences != null && noticeOfferForTurn(canonical, ledger, customerMessage)
+                && !customerMessage.contains(NoticePreferenceService.OFFER_TEXT)) {
+            customerMessage = customerMessage + "\n\n" + NoticePreferenceService.OFFER_TEXT;
+        }
         output = new AgentOutput(customerMessage, output.nextAction());
         if (hasNewerInboundThan(canonical, last)) {
             ReceptionTurn stale = turn.failSafeToRetry("STALE_INBOUND_BEFORE_PUBLICATION", clock.instant());
@@ -933,6 +1207,8 @@ public final class ReceptionOrchestrator {
                     AgentNextAction.AWAIT_PAYMENT_APPROVAL);
             case PREPARED -> new AgentOutput(SAFE_PAYMENT_PROOF_MESSAGE,
                     AgentNextAction.AWAIT_PAYMENT_PROOF);
+            case AWAITING_PROVIDER -> new AgentOutput(SAFE_PAYMENT_PROVIDER_MESSAGE,
+                    AgentNextAction.AWAIT_PAYMENT_CONFIRMATION);
             case NOT_STARTED, REJECTED -> new AgentOutput(
                     conversation.paymentStatus() == PaymentStatus.NOT_STARTED
                             ? SAFE_PAYMENT_PREPARATION_MESSAGE : SAFE_COMMERCIAL_RECOVERY_MESSAGE,
@@ -1161,6 +1437,25 @@ public final class ReceptionOrchestrator {
         return transcript.findByEventId(message.eventId()).orElse(message);
     }
 
+    private boolean noticeOfferForTurn(ReceptionConversation conversation,
+                                       List<br.com.urbana.connect.domain.reception.model.DomainToolInvocation> ledger,
+                                       String message) {
+        if (conversation.termsStatus() != TermsStatus.PRESENTED
+                || conversation.activeTermsConsentId() != null
+                || conversation.contractingUnitId() == null
+                || message == null) {
+            return false;
+        }
+        return ledger.stream()
+                .filter(value -> value.toolName() == DomainToolName.PREPARE_TERMS)
+                .filter(value -> value.status() == br.com.urbana.connect.domain.reception.model.DomainToolInvocationStatus.SUCCEEDED)
+                .reduce((first, last) -> last)
+                .map(invocation -> invocation.resultPayload())
+                .filter(payload -> payload instanceof Map<?, ?> map
+                        && map.get("url") != null && message.contains(map.get("url").toString()))
+                .isPresent();
+    }
+
     private ReceptionConversation recordTermsPresentationIfNeeded(ReceptionConversation conversation,
                                                                    List<br.com.urbana.connect.domain.reception.model.DomainToolInvocation> ledger,
                                                                    ReceptionTurn turn, ReceptionMessage outbound) {
@@ -1170,12 +1465,13 @@ public final class ReceptionOrchestrator {
             return conversation;
         }
         Optional<br.com.urbana.connect.domain.reception.model.DomainToolInvocation> invocation = ledger.stream()
-                .filter(value -> value.toolName() == DomainToolName.PREPARE_TERMS)
+                .filter(value -> value.toolName() == DomainToolName.PREPARE_TERMS
+                        || value.toolName() == DomainToolName.PREPARE_ORDER_PAYMENT)
                 .filter(value -> value.status() == br.com.urbana.connect.domain.reception.model.DomainToolInvocationStatus.SUCCEEDED)
                 .reduce((first, last) -> last);
         if (invocation.isEmpty()) return conversation;
         Object payload = invocation.get().resultPayload();
-        String resource = payload instanceof Map<?, ?> map && map.get("url") != null ? map.get("url").toString() : null;
+        String resource = TermsPresentationResources.resource(payload);
         if (resource == null || resource.isBlank()
                 || outbound.text() == null || !outbound.text().contains(resource)) return conversation;
         String presentationId = "terms:" + conversation.id() + ":" + conversation.contractingUnitId()
@@ -1186,7 +1482,19 @@ public final class ReceptionOrchestrator {
                 invocation.get().id(), outbound.id(), outbound.createdAt(), null, null, null, null, outbound.createdAt(),
                 TermsConsentStatus.PRESENTED, conversation.version(), null);
         termsAcceptance.recordPresentation(audit);
-        return conversations.save(conversation.activateTermsConsent(presentationId, outbound.createdAt()));
+        ReceptionConversation activated = conversations.save(
+                conversation.activateTermsConsent(presentationId, outbound.createdAt()));
+        if (noticePreferences != null && outbound.text() != null
+                && outbound.text().contains(NoticePreferenceService.OFFER_TEXT)) {
+            try {
+                noticePreferences.offer(conversation.contactId(), conversation.contractingUnitId(),
+                        conversation.id(), presentationId, outbound.id(), outbound.createdAt());
+            } catch (RuntimeException ignored) {
+                // The terms evidence remains authoritative; a missing offer can
+                // be presented again later, never inferred as permission.
+            }
+        }
+        return activated;
     }
 
     /** Prevents a delayed turn from replying after a newer inbound was persisted. */
@@ -1219,6 +1527,10 @@ public final class ReceptionOrchestrator {
                 .replaceAll("\\p{M}", "").toLowerCase(java.util.Locale.ROOT);
         return normalized.matches("(?s).*\\burba\\b.*")
                 && normalized.contains("urbana do brasil");
+    }
+
+    private boolean paidInferenceAllowed() {
+        return aiFunds == null || aiFunds.paidInferenceAllowed();
     }
 
     private void ensureHandoffAck(ReceptionConversation conversation, String correlationId, Instant now) {

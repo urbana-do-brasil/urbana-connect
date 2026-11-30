@@ -13,7 +13,7 @@ server {
     client_max_body_size 64k;
 
     add_header Cache-Control "no-store" always;
-    add_header Content-Security-Policy "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; object-src 'none'; connect-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'" always;
+    add_header Content-Security-Policy "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; object-src 'none'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self'; script-src 'self'" always;
     add_header Referrer-Policy "no-referrer" always;
     add_header X-Content-Type-Options "nosniff" always;
     add_header X-Frame-Options "DENY" always;
@@ -108,6 +108,160 @@ server {
         proxy_hide_header Access-Control-Allow-Methods;
     }
 
+    # Authorized architect panel API. The browser must present its own operator
+    # bearer token; Nginx deliberately does not substitute the POC simulator
+    # token here. The backend controller is disabled unless explicitly enabled.
+    location /api/operator/ {
+        if ($request_method !~ ^(GET|POST)$) { return 405; }
+
+        proxy_pass http://urbana_connect_poc;
+        proxy_http_version 1.1;
+        proxy_set_header Host urbana-connect;
+        proxy_set_header Authorization $http_authorization;
+        proxy_set_header Proxy-Authorization "";
+        proxy_set_header Cookie "";
+        proxy_set_header Origin "";
+        proxy_set_header Referer "";
+        proxy_set_header X-Forwarded-For "";
+        proxy_set_header X-Forwarded-Host "";
+        proxy_set_header X-Forwarded-Proto "";
+        proxy_set_header X-Real-IP "";
+        proxy_set_header Connection "";
+        proxy_buffering off;
+        proxy_connect_timeout 5s;
+        proxy_send_timeout 10s;
+        proxy_read_timeout 35s;
+        proxy_hide_header Access-Control-Allow-Origin;
+        proxy_hide_header Access-Control-Allow-Credentials;
+        proxy_hide_header Access-Control-Allow-Headers;
+        proxy_hide_header Access-Control-Allow-Methods;
+    }
+
+    # Review API for the assigned architect. The browser must present its own
+    # architect bearer credential; Nginx never substitutes the panel token or
+    # forwards customer cookies to this surface.
+    location /api/briefing/architect/ {
+        if ($request_method !~ ^(GET|POST)$) { return 405; }
+
+        proxy_pass http://urbana_connect_poc;
+        proxy_http_version 1.1;
+        proxy_set_header Host urbana-connect;
+        proxy_set_header Authorization $http_authorization;
+        proxy_set_header Proxy-Authorization "";
+        proxy_set_header Cookie "";
+        proxy_set_header Origin "";
+        proxy_set_header Referer "";
+        proxy_set_header X-Forwarded-For "";
+        proxy_set_header X-Forwarded-Host "";
+        proxy_set_header X-Forwarded-Proto "";
+        proxy_set_header X-Real-IP "";
+        proxy_set_header Connection "";
+        proxy_buffering off;
+        proxy_connect_timeout 5s;
+        proxy_send_timeout 10s;
+        proxy_read_timeout 35s;
+        proxy_hide_header Access-Control-Allow-Origin;
+        proxy_hide_header Access-Control-Allow-Credentials;
+        proxy_hide_header Access-Control-Allow-Headers;
+        proxy_hide_header Access-Control-Allow-Methods;
+    }
+
+    # Protected briefing page and its customer API. The opaque token is only a
+    # locator: the backend still requires the browser-bound WhatsApp challenge
+    # before returning content or files. The application enforces 8 MiB photos
+    # and 50 MiB videos, so this boundary allows the matching 55 MiB multipart
+    # request without raising the global 64k limit used by the chat surface.
+    # Static shell, styles and official-form illustrations for the private
+    # briefing page. They contain no customer data; the content and uploads
+    # remain behind /briefing/ and the backend session.
+    location /briefing-assets/ {
+        if ($request_method != GET) { return 405; }
+
+        proxy_pass http://urbana_connect_poc;
+        proxy_http_version 1.1;
+        proxy_set_header Host urbana-connect;
+        proxy_set_header Authorization "";
+        proxy_set_header Proxy-Authorization "";
+        proxy_set_header Cookie "";
+        proxy_set_header Origin "";
+        proxy_set_header Referer "";
+        proxy_set_header X-Forwarded-For "";
+        proxy_set_header X-Forwarded-Host "";
+        proxy_set_header X-Forwarded-Proto "";
+        proxy_set_header X-Real-IP "";
+        proxy_set_header Connection "";
+        proxy_buffering off;
+        proxy_connect_timeout 5s;
+        proxy_send_timeout 10s;
+        proxy_read_timeout 10s;
+        proxy_hide_header Access-Control-Allow-Origin;
+        proxy_hide_header Access-Control-Allow-Credentials;
+        proxy_hide_header Access-Control-Allow-Headers;
+        proxy_hide_header Access-Control-Allow-Methods;
+    }
+
+    location /fiscal-assets/ {
+        if ($request_method != GET) { return 405; }
+
+        proxy_pass http://urbana_connect_poc;
+        proxy_http_version 1.1;
+        proxy_set_header Host urbana-connect;
+        proxy_set_header Authorization "";
+        proxy_set_header Cookie "";
+        proxy_set_header Referer "";
+        proxy_set_header X-Forwarded-For "";
+        proxy_set_header Connection "";
+        proxy_buffering off;
+        proxy_connect_timeout 5s;
+        proxy_send_timeout 10s;
+        proxy_read_timeout 10s;
+    }
+
+    location /pagamento/dados-fiscais/ {
+        if ($request_method !~ ^(GET|POST)$) { return 405; }
+
+        proxy_pass http://urbana_connect_poc;
+        proxy_http_version 1.1;
+        proxy_set_header Host urbana-connect;
+        proxy_set_header Authorization "";
+        proxy_set_header Cookie "";
+        proxy_set_header Referer "";
+        proxy_set_header X-Forwarded-For "";
+        proxy_set_header Connection "";
+        proxy_buffering off;
+        proxy_connect_timeout 5s;
+        proxy_send_timeout 10s;
+        proxy_read_timeout 10s;
+    }
+
+    location /briefing/ {
+        if ($request_method !~ ^(GET|POST|PUT)$) { return 405; }
+
+        client_max_body_size 110m;
+
+        proxy_pass http://urbana_connect_poc;
+        proxy_http_version 1.1;
+        proxy_set_header Host urbana-connect;
+        proxy_set_header Authorization "";
+        proxy_set_header Proxy-Authorization "";
+        proxy_set_header Cookie $http_cookie;
+        proxy_set_header Origin "";
+        proxy_set_header Referer "";
+        proxy_set_header X-Forwarded-For "";
+        proxy_set_header X-Forwarded-Host "";
+        proxy_set_header X-Forwarded-Proto "";
+        proxy_set_header X-Real-IP "";
+        proxy_set_header Connection "";
+        proxy_buffering off;
+        proxy_connect_timeout 5s;
+        proxy_send_timeout 60s;
+        proxy_read_timeout 60s;
+        proxy_hide_header Access-Control-Allow-Origin;
+        proxy_hide_header Access-Control-Allow-Credentials;
+        proxy_hide_header Access-Control-Allow-Headers;
+        proxy_hide_header Access-Control-Allow-Methods;
+    }
+
     # No other API route is proxied by default. This blocks /flush, metrics,
     # tools and every internal or legacy endpoint exposed by the backend POC.
     location /api/ {
@@ -119,6 +273,14 @@ server {
     }
 
     location = / {
+        try_files /index.html =404;
+    }
+
+    location ~ ^/painel/revisao/?$ {
+        try_files /index.html =404;
+    }
+
+    location ~ ^/painel/?$ {
         try_files /index.html =404;
     }
 

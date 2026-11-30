@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Briefing privado — Urbana</title>
+  <link rel="stylesheet" href="/briefing-assets/briefing.css">
+</head>
+<body>
+<main class="shell" id="briefing-app">
+  <header class="brand">
+    <span class="brand-mark" aria-hidden="true">U</span>
+    <span>Urbana do Brasil</span>
+  </header>
+
+  <section class="card" id="loading" aria-live="polite">
+    <p>Carregando seu briefing…</p>
+  </section>
+
+  <section class="card" id="error" hidden>
+    <h1>Não foi possível abrir o briefing</h1>
+    <p id="error-message" role="status"></p>
+    <button type="button" class="button" id="retry">Tentar novamente</button>
+  </section>
+
+  <section id="content" hidden>
+    <header class="page-heading">
+      <p class="eyebrow">Pagamento confirmado</p>
+      <h1>Briefing privado</h1>
+      <p class="lead">Olá! Preencha a ficha oficial do serviço e salve aos poucos.
+        Você pode voltar por este mesmo link neste navegador.</p>
+    </header>
+
+    <section class="card" id="review-banner" hidden>
+      <h2>Revisão da arquiteta</h2>
+      <p class="review-state" id="review-state" role="status"></p>
+      <ul class="missing-list" id="missing-list" aria-label="Itens pendentes" hidden></ul>
+      <p class="hint" id="review-hint"></p>
+    </section>
+
+    <section id="official-form" hidden aria-label="Ficha oficial do serviço">
+      <img class="form-cover" id="form-cover" alt="" hidden>
+      <div class="card form-heading-card">
+        <p class="eyebrow" id="form-service"></p>
+        <h2 id="form-title"></h2>
+        <p class="hint" id="form-version"></p>
+      </div>
+      <div id="form-sections"></div>
+    </section>
+
+    <section class="card">
+      <h2>Sobre o ambiente</h2>
+      <form id="draft-form" novalidate>
+        <label class="field">
+          <span>Ambiente</span>
+          <input name="environmentName" type="text" maxlength="120" autocomplete="off"
+                 placeholder="Ex.: sala, quarto, fachada">
+        </label>
+
+        <div class="measurements">
+          <label class="field">
+            <span>Largura (m)</span>
+            <input name="widthMeters" type="number" inputmode="decimal" min="0.01" max="100" step="0.01"
+                   placeholder="3,50">
+          </label>
+          <label class="field">
+            <span>Comprimento (m)</span>
+            <input name="lengthMeters" type="number" inputmode="decimal" min="0.01" max="100" step="0.01"
+                   placeholder="4,20">
+          </label>
+          <label class="field">
+            <span>Pé-direito (m)</span>
+            <input name="ceilingMeters" type="number" inputmode="decimal" min="0.01" max="100" step="0.01"
+                   placeholder="2,70 (opcional)">
+          </label>
+        </div>
+
+        <label class="field">
+          <span>Observações</span>
+          <textarea name="notes" rows="4" maxlength="2000"
+                    placeholder="Conte o que você sonha para o espaço, o que já existe e o que não pode mudar."></textarea>
+        </label>
+
+        <button type="submit" class="button">Salvar respostas</button>
+        <p class="status" id="save-status" role="status"></p>
+      </form>
+    </section>
+
+    <section class="card">
+      <h2>Fotos e vídeo</h2>
+      <p class="hint" id="media-hint">Envie pelo menos uma foto do ambiente. O vídeo é opcional neste primeiro envio.</p>
+
+      <div class="upload-block">
+        <label class="field">
+          <span>Fotos do ambiente</span>
+          <input id="photo-input" type="file" accept="image/jpeg,image/png,image/webp" multiple>
+        </label>
+        <button type="button" class="button" id="upload-photo">Enviar fotos</button>
+      </div>
+
+      <div class="upload-block">
+        <label class="field">
+          <span id="video-label">Vídeo (opcional)</span>
+          <input id="video-input" type="file" accept="video/mp4,video/quicktime,video/webm">
+        </label>
+        <button type="button" class="button button-secondary" id="upload-video">Enviar vídeo</button>
+      </div>
+
+      <p class="status" id="upload-status" role="status"></p>
+      <ul class="attachments" id="attachment-list" aria-label="Arquivos enviados"></ul>
+    </section>
+
+    <section class="card" id="submit-section">
+      <h2 id="submit-title">Enviar para revisão</h2>
+      <p class="hint" id="submit-hint">Confira a ficha, as medidas e as fotos antes de enviar. Depois do envio,
+        o briefing fica bloqueado para edição enquanto a arquiteta revisa.</p>
+      <button type="button" class="button" id="submit-review">Enviar para revisão</button>
+      <p class="status" id="submit-status" role="status"></p>
+    </section>
+
+    <p class="footer-note">Suas respostas, medidas e arquivos não são enviados a nenhum modelo de IA.</p>
+  </section>
+</main>
+<script type="module" src="/briefing-assets/app.js"></script>
+</body>
+</html>

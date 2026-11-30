@@ -15,16 +15,43 @@ public class SecurityConfig {
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http,
-            @Value("${hermes.poc.enabled:false}") boolean pocEnabled) throws Exception {
+            @Value("${hermes.poc.enabled:false}") boolean pocEnabled,
+            @Value("${urbana.payments.poc-api.enabled:false}") boolean paymentsPocEnabled,
+            @Value("${operator.panel.enabled:false}") boolean operatorPanelEnabled) throws Exception {
         http
             .csrf(AbstractHttpConfigurer::disable)
             .authorizeHttpRequests(auth -> {
                 auth.requestMatchers("/api/v1/health", "/api/v1/readiness", "/api/webhook", "/actuator/**").permitAll();
+                // Provider and briefing endpoints perform their own token/gate
+                // checks; the controllers are only present when the feature is enabled.
+                auth.requestMatchers("/api/payments/asaas/webhook", "/briefing/**", "/briefing-assets/**")
+                        .permitAll();
+                // The minors consent page is addressed by an unguessable locator
+                // and the API performs its own page/token and tombstone checks.
+                auth.requestMatchers("/consentimento-menores/**", "/consentimento-assets/**")
+                        .permitAll();
+                // Internal link issuance performs its own bearer-token check and
+                // is default-deny when no token is configured.
+                auth.requestMatchers("/internal/minors-consent/**").permitAll();
+                // Architect identity is enforced by the briefing controller; the
+                // operator panel token is deliberately not reused.
+                auth.requestMatchers("/api/briefing/architect/**").permitAll();
+                // The isolated retention operations controller enforces its own
+                // bearer credential and is only present when explicitly enabled.
+                auth.requestMatchers("/api/briefing/retention/**").permitAll();
                 // The controller performs the bearer-token check; only its
                 // intended HTTP method is reachable anonymously.
                 auth.requestMatchers(HttpMethod.POST, "/internal/poc/domain-tools/**").permitAll();
                 if (pocEnabled) {
                     auth.requestMatchers("/api/poc/conversations/**").permitAll();
+                }
+                if (paymentsPocEnabled) {
+                    auth.requestMatchers("/api/poc/payments/**").permitAll();
+                }
+                if (pocEnabled && operatorPanelEnabled) {
+                    // The controller enforces its own required bearer token;
+                    // no history or outbound operator route is anonymous.
+                    auth.requestMatchers("/api/operator/**").permitAll();
                 }
                 auth.anyRequest().authenticated();
             });

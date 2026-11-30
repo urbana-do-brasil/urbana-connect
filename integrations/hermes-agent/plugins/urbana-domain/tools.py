@@ -15,19 +15,33 @@ from urllib import error, request
 
 try:  # package import during Hermes plugin discovery
     from .schemas import (
+        AddOrderItemInput,
+        ChangeOrderItemInput,
+        CollectFiscalDataInput,
         GetCustomerProfileInput,
+        GetOpenOrderInput,
         ListAvailableServicesInput,
+        OpenMinorConsentInput,
+        PrepareOrderPaymentInput,
         PreparePaymentInput,
         PrepareTermsInput,
+        RemoveOrderItemInput,
         RequestHumanHandoffInput,
         UpdateCustomerFactInput,
     )
 except ImportError:  # direct import used by the local unittest command
     from schemas import (
+        AddOrderItemInput,
+        ChangeOrderItemInput,
+        CollectFiscalDataInput,
         GetCustomerProfileInput,
+        GetOpenOrderInput,
         ListAvailableServicesInput,
+        OpenMinorConsentInput,
+        PrepareOrderPaymentInput,
         PreparePaymentInput,
         PrepareTermsInput,
+        RemoveOrderItemInput,
         RequestHumanHandoffInput,
         UpdateCustomerFactInput,
     )
@@ -37,7 +51,14 @@ TOOL_NAMES = (
     "update_customer_fact",
     "list_available_services",
     "prepare_terms",
+    "collect_fiscal_data",
+    "open_minor_consent",
     "prepare_payment",
+    "get_open_order",
+    "add_order_item",
+    "change_order_item",
+    "remove_order_item",
+    "prepare_order_payment",
     "request_human_handoff",
 )
 TECHNICAL_PRINCIPAL = "hermes-urbana-domain"
@@ -164,8 +185,22 @@ def _validate(tool_name: str, arguments: Mapping[str, Any]) -> None:
         ListAvailableServicesInput.from_payload(arguments)
     elif tool_name == "prepare_terms":
         PrepareTermsInput.from_payload(arguments)
+    elif tool_name == "collect_fiscal_data":
+        CollectFiscalDataInput.from_payload(arguments)
+    elif tool_name == "open_minor_consent":
+        OpenMinorConsentInput.from_payload(arguments)
     elif tool_name == "prepare_payment":
         PreparePaymentInput.from_payload(arguments)
+    elif tool_name == "get_open_order":
+        GetOpenOrderInput.from_payload(arguments)
+    elif tool_name == "add_order_item":
+        AddOrderItemInput.from_payload(arguments)
+    elif tool_name == "change_order_item":
+        ChangeOrderItemInput.from_payload(arguments)
+    elif tool_name == "remove_order_item":
+        RemoveOrderItemInput.from_payload(arguments)
+    elif tool_name == "prepare_order_payment":
+        PrepareOrderPaymentInput.from_payload(arguments)
     elif tool_name == "request_human_handoff":
         RequestHumanHandoffInput.from_payload(arguments)
     else:

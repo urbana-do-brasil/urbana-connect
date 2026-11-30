@@ -15,9 +15,19 @@ spring:
           auth: true
           starttls:
             enable: true
+  servlet:
+    multipart:
+      # The briefing endpoint enforces tighter per-kind limits after upload.
+      max-file-size: ${BRIEFING_MULTIPART_MAX_FILE:50MB}
+      max-request-size: ${BRIEFING_MULTIPART_MAX_REQUEST:55MB}
 
 server:
   port: ${SERVER_PORT:8080}
+  servlet:
+    session:
+      cookie:
+        http-only: true
+        same-site: strict
 
 management:
   endpoints:
@@ -42,6 +52,10 @@ whatsapp:
     phone-number-id: ${WHATSAPP_PHONE_NUMBER_ID:}
   webhook:
     verify-token: ${WHATSAPP_VERIFY_TOKEN:}
+    # Meta App Secret used only for X-Hub-Signature-256. This is not the GET
+    # subscribe verify token. Required when private briefing auth is enabled;
+    # when blank, signed-required webhook requests are rejected before parsing.
+    app-secret: ${WHATSAPP_APP_SECRET:}
 
 # Dedicated local targets may acknowledge ingress without activating outbound processing.
 webhook:
@@ -58,3 +72,174 @@ ai:
 handoff:
   human:
     recipient: ${HANDOFF_EMAIL_RECIPIENT:comunicacao@urbanadobrasil.com}
+
+# Asaas Pix and hosted single-payment credit card are default-off. Enabling
+# them requires an authorized sandbox account and environment-provided secrets;
+# never commit real credentials. Card data is entered only on the Asaas page.
+urbana:
+  private-links:
+    code-secret: ${PRIVATE_LINK_CODE_SECRET:}
+  payments:
+    # Browser-facing POC ingress; override with the public HTTPS URL for a
+    # sandbox provider callback. The backend port is not the public page.
+    briefing-base-url: ${BRIEFING_BASE_URL:http://localhost:3000}
+    asaas:
+      enabled: ${ASAAS_ENABLED:false}
+      transport: ${ASAAS_TRANSPORT:http}
+      base-url: ${ASAAS_BASE_URL:https://api-sandbox.asaas.com}
+      api-key: ${ASAAS_API_KEY:}
+      customer-id: ${ASAAS_CUSTOMER_ID:}
+      webhook-token: ${ASAAS_WEBHOOK_TOKEN:}
+      user-agent: ${ASAAS_USER_AGENT:urbana-connect/1.0}
+      timeout: ${ASAAS_TIMEOUT:10s}
+    poc-api:
+      enabled: ${PAYMENTS_POC_API_ENABLED:false}
+      token: ${PAYMENTS_POC_API_TOKEN:}
+    fiscal-form:
+      # Private page used by the chat only through an opaque link; the model
+      # never receives the fiscal fields.
+      page-base-url: ${FISCAL_FORM_BASE_URL:http://localhost:3000}
+      ttl: ${FISCAL_FORM_TTL:24h}
+  minors-consent:
+    # Private legal-guardian page for a minor's environment. The internal token
+    # is required only to issue a link; a blank value makes issuance default-deny.
+    # The public page remains a test version until legal review approves the term.
+    internal-token: ${MINORS_CONSENT_INTERNAL_TOKEN:}
+    code-secret: ${PRIVATE_LINK_CODE_SECRET:}
+    token-ttl: ${MINORS_CONSENT_TOKEN_TTL:72h}
+    page-base-url: ${MINORS_CONSENT_PAGE_BASE_URL:}
+    terms-version: ${MINORS_CONSENT_TERMS_VERSION:2026-11-29-mvp-draft}
+    terms-resource: ${MINORS_CONSENT_TERMS_RESOURCE:consent/minor-consent-term.txt}
+  briefing:
+    # T04 is safe by default: private storage is off and every architect
+    # request is denied until an explicit local demo identity is configured.
+    # Production architect credential provisioning remains a pending decision.
+    storage-dir: ${BRIEFING_STORAGE_DIR:}
+    challenge-ttl: ${BRIEFING_CHALLENGE_TTL:10m}
+    session-ttl: ${BRIEFING_SESSION_TTL:7d}
+    max-attempts: ${BRIEFING_MAX_ATTEMPTS:5}
+    cookie-secure: ${BRIEFING_COOKIE_SECURE:false}
+    default-architect-id: ${BRIEFING_DEFAULT_ARCHITECT_ID:}
+    max-photo-bytes: ${BRIEFING_MAX_PHOTO_BYTES:104857600}
+    max-video-bytes: ${BRIEFING_MAX_VIDEO_BYTES:104857600}
+    max-document-bytes: ${BRIEFING_MAX_DOCUMENT_BYTES:104857600}
+    # T05: private internal link used only in the architect review notice.
+    review-base-url: ${BRIEFING_REVIEW_BASE_URL:http://localhost:4173}
+    # Off by default. When enabled, the recipient is mandatory and the e-mail
+    # carries no customer data, answers, measures or attachments.
+    review-notifications:
+      enabled: ${BRIEFING_REVIEW_NOTIFICATIONS_ENABLED:false}
+      recipient: ${BRIEFING_REVIEW_RECIPIENT:}
+    # T06: simulated customer correction guidance. disabled by default; the
+    # only implemented mode records the notice in memory for demonstration and
+    # never calls WhatsApp or a paid template.
+    correction-notifications:
+      mode: ${BRIEFING_CORRECTION_NOTIFICATIONS_MODE:disabled}
+    architect:
+      # deny | local-simulated. Never use local-simulated in production; it is
+      # only a demo identity until the production principal is approved.
+      mode: ${BRIEFING_ARCHITECT_MODE:deny}
+      principals:
+        - id: ${BRIEFING_ARCHITECT_ID:}
+          token: ${BRIEFING_ARCHITECT_TOKEN:}
+    retention:
+      # T10: the destructive operations console and scheduler are both
+      # default-off. Enabling operations requires its own token; it never
+      # activates the scheduler automatically.
+      operations-enabled: ${BRIEFING_RETENTION_OPERATIONS_ENABLED:false}
+      operations-token: ${BRIEFING_RETENTION_OPERATIONS_TOKEN:}
+      operations-principal-id: ${BRIEFING_RETENTION_OPERATIONS_PRINCIPAL_ID:retention-operations}
+      scheduler-enabled: ${BRIEFING_RETENTION_SCHEDULER_ENABLED:false}
+      reconcile-interval: ${BRIEFING_RETENTION_RECONCILE_INTERVAL:1h}
+      initial-delay: ${BRIEFING_RETENTION_INITIAL_DELAY:1m}
+  # T09 transactional WhatsApp notices are default-off. Enabling the outbox
+  # requires an explicit AES-256 locator key. The transport is a rejecting fake
+  # unless NOTICES_TRANSPORT=meta is explicitly selected. The Meta adapter uses
+  # the fixed HTTPS Graph host and the existing WhatsApp business credentials;
+  # a paid template is sent only when the global billed switch and every local
+  # template gate are also enabled. Names, costs and approvals below are
+  # intentionally empty until operations have validated them with Meta.
+  notices:
+    enabled: ${NOTICES_ENABLED:false}
+    dispatch-enabled: ${NOTICES_DISPATCH_ENABLED:false}
+    billed-template-send-enabled: ${NOTICES_BILLED_TEMPLATE_SEND_ENABLED:false}
+    transport: ${NOTICES_TRANSPORT:disabled}
+    meta:
+      api-version: ${NOTICES_META_API_VERSION:v25.0}
+      phone-number-id: ${WHATSAPP_PHONE_NUMBER_ID:}
+      access-token: ${WHATSAPP_ACCESS_TOKEN:}
+      connect-timeout: ${NOTICES_META_CONNECT_TIMEOUT:5s}
+      request-timeout: ${NOTICES_META_REQUEST_TIMEOUT:10s}
+    locator-key: ${NOTICES_LOCATOR_KEY:}
+    # The only supported ownership boundary is the JVM-local
+    # ReceptionTurnCoordinator shared with human takeover. A clustered value is
+    # refused at dispatch instead of pretending the local lock is distributed.
+    ownership-topology: ${NOTICES_OWNERSHIP_TOPOLOGY:jvm-local}
+    customer-service-window: ${NOTICES_CUSTOMER_SERVICE_WINDOW:24h}
+    claim-lease: ${NOTICES_CLAIM_LEASE:30s}
+    send-timeout: ${NOTICES_SEND_TIMEOUT:2m}
+    payment-approved:
+      name: ${NOTICES_TEMPLATE_PAYMENT_APPROVED_NAME:}
+      language: ${NOTICES_TEMPLATE_PAYMENT_APPROVED_LANGUAGE:pt_BR}
+      category: ${NOTICES_TEMPLATE_PAYMENT_APPROVED_CATEGORY:UTILITY}
+      approved: ${NOTICES_TEMPLATE_PAYMENT_APPROVED_APPROVED:false}
+      cost-verified: ${NOTICES_TEMPLATE_PAYMENT_APPROVED_COST_VERIFIED:false}
+      verified-cost: ${NOTICES_TEMPLATE_PAYMENT_APPROVED_VERIFIED_COST:0}
+      cost-currency: ${NOTICES_TEMPLATE_PAYMENT_APPROVED_COST_CURRENCY:USD}
+    correction-requested:
+      name: ${NOTICES_TEMPLATE_CORRECTION_REQUESTED_NAME:}
+      language: ${NOTICES_TEMPLATE_CORRECTION_REQUESTED_LANGUAGE:pt_BR}
+      category: ${NOTICES_TEMPLATE_CORRECTION_REQUESTED_CATEGORY:UTILITY}
+      approved: ${NOTICES_TEMPLATE_CORRECTION_REQUESTED_APPROVED:false}
+      cost-verified: ${NOTICES_TEMPLATE_CORRECTION_REQUESTED_COST_VERIFIED:false}
+      verified-cost: ${NOTICES_TEMPLATE_CORRECTION_REQUESTED_VERIFIED_COST:0}
+      cost-currency: ${NOTICES_TEMPLATE_CORRECTION_REQUESTED_COST_CURRENCY:USD}
+    briefing-approved:
+      name: ${NOTICES_TEMPLATE_BRIEFING_APPROVED_NAME:}
+      language: ${NOTICES_TEMPLATE_BRIEFING_APPROVED_LANGUAGE:pt_BR}
+      category: ${NOTICES_TEMPLATE_BRIEFING_APPROVED_CATEGORY:UTILITY}
+      approved: ${NOTICES_TEMPLATE_BRIEFING_APPROVED_APPROVED:false}
+      cost-verified: ${NOTICES_TEMPLATE_BRIEFING_APPROVED_COST_VERIFIED:false}
+      verified-cost: ${NOTICES_TEMPLATE_BRIEFING_APPROVED_VERIFIED_COST:0}
+      cost-currency: ${NOTICES_TEMPLATE_BRIEFING_APPROVED_COST_CURRENCY:USD}
+  # T08 scheduling handoff is default-off. Enabling it requires an explicit
+  # authoritative https Google Agenda booking link; no agenda is inferred.
+  # dispatch-enabled exercises only the internal delivery seam. Real WhatsApp
+  # notices and paid templates belong to #78 and are not activated here.
+  scheduling:
+    enabled: ${SCHEDULING_ENABLED:false}
+    booking-url: ${SCHEDULING_BOOKING_URL:}
+    dispatch-enabled: ${SCHEDULING_DISPATCH_ENABLED:false}
+    scheduler-enabled: ${SCHEDULING_SCHEDULER_ENABLED:true}
+    reconcile-interval: ${SCHEDULING_RECONCILE_INTERVAL:15s}
+    initial-delay: ${SCHEDULING_INITIAL_DELAY:5s}
+    # The 24h customer-service window is owned by urbana.notices so the
+    # scheduling handoff and every notice share one policy.
+  # OpenRouter account-balance monitoring is default-off. When enabled, use a
+  # dedicated management key only for the read-only GET /credits query. This
+  # integration never purchases or recharges credits. Alert recipients are the
+  # responsible operator and the CEO, comma-separated; the alert e-mail carries
+  # balances only, never customer data or credentials.
+  ai-funds:
+    enabled: ${AI_FUNDS_MONITOR_ENABLED:false}
+    transport: ${AI_FUNDS_TRANSPORT:http}
+    base-url: ${OPENROUTER_API_BASE_URL:https://openrouter.ai/api/v1}
+    management-api-key: ${OPENROUTER_MANAGEMENT_API_KEY:}
+    low-balance-usd: ${AI_FUNDS_LOW_BALANCE_USD:1.00}
+    poll-interval-ms: ${AI_FUNDS_POLL_INTERVAL_MS:300000}
+    initial-delay-ms: ${AI_FUNDS_INITIAL_DELAY_MS:30000}
+    scheduler-enabled: ${AI_FUNDS_SCHEDULER_ENABLED:true}
+    timeout: ${AI_FUNDS_TIMEOUT:10s}
+    alert-recipients: ${AI_FUNDS_ALERT_RECIPIENTS:}
+
+# Authorized architect panel. Disabled by default; enabling it also requires
+# hermes.poc.enabled=true and a non-blank bearer token supplied by the runtime.
+# Production operator identity (SSO/session) remains an open provisioning item.
+operator:
+  panel:
+    enabled: ${OPERATOR_PANEL_ENABLED:false}
+    api-token: ${OPERATOR_PANEL_API_TOKEN:}
+    base-url: ${OPERATOR_PANEL_BASE_URL:http://localhost:4173}
+    notifications:
+      enabled: ${OPERATOR_PANEL_NOTIFICATIONS_ENABLED:false}
+      recipient: ${OPERATOR_PANEL_NOTIFICATIONS_RECIPIENT:}

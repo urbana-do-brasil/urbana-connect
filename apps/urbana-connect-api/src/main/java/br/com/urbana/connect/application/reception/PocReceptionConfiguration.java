@@ -1,9 +1,23 @@
 package br.com.urbana.connect.application.reception;
 
+import br.com.urbana.connect.application.security.ExclusiveOperation;
+import br.com.urbana.connect.application.operator.NotifyingHumanHandoffGateway;
+import br.com.urbana.connect.application.operator.OperatorEmailGateway;
+import br.com.urbana.connect.application.funds.AiFundsGate;
+import br.com.urbana.connect.application.minorsconsent.MinorConsentService;
+import br.com.urbana.connect.application.payment.BriefingLinkDeliveryService;
+import br.com.urbana.connect.application.payment.FiscalDataService;
+import br.com.urbana.connect.application.payment.FiscalFormService;
+import br.com.urbana.connect.application.payment.OrderPaymentRouter;
+import br.com.urbana.connect.application.payment.PixCheckoutService;
 import br.com.urbana.connect.application.reception.tools.DomainToolInvocationUseCase;
+import br.com.urbana.connect.application.notice.NoticePreferenceService;
 import br.com.urbana.connect.application.reception.tools.DomainToolService;
 import br.com.urbana.connect.application.reception.tools.StatefulDomainToolService;
 import br.com.urbana.connect.domain.conversation.port.out.WhatsAppMessageGateway;
+import br.com.urbana.connect.domain.reception.port.out.ChannelAddressGateway;
+import br.com.urbana.connect.domain.reception.port.out.ContractingOrderGateway;
+import br.com.urbana.connect.domain.reception.port.out.HumanHandoffNotificationGateway;
 import br.com.urbana.connect.domain.reception.port.out.ActiveTurnLeaseGateway;
 import br.com.urbana.connect.domain.reception.port.out.AgentSessionLinkGateway;
 import br.com.urbana.connect.domain.reception.port.out.DomainToolInvocationGateway;
@@ -17,27 +31,30 @@ import br.com.urbana.connect.domain.reception.port.out.TermsConsentAuditGateway;
 import br.com.urbana.connect.infrastructure.hermes.HttpHermesSessionsGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.MongoActiveTurnLeaseGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.MongoAgentSessionLinkGateway;
+import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.MongoChannelAddressGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.MongoDomainToolInvocationGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.MongoCustomerFactGateway;
-import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.MongoReceptionConversationGateway;
+import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.MongoHumanHandoffNotificationGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.MongoReceptionTranscriptGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.MongoReceptionTurnGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.MongoPocPendingEventGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataActiveTurnLeaseRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataAgentSessionLinkRepository;
+import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataChannelAddressRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataDomainToolInvocationRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataCustomerFactRepository;
-import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataReceptionConversationRepository;
+import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataHumanHandoffNotificationRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataReceptionMessageRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataReceptionTurnRepository;
-import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataTermsConsentAuditRepository;
-import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.MongoTermsConsentAuditGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataPocPendingEventRepository;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.convert.DurationStyle;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Primary;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.web.client.RestClient;
@@ -70,14 +87,79 @@ public class PocReceptionConfiguration {
     }
 
     @Bean
+    public OpenOrderService openOrderService(CommercialPolicyService policy,
+                                             ContractingOrderGateway orders,
+                                             ReceptionConversationGateway conversations,
+                                             TermsConsentAuditGateway audits,
+                                             CustomerFactGateway facts,
+                                             ObjectProvider<OrderPaymentRouter> payments,
+                                             ObjectProvider<PixCheckoutService> pixCheckout,
+                                             ObjectProvider<FiscalDataService> fiscalData,
+                                             ObjectProvider<ExclusiveOperation> operations) {
+        OpenOrderService service = new OpenOrderService(policy, orders, conversations, audits,
+                facts, Clock.systemUTC());
+        payments.ifAvailable(service::setPaymentRouter);
+        pixCheckout.ifAvailable(service::setPixCheckoutService);
+        fiscalData.ifAvailable(service::setFiscalDataService);
+        operations.ifAvailable(service::setOperations);
+        return service;
+    }
+
+    @Bean
     public DomainToolService statefulDomainToolService(CommercialPolicyService policy,
                                                        ReceptionConversationGateway conversations,
                                                        CustomerFactGateway facts,
                                                        ReceptionTranscriptGateway transcript,
-                                                       TermsAcceptanceUseCase termsAcceptance) {
+                                                       TermsAcceptanceUseCase termsAcceptance,
+                                                       ObjectProvider<PixCheckoutService> pixCheckout,
+                                                       ObjectProvider<FiscalDataService> fiscalData,
+                                                       ObjectProvider<FiscalFormService> fiscalForms,
+                                                       ObjectProvider<MinorConsentService> minorConsent,
+                                                       ObjectProvider<NoticePreferenceService> noticePreferences,
+                                                        ObjectProvider<OpenOrderService> openOrders,
+                                                        PrivateLinkDelivery privateLinks,
+                                                       @Qualifier("notifyingHandoffGateway")
+                                                       HumanHandoffNotificationGateway handoffNotifications) {
         StatefulDomainToolService tools = new StatefulDomainToolService(policy, conversations, facts, transcript);
         tools.setTermsAcceptanceUseCase(termsAcceptance);
+        tools.setPixCheckoutService(pixCheckout.getIfAvailable());
+        fiscalData.ifAvailable(tools::setFiscalDataService);
+        fiscalForms.ifAvailable(tools::setFiscalFormService);
+        minorConsent.ifAvailable(tools::setMinorConsentService);
+        tools.setPrivateLinkDelivery(privateLinks);
+        noticePreferences.ifAvailable(tools::setNoticePreferenceService);
+        openOrders.ifAvailable(tools::setOpenOrderService);
+        tools.setHumanHandoffNotificationGateway(handoffNotifications);
         return tools;
+    }
+
+    @Bean
+    public PrivateLinkDelivery privateLinkDelivery(ChannelAddressGateway addresses,
+                                                 ReceptionTranscriptGateway transcript,
+                                                 WhatsAppMessageGateway whatsapp) {
+        return new PrivateLinkDelivery(addresses, transcript, whatsapp, Clock.systemUTC());
+    }
+
+    @Bean("notifyingHandoffGateway")
+    public HumanHandoffNotificationGateway notifyingHandoffGateway(
+            ObjectProvider<SpringDataHumanHandoffNotificationRepository> repository,
+            ObjectProvider<OperatorEmailGateway> email,
+            @Value("${operator.panel.base-url:}") String panelBaseUrl) {
+        SpringDataHumanHandoffNotificationRepository storeRepository = repository.getIfAvailable();
+        HumanHandoffNotificationGateway store = storeRepository == null
+                ? null : new MongoHumanHandoffNotificationGateway(storeRepository);
+        return new NotifyingHumanHandoffGateway(store, email.getIfAvailable(), panelBaseUrl);
+    }
+
+    /**
+     * Hermes mode owns the channel address gateway. The briefing configuration
+     * only defines its fallback when this whole configuration is off, so the
+     * two beans never coexist; the marker keeps static analysis deterministic.
+     */
+    @Bean
+    @Primary
+    public ChannelAddressGateway channelAddressGateway(SpringDataChannelAddressRepository repository) {
+        return new MongoChannelAddressGateway(repository);
     }
 
     @Bean
@@ -91,24 +173,6 @@ public class PocReceptionConfiguration {
             ActiveTurnLeaseService leases, DomainToolInvocationGateway invocations,
             DomainToolService tools, ReceptionConversationGateway conversations, ReceptionMetrics metrics) {
         return new DomainToolInvocationUseCase(leases, invocations, tools, Clock.systemUTC(), conversations, metrics);
-    }
-
-    @Bean
-    public ReceptionConversationGateway receptionConversationGateway(
-            SpringDataReceptionConversationRepository repository, MongoTemplate template) {
-        return new MongoReceptionConversationGateway(repository, template);
-    }
-
-    @Bean
-    public TermsConsentAuditGateway termsConsentAuditGateway(
-            SpringDataTermsConsentAuditRepository repository, MongoTemplate template) {
-        return new MongoTermsConsentAuditGateway(repository, template);
-    }
-
-    @Bean
-    public TermsAcceptanceUseCase termsAcceptanceUseCase(TermsConsentAuditGateway audits,
-                                                         ReceptionConversationGateway conversations) {
-        return new TermsAcceptanceUseCase(audits, conversations);
     }
 
     @Bean
@@ -142,11 +206,6 @@ public class PocReceptionConfiguration {
     public ReceptionTurnCoordinator receptionTurnCoordinator(ReceptionTranscriptGateway transcript,
                                                              ReceptionTurnGateway turns) {
         return new ReceptionTurnCoordinator(transcript, turns);
-    }
-
-    @Bean
-    public CommercialPolicyService commercialPolicyService() {
-        return new CommercialPolicyService();
     }
 
     @Bean
@@ -207,18 +266,30 @@ public class PocReceptionConfiguration {
             DomainToolInvocationGateway invocations, ReceptionMetrics metrics,
             ReturningCustomerService returningCustomers, NonProspectPolicy nonProspectPolicy,
             TermsAcceptanceUseCase termsAcceptance,
+            @Qualifier("notifyingHandoffGateway")
+            HumanHandoffNotificationGateway handoffNotifications,
+            ObjectProvider<AiFundsGate> aiFundsGate,
+            ObjectProvider<NoticePreferenceService> noticePreferences,
+             ObjectProvider<BriefingLinkDeliveryService> briefingLinks,
+             PrivateLinkDelivery privateLinks,
             @Value("${hermes.poc.delay-threshold:5s}") String delayThreshold) {
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(hermes, conversations, facts, transcript, turns,
                 policy, coordinator, leases, invocations, Clock.systemUTC(), metrics, returningCustomers,
                 nonProspectPolicy, DurationStyle.detectAndParse(delayThreshold));
         orchestrator.setTermsAcceptanceUseCase(termsAcceptance);
+        orchestrator.setHumanHandoffNotificationGateway(handoffNotifications);
+        aiFundsGate.ifAvailable(orchestrator::setAiFundsGate);
+        noticePreferences.ifAvailable(orchestrator::setNoticePreferenceService);
+        briefingLinks.ifAvailable(orchestrator::setBriefingLinkDeliveryService);
+        orchestrator.setPrivateLinkDelivery(privateLinks);
         return orchestrator;
     }
 
     @Bean
     public HermesWebhookMessageHandler hermesWebhookMessageHandler(
-            ReceptionOrchestrator orchestrator, WhatsAppMessageGateway whatsapp) {
-        return new HermesWebhookMessageHandler(orchestrator, whatsapp);
+            ReceptionOrchestrator orchestrator, WhatsAppMessageGateway whatsapp,
+            ObjectProvider<ChannelAddressGateway> addresses) {
+        return new HermesWebhookMessageHandler(orchestrator, whatsapp, addresses.getIfAvailable());
     }
 
     @Bean(initMethod = "recover", destroyMethod = "close")

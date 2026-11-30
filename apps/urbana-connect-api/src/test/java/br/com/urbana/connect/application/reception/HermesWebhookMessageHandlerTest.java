@@ -5,6 +5,7 @@ import br.com.urbana.connect.domain.conversation.port.out.WhatsAppMessageGateway
 import br.com.urbana.connect.domain.reception.model.AgentNextAction;
 import br.com.urbana.connect.domain.reception.model.AgentOutput;
 import br.com.urbana.connect.domain.reception.model.ReceptionMessageType;
+import br.com.urbana.connect.domain.reception.port.out.ChannelAddressGateway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -29,6 +30,9 @@ class HermesWebhookMessageHandlerTest {
 
     @Mock
     private WhatsAppMessageGateway whatsapp;
+
+    @Mock
+    private ChannelAddressGateway addresses;
 
     private HermesWebhookMessageHandler handler;
 
@@ -58,6 +62,23 @@ class HermesWebhookMessageHandlerTest {
         assertThat(event.text()).isEqualTo("Quero conhecer os serviços");
         assertThat(event.providerMessageId()).isEqualTo("wamid-1");
         verify(whatsapp).sendTextMessage("5511999999999", exactReply);
+    }
+
+    @Test
+    void remembersTheOriginatingChannelAddressForTheAuthorizedOperatorTransport() {
+        InboundWhatsAppMessage message = new InboundWhatsAppMessage(
+                "5511999999999", "Quero falar com a arquiteta", "", "", "text", "wamid-address");
+        when(orchestrator.process(any())).thenReturn(receipt(
+                "wamid-address", "correlation-address", ReceptionOrchestrator.TurnStatus.BLOCKED_BY_HUMAN, null));
+        handler = new HermesWebhookMessageHandler(orchestrator, whatsapp, addresses);
+
+        handler.handle(message, RECEIVED_AT);
+
+        ArgumentCaptor<InboundConversationEvent> eventCaptor =
+                ArgumentCaptor.forClass(InboundConversationEvent.class);
+        verify(orchestrator).process(eventCaptor.capture());
+        verify(addresses).remember(eventCaptor.getValue().contactId(), "5511999999999");
+        verify(whatsapp, never()).sendTextMessage(any(), any());
     }
 
     @Test

@@ -29,6 +29,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
@@ -356,6 +357,26 @@ class WhatsAppCloudApiGatewayTest {
         gateway.sendHumanHandoffAcknowledgement("+5583999999999");
 
         server.verify();
+    }
+
+    @Test
+    void sendsPrivateCredentialsWithoutWritingToOutboundHistory() {
+        RestClient.Builder builder = RestClient.builder().baseUrl("https://graph.facebook.com");
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        ConversationGateway conversations = mock(ConversationGateway.class);
+        ConversationMessageGateway messages = mock(ConversationMessageGateway.class);
+        WhatsAppCloudApiGateway gateway = new WhatsAppCloudApiGateway(builder.build(),
+                "phone-number-id", "access-token", conversations, messages,
+                mock(ConversationContentGateway.class));
+        server.expect(requestTo("https://graph.facebook.com/v18.0/phone-number-id/messages"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(content().string(containsString("Código: 123456")))
+                .andRespond(withSuccess());
+
+        gateway.sendPrivateTextMessage("+5583999999999", "Código: 123456");
+
+        server.verify();
+        verifyNoInteractions(conversations, messages);
     }
 
     @Test

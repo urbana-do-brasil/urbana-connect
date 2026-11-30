@@ -125,7 +125,8 @@ public class ConversationSimulatorController {
         if (!CONTACT_ALIAS.matcher(contactAlias).matches()) {
             return ResponseEntity.badRequest().build();
         }
-        return ResponseEntity.ok(orchestrator.projection("poc:" + contactAlias));
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(orchestrator.projection("poc:" + contactAlias));
     }
 
     @PostMapping("/{contactAlias}/payment-proof/approve")
