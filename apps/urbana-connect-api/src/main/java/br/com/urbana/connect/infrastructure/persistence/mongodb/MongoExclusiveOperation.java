@@ -29,6 +29,9 @@ public final class MongoExclusiveOperation implements ExclusiveOperation {
     static final Duration LEASE = Duration.ofMinutes(5);
     private static final Logger LOGGER = LoggerFactory.getLogger(MongoExclusiveOperation.class);
     private static final String COLLECTION = "exclusive_operations";
+    private static final String ID = "_id";
+    private static final String OWNER = "owner";
+    private static final String ACQUIRED_AT = "acquiredAt";
     private final MongoTemplate mongo;
     private final Clock clock;
     private final ThreadLocal<Set<String>> held = ThreadLocal.withInitial(HashSet::new);
@@ -55,6 +58,9 @@ public final class MongoExclusiveOperation implements ExclusiveOperation {
             return action.get();
         } finally {
             keys.remove(key);
+            if (keys.isEmpty()) {
+                held.remove();
+            }
             release(key, owner);
         }
     }
@@ -62,16 +68,16 @@ public final class MongoExclusiveOperation implements ExclusiveOperation {
     private void acquire(String key, String owner) {
         Instant now = clock.instant();
         try {
-            mongo.insert(new Document("_id", key).append("owner", owner)
-                    .append("acquiredAt", Date.from(now)), COLLECTION);
+            mongo.insert(new Document(ID, key).append(OWNER, owner)
+                    .append(ACQUIRED_AT, Date.from(now)), COLLECTION);
             return;
         } catch (DuplicateKeyException busy) {
             // Another holder owns the key; only an expired lease may be taken over.
         }
-        Query expired = Query.query(Criteria.where("_id").is(key)
-                .and("acquiredAt").lt(Date.from(now.minus(LEASE))));
+        Query expired = Query.query(Criteria.where(ID).is(key)
+                .and(ACQUIRED_AT).lt(Date.from(now.minus(LEASE))));
         boolean taken = mongo.updateFirst(expired,
-                new Update().set("owner", owner).set("acquiredAt", Date.from(now)), COLLECTION)
+                new Update().set(OWNER, owner).set(ACQUIRED_AT, Date.from(now)), COLLECTION)
                 .getMatchedCount() == 1;
         if (!taken) {
             throw new IllegalStateException("another operation is in progress; retry later");
@@ -80,7 +86,7 @@ public final class MongoExclusiveOperation implements ExclusiveOperation {
 
     private void release(String key, String owner) {
         try {
-            mongo.remove(Query.query(Criteria.where("_id").is(key).and("owner").is(owner)), COLLECTION);
+            mongo.remove(Query.query(Criteria.where(ID).is(key).and(OWNER).is(owner)), COLLECTION);
         } catch (RuntimeException failure) {
             // The completed action must not be reported as failed; the lease expires on its own.
             LOGGER.warn("exclusive_operation_release_failed reason={}", failure.getClass().getSimpleName());
