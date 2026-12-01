@@ -198,6 +198,19 @@ public final class OpenOrderService {
         if (payments == null || !payments.enabled()) {
             throw new PaymentProviderUnavailableException("order payment is disabled");
         }
+        // A later terms re-presentation may have cleared the conversation
+        // projection even though the order item already carries durable
+        // acceptance evidence. Project that evidence back before the fiscal
+        // gate so the payer is not asked to accept the same item again.
+        if (order.items().size() == 1 && order.allAccepted()) {
+            ContractingOrderItem item = order.items().getFirst();
+            ReceptionConversation projected = conversation.projectAcceptedOrderItem(
+                    item.contractingUnitId(), item.environmentLabel(), item.environmentSourceMessageId(),
+                    item.serviceType(), item.termsPresentationId(), now);
+            if (projected != conversation) {
+                conversation = conversations.saveExpected(projected, conversation.version());
+            }
+        }
         if (pixCheckout != null && pixCheckout.enabled() && fiscalData != null) {
             fiscalData.requireReady(conversation);
         }
@@ -245,7 +258,7 @@ public final class OpenOrderService {
                     || audit.presentedAt().isBefore(item.acceptanceRequiredSince())
                     || audit.acceptedAt().isBefore(item.acceptanceRequiredSince())
                     || !item.serviceType().equals(audit.serviceType())
-                    || !item.environmentLabel().equals(audit.environmentLabelSnapshot())
+                    || !sameEnvironment(item.environmentLabel(), audit.environmentLabelSnapshot())
                     || !policy.termsUrl(item.serviceType()).equals(audit.termsResource())) {
                 continue;
             }
@@ -257,6 +270,25 @@ public final class OpenOrderService {
         }
         ContractingOrder accepted = order.acceptAll(acceptances, now);
         return orders.saveExpected(accepted, order.version());
+    }
+
+    /**
+     * The model may repeat the same environment as "sala" or "SALA" across
+     * tool calls; the acceptance must still bind to the item it describes.
+     */
+    private static boolean sameEnvironment(String itemLabel, String presentedSnapshot) {
+        return normalizeEnvironment(itemLabel).equals(normalizeEnvironment(presentedSnapshot));
+    }
+
+    private static String normalizeEnvironment(String value) {
+        if (value == null) {
+            return "";
+        }
+        return java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFD)
+                .replaceAll("\\p{M}+", "")
+                .toUpperCase(java.util.Locale.ROOT)
+                .replaceAll("\\s+", " ")
+                .trim();
     }
 
     private ContractingOrder refreshPrices(ContractingOrder order, ReceptionConversation conversation, Instant now) {

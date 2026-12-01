@@ -68,4 +68,19 @@ class PrivateLinkDeliveryTest {
         assertThat(delivery.simulatorMessages("poc:bia")).isEmpty();
         verifyNoInteractions(addresses, transcript, whatsapp);
     }
+
+    @Test
+    void briefingLinkAppearsInTheSameSimulatorConversationWithoutReplacingFiscalMessages() {
+        var conversation = ReceptionConversation.start("conversation", "poc:ana", NOW);
+        delivery.send(conversation, PrivateLinkDelivery.Kind.FISCAL, URL, "123456", NOW.plusSeconds(300));
+
+        delivery.showBriefingInSimulator(conversation, "https://example.test/briefing/test");
+
+        assertThat(delivery.simulatorMessages("poc:ana")).extracting(ReceptionMessage::text)
+                .containsExactlyInAnyOrder("Dados fiscais: " + URL,
+                        "Código de confirmação (Dados fiscais): 123456",
+                        "Aqui está o link do seu briefing: https://example.test/briefing/test");
+        assertThat(delivery.simulatorMessages("poc:bia")).isEmpty();
+        verifyNoInteractions(addresses, transcript, whatsapp);
+    }
 }

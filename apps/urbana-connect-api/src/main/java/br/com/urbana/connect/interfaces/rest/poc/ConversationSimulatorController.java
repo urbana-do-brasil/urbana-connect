@@ -1,5 +1,6 @@
 package br.com.urbana.connect.interfaces.rest.poc;
 
+import br.com.urbana.connect.application.briefing.BriefingAccessService;
 import br.com.urbana.connect.application.reception.InboundConversationEvent;
 import br.com.urbana.connect.application.reception.MediaNormalizationService;
 import br.com.urbana.connect.application.reception.MessageBatcher;
@@ -46,6 +47,7 @@ public class ConversationSimulatorController {
     private final PocReceptionIngress ingress;
     private final String expectedToken;
     private final HermesResumeGateway resumeGateway;
+    private BriefingAccessService briefingAccess;
 
     public ConversationSimulatorController(ReceptionOrchestrator orchestrator) {
         this(orchestrator, new PocReceptionIngress(orchestrator, new MessageBatcher(),
@@ -71,6 +73,11 @@ public class ConversationSimulatorController {
         this(orchestrator, ingress, expectedToken, null);
     }
 
+    @Autowired(required = false)
+    public void setBriefingAccess(BriefingAccessService briefingAccess) {
+        this.briefingAccess = briefingAccess;
+    }
+
     @PostMapping("/{contactAlias}/messages")
     public ResponseEntity<ReceptionOrchestrator.TurnReceipt> receive(
             @PathVariable String contactAlias,
@@ -84,6 +91,12 @@ public class ConversationSimulatorController {
         }
         try {
             InboundConversationEvent event = request.toCanonical("poc:" + contactAlias);
+            if (briefingAccess != null && event.type() == ReceptionMessageType.TEXT
+                    && briefingAccess.verifySimulatorMessage(event.contactId(), event.text())) {
+                return ResponseEntity.accepted().body(new ReceptionOrchestrator.TurnReceipt(
+                        event.eventId(), "briefing-verification:" + event.eventId(),
+                        ReceptionOrchestrator.TurnStatus.COMPLETED, null, null));
+            }
             ReceptionOrchestrator.TurnReceipt receipt = ingress.accept(event);
             HttpStatus status = receipt.status() == ReceptionOrchestrator.TurnStatus.DUPLICATE
                     ? HttpStatus.CONFLICT : HttpStatus.ACCEPTED;

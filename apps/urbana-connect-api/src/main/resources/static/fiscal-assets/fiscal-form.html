@@ -24,8 +24,24 @@
 
   <section class="card" id="success" hidden>
     <h2>Dados registrados</h2>
-    <p>Você já pode voltar ao atendimento e concluir o pagamento.</p>
+    <p id="legacy-next-step">Você já pode voltar ao atendimento e concluir o pagamento.</p>
     <p class="muted" id="success-detail"></p>
+    <form id="pix-form" hidden>
+      <label>Código de confirmação recebido na conversa
+        <input name="verificationCode" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code">
+      </label>
+      <button type="submit">Gerar Pix</button>
+      <p class="status" id="pix-status" role="status"></p>
+    </form>
+    <section id="pix-details" hidden>
+      <h3 id="pix-amount"></h3>
+      <img id="pix-qr" alt="QR Code de pagamento Pix" width="240" height="240" hidden>
+      <label id="pix-payload-label" hidden>Pix Copia e Cola
+        <textarea id="pix-payload" readonly rows="4"></textarea>
+      </label>
+      <a id="pix-invoice" target="_blank" rel="noopener noreferrer" hidden>Abrir fatura no Asaas</a>
+      <p>O briefing será disponibilizado na conversa após a confirmação do pagamento.</p>
+    </section>
   </section>
 
   <form class="card" id="fiscal-form" hidden novalidate>

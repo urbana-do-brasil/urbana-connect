@@ -500,16 +500,21 @@ public final class StatefulDomainToolService implements DomainToolService {
             throw new IllegalStateException("fiscal data collection is unavailable");
         }
         ReceptionConversation conversation = conversation(contactId);
-        FiscalFormService.Link link = fiscalForms.open(contactId, conversation.id());
+        OpenOrderService.OrderView order = openOrders == null ? null : openOrders.get(contactId);
+        boolean checkout = order != null && !order.items().isEmpty() && order.allAccepted();
+        FiscalFormService.Link link = checkout
+                ? fiscalForms.open(contactId, conversation.id(), order.revision())
+                : fiscalForms.open(contactId, conversation.id());
         privateLinks.send(conversation, PrivateLinkDelivery.Kind.FISCAL,
                 link.pageUrl(), link.verificationCode(), link.expiresAt());
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("status", "PENDING");
         payload.put("nextAction", "COMPLETE_FISCAL_FORM");
-        payload.put(CUSTOMER_MESSAGE,
-                 "O link e o código já foram enviados em mensagens separadas. Os dados fiscais "
-                        + "não passam pelo atendimento automático; depois do envio, posso gerar o "
-                        + "Pix ou o link de cartão.");
+        payload.put(CUSTOMER_MESSAGE, checkout
+                ? "Enviei o link e o código em duas mensagens nesta conversa. Preencha os dados fiscais no link. "
+                    + "Se você escolheu Pix, pode gerar o QR Code e o Copia e Cola na mesma página."
+                : "O link e o código já foram enviados em mensagens separadas. Os dados fiscais "
+                    + "não passam pelo atendimento automático; depois do envio, posso gerar o Pix ou o link de cartão.");
         return payload;
     }
 

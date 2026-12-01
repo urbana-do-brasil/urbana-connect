@@ -53,7 +53,7 @@ validate_profile_contract() {
     echo "Hermes profile must describe natural conversational text." >&2
     exit 3
   }
-  if grep -Eq 'nextAction|objeto JSON|responda com um único objeto' "$profile_dir/SOUL.md"; then
+  if grep -Eq 'objeto JSON|responda com um único objeto' "$profile_dir/SOUL.md"; then
     echo "Hermes profile must not require a structured conversational envelope." >&2
     exit 3
   fi
@@ -68,7 +68,7 @@ validate_compose_isolation() {
     echo "POC compose must persist Hermes state in its isolated volume." >&2
     exit 3
   }
-  grep -Fq '../../integrations/hermes-agent/profile/SOUL.md:/opt/data/SOUL.md:ro' "$COMPOSE_FILE" || {
+  grep -Fq '../../integrations/hermes-agent/profile/SOUL.md:/profile/SOUL.md:ro' "$COMPOSE_FILE" || {
     echo "POC compose must mount the isolated SOUL.md read-only." >&2
     exit 3
   }
@@ -80,7 +80,7 @@ validate_compose_isolation() {
     echo "POC compose must stage the isolated config before Hermes starts." >&2
     exit 3
   }
-  grep -Fq '../../integrations/hermes-agent/plugins/urbana-domain:/opt/data/plugins/urbana-domain:ro' "$COMPOSE_FILE" || {
+  grep -Fq '../../integrations/hermes-agent/plugins/urbana-domain:/profile/urbana-domain:ro' "$COMPOSE_FILE" || {
     echo "POC compose must mount only the urbana-domain plugin read-only." >&2
     exit 3
   }

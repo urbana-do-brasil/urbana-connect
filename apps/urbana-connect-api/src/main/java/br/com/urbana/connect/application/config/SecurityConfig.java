@@ -8,6 +8,8 @@ import org.springframework.security.config.annotation.web.configuration.EnableWe
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.http.HttpMethod;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 
 @Configuration
 @EnableWebSecurity
@@ -17,7 +19,8 @@ public class SecurityConfig {
     public SecurityFilterChain securityFilterChain(HttpSecurity http,
             @Value("${hermes.poc.enabled:false}") boolean pocEnabled,
             @Value("${urbana.payments.poc-api.enabled:false}") boolean paymentsPocEnabled,
-            @Value("${operator.panel.enabled:false}") boolean operatorPanelEnabled) throws Exception {
+            @Value("${operator.panel.enabled:false}") boolean operatorPanelEnabled,
+            Environment environment) throws Exception {
         http
             .csrf(AbstractHttpConfigurer::disable)
             .authorizeHttpRequests(auth -> {
@@ -25,6 +28,10 @@ public class SecurityConfig {
                 // Provider and briefing endpoints perform their own token/gate
                 // checks; the controllers are only present when the feature is enabled.
                 auth.requestMatchers("/api/payments/asaas/webhook", "/briefing/**", "/briefing-assets/**")
+                        .permitAll();
+                // The fiscal data page is addressed by an unguessable locator and
+                // the controller enforces its own token, expiry and one-time checks.
+                auth.requestMatchers("/pagamento/dados-fiscais/**", "/fiscal-assets/**")
                         .permitAll();
                 // The minors consent page is addressed by an unguessable locator
                 // and the API performs its own page/token and tombstone checks.
@@ -44,6 +51,9 @@ public class SecurityConfig {
                 auth.requestMatchers(HttpMethod.POST, "/internal/poc/domain-tools/**").permitAll();
                 if (pocEnabled) {
                     auth.requestMatchers("/api/poc/conversations/**").permitAll();
+                    if (environment.acceptsProfiles(Profiles.of("poc & !hml & !prod"))) {
+                        auth.requestMatchers(HttpMethod.GET, "/termos/*.pdf").permitAll();
+                    }
                 }
                 if (paymentsPocEnabled) {
                     auth.requestMatchers("/api/poc/payments/**").permitAll();

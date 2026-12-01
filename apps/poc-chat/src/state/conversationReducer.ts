@@ -59,6 +59,7 @@ export interface ConversationUiState {
   resumeId: string | null;
   conversationVersion: number | null;
   pocControls: PocControlAvailability | null;
+  awaitingProviderPayment: boolean;
 }
 
 export type ConversationState = Record<string, ConversationUiState>;
@@ -83,6 +84,7 @@ export function createConversationUiState(): ConversationUiState {
     loadState: 'IDLE',
     processingState: 'IDLE',
     unread: false,
+    awaitingProviderPayment: false,
     lastSuccessfulSyncAt: null,
     lastError: null,
     mode: null,
@@ -216,6 +218,9 @@ export function hasPendingWork(state: ConversationUiState | undefined): boolean 
   if (!state) {
     return false;
   }
+  if (state.awaitingProviderPayment) {
+    return true;
+  }
   const resumeStatus = state.resumeStatus;
   if (state.processingState === 'HUMAN' && !isNonTerminalResume(resumeStatus)) {
     return false;
@@ -326,6 +331,7 @@ function reconcileProjection(
       resumeId,
       conversationVersion: projection.conversationVersion ?? null,
       pocControls,
+      awaitingProviderPayment: projection.conversation.awaitingProviderPayment === true,
     });
   } catch {
     return withConversation(state, alias, {

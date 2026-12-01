@@ -43,12 +43,16 @@ public final class FiscalFormService {
     }
 
     public Link open(String contactId, String conversationId) {
+        return open(contactId, conversationId, null);
+    }
+
+    public Link open(String contactId, String conversationId, Long orderRevision) {
         require(contactId, "contactId");
         require(conversationId, "conversationId");
         Instant now = clock.instant();
         String token = token();
         FiscalFormRequest request = forms.save(new FiscalFormRequest(UUID.randomUUID().toString(),
-                sha256(token), contactId, conversationId, now.plus(ttl), null, now));
+                sha256(token), contactId, conversationId, now.plus(ttl), null, now, orderRevision));
         return new Link(request.id(), token, BASE_PATH + "/" + token, url(token), request.expiresAt(),
                 PrivateLinkCode.issue(codeSecret, token));
     }
@@ -56,26 +60,30 @@ public final class FiscalFormService {
     public Presentation view(String token) {
         FiscalFormRequest request = authorized(token);
         return new Presentation(request.expired(clock.instant()) ? "EXPIRED"
-                : request.used() ? "USED" : "PENDING", request.expiresAt());
+                : request.used() ? "USED" : "PENDING", request.expiresAt(), request.orderRevision() != null);
     }
 
     public Receipt submit(String token, String verificationCode, FiscalDataInput input) {
         Objects.requireNonNull(input, "input");
-        if (!PrivateLinkCode.verify(codeSecret, token, verificationCode)) {
-            throw new IllegalArgumentException("verification code is invalid");
-        }
-        FiscalFormRequest request = authorized(token);
-        Instant now = clock.instant();
-        if (request.expired(now)) {
-            throw new IllegalStateException("fiscal form link expired");
-        }
+        FiscalFormRequest request = verify(token, verificationCode);
         if (request.used()) {
             throw new IllegalStateException("fiscal form link already used");
         }
         FiscalDataResult result = fiscalData.submit(request.contactId(), input);
-        forms.markUsed(request.markUsed(now));
+        forms.markUsed(request.markUsed(clock.instant()));
         return new Receipt(result.duplicate() ? "ALREADY_RECORDED" : "RECORDED",
                 result.profile().personType().name(), result.profile().maskedTaxId());
+    }
+
+    public FiscalFormRequest verify(String token, String verificationCode) {
+        if (!PrivateLinkCode.verify(codeSecret, token, verificationCode)) {
+            throw new IllegalArgumentException("verification code is invalid");
+        }
+        FiscalFormRequest request = authorized(token);
+        if (request.expired(clock.instant())) {
+            throw new IllegalStateException("fiscal form link expired");
+        }
+        return request;
     }
 
     private FiscalFormRequest authorized(String token) {
@@ -120,7 +128,10 @@ public final class FiscalFormService {
                        Instant expiresAt, String verificationCode) {
     }
 
-    public record Presentation(String status, Instant expiresAt) {
+    public record Presentation(String status, Instant expiresAt, boolean pixCheckout) {
+        public Presentation(String status, Instant expiresAt) {
+            this(status, expiresAt, false);
+        }
     }
 
     public record Receipt(String status, String personType, String taxIdMasked) {

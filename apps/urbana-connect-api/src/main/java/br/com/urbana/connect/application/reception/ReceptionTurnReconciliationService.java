@@ -267,7 +267,8 @@ public final class ReceptionTurnReconciliationService {
                 + ":" + invocation.get().id();
         TermsConsentAudit audit = new TermsConsentAudit(presentationId, conversation.id(), conversation.contactId(),
                 turn.id(), conversation.contractingUnitId(), conversation.environmentLabel(),
-                conversation.environmentSourceMessageId(), conversation.selectedService(), resource, null,
+                conversation.environmentSourceMessageId(), conversation.selectedService(), resource,
+                TermsPresentationResources.version(resource),
                 invocation.get().id(), outbound.id(), outbound.createdAt(), null, null, null, null, outbound.createdAt(),
                 TermsConsentStatus.PRESENTED, conversation.version(), null);
         termsAcceptance.recordPresentation(audit);

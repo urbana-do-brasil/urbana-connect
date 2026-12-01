@@ -4,8 +4,11 @@ import br.com.urbana.connect.application.security.PrivateLinkCode;
 import br.com.urbana.connect.application.security.ExclusiveOperation;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.MongoExclusiveOperation;
 import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import br.com.urbana.connect.application.notice.OperationalNoticeService;
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
+import br.com.urbana.connect.application.reception.OpenOrderService;
+import br.com.urbana.connect.application.reception.PrivateLinkDelivery;
 import br.com.urbana.connect.application.reception.TermsAcceptanceUseCase;
 import br.com.urbana.connect.domain.briefing.port.out.BriefingRetentionGateway;
 import br.com.urbana.connect.domain.minorsconsent.port.out.MinorConsentGate;
@@ -104,6 +107,13 @@ public class PaymentConfiguration {
                                                 String codeSecret, Environment environment) {
         return new FiscalFormService(forms, fiscalData, paymentClock, pageBaseUrl,
                 DurationStyle.detectAndParse(ttl), PrivateLinkCode.configuredSecret(codeSecret, environment));
+    }
+
+    @Bean
+    public PrivatePixCheckout privatePixCheckout(FiscalFormService forms, ObjectProvider<OpenOrderService> orders,
+                                                 ExclusiveOperation operations, PaymentChargeGateway charges,
+                                                 JointChargeGateway jointCharges, Clock paymentClock) {
+        return new PrivatePixCheckout(forms, orders::getIfAvailable, operations, charges, jointCharges, paymentClock);
     }
 
     @Bean
@@ -221,11 +231,16 @@ public class PaymentConfiguration {
                                                     AsaasPaymentGateway asaas,
                                                     ObjectProvider<ContractingOrderGateway> orders,
                                                     ObjectProvider<OperationalNoticeService> operationalNotices,
-                                                   Clock paymentClock) {
+                                                    ObjectProvider<PrivateLinkDelivery> simulatorDelivery,
+                                                    BriefingLinkDeliveryService briefingLinks,
+                                                   Clock paymentClock, Environment environment) {
         AsaasWebhookService service = new AsaasWebhookService(events, charges, conversations, policy,
                 notices, paymentClock, jointCharges, asaas);
         operationalNotices.ifAvailable(service::setOperationalNotices);
         orders.ifAvailable(service::setContractingOrders);
+        if (environment.acceptsProfiles(Profiles.of("poc & !hml & !prod"))) {
+            simulatorDelivery.ifAvailable(delivery -> service.setSimulatorDelivery(delivery, briefingLinks));
+        }
         return service;
     }
 

@@ -105,6 +105,9 @@ services:
       - data
       - hermes_app
       - poc_ingress
+      # Outbound egress for the local Asaas sandbox. Kept separate from the
+      # internal data/hermes networks; no production deployment uses this file.
+      - llm_egress
     ports:
       - "127.0.0.1:${SERVER_PORT:-8081}:8081"
     environment:
@@ -133,9 +136,24 @@ services:
       # ingress, not the backend port. A sandbox checkout needs an explicitly
       # public URL here; the localhost default is test-only.
       BRIEFING_BASE_URL: ${BRIEFING_BASE_URL:-http://localhost:3000}
+      URBANA_POC_TERMS_BASE_URL: ${POC_TERMS_BASE_URL:-http://localhost:3000}
       # Payment provider and demo endpoints stay explicitly off in this stack.
       # No Asaas client is constructed while ASAAS_ENABLED is false.
       ASAAS_ENABLED: ${ASAAS_ENABLED:-false}
+      ASAAS_TRANSPORT: ${ASAAS_TRANSPORT:-http}
+      ASAAS_BASE_URL: ${ASAAS_BASE_URL:-https://api-sandbox.asaas.com}
+      ASAAS_API_KEY: ${ASAAS_API_KEY:-}
+      ASAAS_CUSTOMER_ID: ${ASAAS_CUSTOMER_ID:-}
+      ASAAS_WEBHOOK_TOKEN: ${ASAAS_WEBHOOK_TOKEN:-}
+      # Persistent local secret so private link codes survive a restart.
+      URBANA_PRIVATE_LINKS_CODE_SECRET: ${PRIVATE_LINK_CODE_SECRET:-}
+      # Local notices gate: enables the locator vault and deduplicated
+      # briefing-release notices. Dispatch and billed templates stay off.
+      NOTICES_ENABLED: ${NOTICES_ENABLED:-false}
+      NOTICES_DISPATCH_ENABLED: ${NOTICES_DISPATCH_ENABLED:-false}
+      NOTICES_BILLED_TEMPLATE_SEND_ENABLED: ${NOTICES_BILLED_TEMPLATE_SEND_ENABLED:-false}
+      NOTICES_TRANSPORT: ${NOTICES_TRANSPORT:-disabled}
+      NOTICES_LOCATOR_KEY: ${NOTICES_LOCATOR_KEY:-}
       PAYMENTS_POC_API_ENABLED: ${PAYMENTS_POC_API_ENABLED:-false}
     read_only: true
     tmpfs:

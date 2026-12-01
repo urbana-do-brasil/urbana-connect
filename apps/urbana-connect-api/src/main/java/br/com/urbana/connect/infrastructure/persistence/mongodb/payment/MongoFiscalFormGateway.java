@@ -48,12 +48,13 @@ public final class MongoFiscalFormGateway implements FiscalFormGateway {
         document.setExpiresAt(request.expiresAt());
         document.setUsedAt(request.usedAt());
         document.setCreatedAt(request.createdAt());
+        document.setOrderRevision(request.orderRevision());
         return document;
     }
 
     private FiscalFormRequest toDomain(FiscalFormRequestDocument document) {
         return new FiscalFormRequest(document.getId(), document.getTokenHash(), document.getContactId(),
                 document.getConversationId(), document.getExpiresAt(), document.getUsedAt(),
-                document.getCreatedAt());
+                document.getCreatedAt(), document.getOrderRevision());
     }
 }

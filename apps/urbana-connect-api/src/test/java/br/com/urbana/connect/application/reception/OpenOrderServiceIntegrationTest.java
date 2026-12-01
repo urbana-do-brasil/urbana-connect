@@ -228,6 +228,42 @@ class OpenOrderServiceIntegrationTest {
     }
 
     @Test
+    void paymentProjectsDurableAcceptanceBackAfterALaterTermsRepresentation() {
+        service.addItem(CONTACT, "DECOR_INTERIORES", "Decor Interiores", "sala", "message-sala",
+                unit("message-sala", "sala"), NOW);
+        service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(1));
+        acceptPresentedItem("presentation-reset", NOW.plusSeconds(2));
+
+        ReceptionConversation accepted = conversations.findByContactId(CONTACT).orElseThrow();
+        ReceptionConversation reset = policy.presentTerms(accepted.resetForOrderItem(
+                accepted.contractingUnitId(), accepted.environmentLabel(),
+                accepted.environmentSourceMessageId(), accepted.selectedService(), NOW.plusSeconds(3)),
+                List.of(), NOW.plusSeconds(3));
+        conversations.save(reset);
+        assertThat(conversations.findByContactId(CONTACT).orElseThrow().termsStatus())
+                .isEqualTo(br.com.urbana.connect.domain.reception.model.TermsStatus.PRESENTED);
+
+        OpenOrderService.PaymentOutcome paid = service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(4));
+        assertThat(paid.status()).isEqualTo("AWAITING_PAYMENT");
+        assertThat(conversations.findByContactId(CONTACT).orElseThrow().termsStatus())
+                .isEqualTo(br.com.urbana.connect.domain.reception.model.TermsStatus.ACCEPTED);
+    }
+
+    @Test
+    void acceptanceBindsWhenTheModelRepeatsTheEnvironmentWithDifferentCase() {
+        service.addItem(CONTACT, "DECOR_INTERIORES", "Decor Interiores", "sala", "message-sala",
+                unit("message-sala", "sala"), NOW);
+        OpenOrderService.PaymentOutcome presented = service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(1));
+        assertThat(presented.status()).isEqualTo("ACCEPTANCE_REQUIRED");
+
+        acceptPresentedItem("presentation-case", "SALA", NOW.plusSeconds(2));
+
+        OpenOrderService.PaymentOutcome paid = service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(3));
+        assertThat(paid.status()).isEqualTo("AWAITING_PAYMENT");
+        assertThat(paid.payment().amount()).isEqualByComparingTo("400.00");
+    }
+
+    @Test
     void theSameOrderCanSwitchFromPixToHostedCardWithoutTwoActiveCharges() {
         service.addItem(CONTACT, "DECOR_INTERIORES", "Decor Interiores", "sala",
                 "message-sala", unit("message-sala", "sala"), NOW);
@@ -617,13 +653,18 @@ class OpenOrderServiceIntegrationTest {
 
     private void acceptPresentedItem(String presentationId, Instant acceptedAt) {
         ReceptionConversation conversation = conversations.findByContactId(CONTACT).orElseThrow();
+        acceptPresentedItem(presentationId, conversation.environmentLabel(), acceptedAt);
+    }
+
+    private void acceptPresentedItem(String presentationId, String environmentSnapshot, Instant acceptedAt) {
+        ReceptionConversation conversation = conversations.findByContactId(CONTACT).orElseThrow();
         assertThat(conversation.termsStatus())
                 .isEqualTo(br.com.urbana.connect.domain.reception.model.TermsStatus.PRESENTED);
         String resource = policy.termsUrl(conversation.selectedService());
         Instant presentedAt = acceptedAt.minusSeconds(1);
         TermsConsentAudit presentation = new TermsConsentAudit(presentationId, conversation.id(),
                 CONTACT, "turn-" + presentationId, conversation.contractingUnitId(),
-                conversation.environmentLabel(), conversation.environmentSourceMessageId(),
+                environmentSnapshot, conversation.environmentSourceMessageId(),
                 conversation.selectedService(), resource, "v1", "invoke-" + presentationId,
                 "outbound-" + presentationId, presentedAt, null, null, null, null, presentedAt,
                 TermsConsentStatus.PRESENTED, conversation.version(), null);

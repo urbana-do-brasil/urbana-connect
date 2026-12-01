@@ -1,6 +1,7 @@
 package br.com.urbana.connect.application.payment;
 
 import br.com.urbana.connect.application.notice.OperationalNoticeService;
+import br.com.urbana.connect.application.reception.PrivateLinkDelivery;
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
 import br.com.urbana.connect.domain.payment.model.AsaasProviderPayment;
 import br.com.urbana.connect.domain.payment.model.BriefingReleaseNotice;
@@ -58,6 +59,8 @@ public class AsaasWebhookService {
     private final AsaasPaymentGateway asaas;
     private final Clock clock;
     private OperationalNoticeService operationalNotices;
+    private PrivateLinkDelivery simulatorDelivery;
+    private BriefingLinkDeliveryService briefingLinks;
 
     public AsaasWebhookService(PaymentEventGateway events, PaymentChargeGateway charges,
                                ReceptionConversationGateway conversations, CommercialPolicyService policy,
@@ -93,6 +96,11 @@ public class AsaasWebhookService {
 
     public void setContractingOrders(ContractingOrderGateway orders) {
         this.orders = orders;
+    }
+
+    public void setSimulatorDelivery(PrivateLinkDelivery simulatorDelivery, BriefingLinkDeliveryService briefingLinks) {
+        this.simulatorDelivery = simulatorDelivery;
+        this.briefingLinks = briefingLinks;
     }
 
     public Result process(AsaasWebhookEvent event, String payloadHash) {
@@ -582,6 +590,7 @@ public class AsaasWebhookService {
     }
 
     private Result reconcileReleasedUnit(PaymentCharge charge, Instant now) {
+        deliverSimulatorBriefing(charge.contactId(), charge.conversationId(), now);
         confirmConversation(charge, now);
         notices.recordIfAbsent(BriefingReleaseNotice.queued(charge, now));
         enqueuePaymentNotice(charge);
@@ -589,9 +598,24 @@ public class AsaasWebhookService {
     }
 
     private Result reconcileReleasedJoint(JointCharge charge, Instant now) {
+        deliverSimulatorBriefing(charge.contactId(), charge.conversationId(), now);
         confirmJointConversation(charge, now);
         enqueueJointPaymentNotices(charge);
         return Result.ALREADY_RELEASED;
+    }
+
+    private void deliverSimulatorBriefing(String contactId, String conversationId, Instant now) {
+        if (simulatorDelivery == null || !contactId.startsWith("poc:")) {
+            return;
+        }
+        try {
+            conversations.findByContactId(contactId)
+                    .filter(conversation -> conversation.id().equals(conversationId))
+                    .ifPresent(conversation -> briefingLinks.reissueCurrentLink(contactId, now)
+                            .ifPresent(link -> simulatorDelivery.showBriefingInSimulator(conversation, link)));
+        } catch (RuntimeException failure) {
+            LOGGER.warn("simulator_briefing_delivery_failed: {}", failure.getClass().getSimpleName());
+        }
     }
 
     private void confirmConversation(PaymentCharge charge, Instant now) {

@@ -68,6 +68,18 @@ public final class PrivateLinkDelivery {
                 .toList();
     }
 
+    public void showBriefingInSimulator(ReceptionConversation conversation, String url) {
+        if (!conversation.contactId().startsWith("poc:")) {
+            return;
+        }
+        Instant now = clock.instant();
+        String text = "Aqui está o link do seu briefing: " + url;
+        simulator.compute(new LocalRecipient(conversation.contactId(), Kind.BRIEFING), (recipient, previous) ->
+                previous != null && previous.expiresAt().isAfter(now) && previous.messages().getFirst().text().equals(text)
+                        ? previous : new LocalDelivery(now.plus(Duration.ofHours(24)),
+                                List.of(message(conversation, text, now))));
+    }
+
     @Scheduled(fixedDelay = 60_000)
     public void discardExpiredSimulatorMessages() {
         Instant now = clock.instant();
@@ -83,7 +95,8 @@ public final class PrivateLinkDelivery {
 
     public enum Kind {
         FISCAL("Dados fiscais"),
-        MINOR_CONSENT("Consentimento do responsável legal");
+        MINOR_CONSENT("Consentimento do responsável legal"),
+        BRIEFING("Briefing");
 
         private final String label;
 

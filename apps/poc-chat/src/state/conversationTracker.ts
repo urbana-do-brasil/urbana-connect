@@ -66,6 +66,14 @@ export class ConversationTracker {
       return null;
     }
     const payload: SyntheticTextPayload = { eventId, type: 'TEXT', text, occurredAt };
+    if (/^BRF-/i.test(text.trim())) {
+      try {
+        return await this.api.sendTextMessage(contactAlias, payload);
+      } catch (error) {
+        this.dispatch({ type: 'SYNC_FAILED', alias: contactAlias, error: sanitizeError(error) });
+        return null;
+      }
+    }
     const pending: PendingSend = {
       eventId,
       contactAlias,
