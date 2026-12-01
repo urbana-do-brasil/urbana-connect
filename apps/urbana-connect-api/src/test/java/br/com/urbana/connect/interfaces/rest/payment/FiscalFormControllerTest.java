@@ -93,6 +93,15 @@ class FiscalFormControllerTest {
     }
 
     @Test
+    void pixIsUnavailableWhenTheCheckoutIsNotWired() throws Exception {
+        mvc.perform(post(FiscalFormService.BASE_PATH + "/token-1/api/pix")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"verificationCode\":\"123456\"}"))
+                .andExpect(status().isGone())
+                .andExpect(jsonPath("$.error").value("FISCAL_FORM_UNAVAILABLE"));
+    }
+
+    @Test
     void anUnavailableLinkBecomesGone() throws Exception {
         when(service.submit(eq("token-1"), eq("123456"), any(FiscalDataInput.class)))
                 .thenThrow(new IllegalStateException("expired"));

@@ -1,6 +1,7 @@
 package br.com.urbana.connect.application.payment;
 
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
+import br.com.urbana.connect.application.reception.PrivateLinkDelivery;
 import br.com.urbana.connect.domain.payment.model.AsaasPixCharge;
 import br.com.urbana.connect.domain.payment.model.AsaasHostedCheckout;
 import br.com.urbana.connect.domain.payment.model.AsaasProviderPayment;
@@ -94,6 +95,56 @@ class AsaasWebhookServiceTest {
         assertThat(conversationGateway.current.handoffReason()).isEqualTo("cliente pediu a arquiteta");
         assertThat(conversationGateway.current.resumeStatus()).isEqualTo(ResumeStatus.DECIDING);
         assertThat(conversationGateway.current.resumeId()).isEqualTo("resume-1");
+    }
+
+    @Test
+    void aReleasedPixDeliversTheBriefingLinkIntoTheLocalSimulatorConversation() {
+        PaymentCharge charge = localCharge();
+        ReceptionConversation conversation = ReceptionConversation.start(charge.conversationId(),
+                charge.contactId(), NOW);
+        ReceptionConversationGateway conversations = mock(ReceptionConversationGateway.class);
+        when(conversations.findByContactId(charge.contactId())).thenReturn(Optional.of(conversation));
+        PaymentChargeGateway charges = mock(PaymentChargeGateway.class);
+        when(charges.findByProviderChargeId("pay-1")).thenReturn(Optional.of(charge));
+        when(charges.markReleased(charge.id(), "RECEIVED", NOW)).thenReturn(true);
+        BriefingLinkDeliveryService links = mock(BriefingLinkDeliveryService.class);
+        when(links.reissueCurrentLink(charge.contactId(), NOW))
+                .thenReturn(Optional.of("http://localhost:3000/briefing/test-token"));
+        PrivateLinkDelivery simulator = mock(PrivateLinkDelivery.class);
+        AsaasWebhookService webhook = new AsaasWebhookService(firstDelivery(), charges,
+                conversations, new CommercialPolicyService(), mock(BriefingReleaseNoticeGateway.class),
+                Clock.fixed(NOW, ZoneOffset.UTC), null, null);
+        webhook.setSimulatorDelivery(simulator, links);
+
+        assertThat(webhook.process(pixPayment(charge.externalReference(), "400.00"), "payload-hash"))
+                .isEqualTo(AsaasWebhookService.Result.RELEASED);
+
+        verify(simulator).showBriefingInSimulator(conversation,
+                "http://localhost:3000/briefing/test-token");
+    }
+
+    @Test
+    void aSimulatorDeliveryFailureDoesNotRollBackTheProviderRelease() {
+        PaymentCharge charge = localCharge();
+        ReceptionConversation conversation = ReceptionConversation.start(charge.conversationId(),
+                charge.contactId(), NOW);
+        ReceptionConversationGateway conversations = mock(ReceptionConversationGateway.class);
+        when(conversations.findByContactId(charge.contactId())).thenReturn(Optional.of(conversation));
+        PaymentChargeGateway charges = mock(PaymentChargeGateway.class);
+        when(charges.findByProviderChargeId("pay-1")).thenReturn(Optional.of(charge));
+        when(charges.markReleased(charge.id(), "RECEIVED", NOW)).thenReturn(true);
+        BriefingLinkDeliveryService links = mock(BriefingLinkDeliveryService.class);
+        when(links.reissueCurrentLink(charge.contactId(), NOW))
+                .thenThrow(new IllegalStateException("locator unavailable"));
+        PrivateLinkDelivery simulator = mock(PrivateLinkDelivery.class);
+        AsaasWebhookService webhook = new AsaasWebhookService(firstDelivery(), charges,
+                conversations, new CommercialPolicyService(), mock(BriefingReleaseNoticeGateway.class),
+                Clock.fixed(NOW, ZoneOffset.UTC), null, null);
+        webhook.setSimulatorDelivery(simulator, links);
+
+        assertThat(webhook.process(pixPayment(charge.externalReference(), "400.00"), "payload-hash"))
+                .isEqualTo(AsaasWebhookService.Result.RELEASED);
+        verify(simulator, never()).showBriefingInSimulator(any(), anyString());
     }
 
     @Test
@@ -672,6 +723,15 @@ class AsaasWebhookServiceTest {
                 .activate(new br.com.urbana.connect.domain.payment.model.AsaasHostedCheckout(
                         "checkout-1", "ACTIVE", "https://sandbox.asaas.com/checkout/checkout-1",
                         "charge-card"), NOW);
+    }
+
+    private static PaymentCharge localCharge() {
+        return PaymentCharge.pendingCreation("charge-local", "conversation-local",
+                        "poc:manual-local", "unit-local", "DECOR_INTERIORES", "terms-local",
+                        "http://localhost:3000/termos/decor-interiores-2026-12-01.pdf",
+                        new BigDecimal("400.00"), "hash", "asaas-pix:charge-local", NOW)
+                .activate(new AsaasPixCharge("pay-1", "PENDING",
+                        "https://sandbox.asaas.com/i/pay-1", "PIX", null, null), NOW);
     }
 
     private static PaymentCharge pixCharge(String providerChargeId) {
