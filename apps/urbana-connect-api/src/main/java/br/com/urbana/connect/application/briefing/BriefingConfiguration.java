@@ -29,6 +29,8 @@ import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.Spring
 import br.com.urbana.connect.interfaces.rest.MetaWebhookSignatureFilter;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -108,9 +110,12 @@ public class BriefingConfiguration {
                                                        BriefingAccessGateway access,
                                                        BriefingRetentionGateway retentions,
                                                        ObjectProvider<ChannelAddressGateway> addresses,
-                                                       BriefingProperties properties, Clock clock) {
+                                                       BriefingProperties properties, Clock clock,
+                                                       @Value("${hermes.poc.enabled:false}") boolean simulatorEnabled,
+                                                       Environment environment) {
+        boolean localSimulator = simulatorEnabled && environment.acceptsProfiles(Profiles.of("poc & !hml & !prod"));
         return new BriefingAccessService(locator, access, retentions,
-                Optional.ofNullable(addresses.getIfAvailable()), properties, clock);
+                Optional.ofNullable(addresses.getIfAvailable()), properties, clock, localSimulator);
     }
 
     @Bean

@@ -40,7 +40,7 @@ public final class PrivateLinkDelivery {
         String linkMessage = kind.label + ": " + url;
         String codeMessage = "Código de confirmação (" + kind.label + "): " + code;
         if (conversation.contactId().startsWith("poc:")) {
-            simulator.put(new LocalRecipient(conversation.contactId(), kind), new LocalDelivery(expiresAt,
+            simulator.put(new LocalRecipient(conversation.contactId(), kind, null), new LocalDelivery(expiresAt,
                     List.of(message(conversation, linkMessage, now), message(conversation, codeMessage, now))));
             return;
         }
@@ -68,6 +68,24 @@ public final class PrivateLinkDelivery {
                 .toList();
     }
 
+    public void showBriefingInSimulator(ReceptionConversation conversation, String url) {
+        showBriefingInSimulator(conversation, conversation.contractingUnitId(), null, url);
+    }
+
+    public void showBriefingInSimulator(ReceptionConversation conversation, String unitId, String environment, String url) {
+        if (!conversation.contactId().startsWith("poc:")) {
+            return;
+        }
+        Instant now = clock.instant();
+        String prefix = environment == null ? "Aqui está o link do seu briefing: " : "Briefing (" + environment + "): ";
+        String text = prefix + url;
+        simulator.compute(new LocalRecipient(conversation.contactId(), Kind.BRIEFING, unitId), (recipient, previous) ->
+                previous != null && previous.expiresAt().isAfter(now)
+                        && previous.messages().getFirst().text().endsWith(": " + url)
+                        ? previous : new LocalDelivery(now.plus(Duration.ofHours(24)),
+                                List.of(message(conversation, text, now))));
+    }
+
     @Scheduled(fixedDelay = 60_000)
     public void discardExpiredSimulatorMessages() {
         Instant now = clock.instant();
@@ -83,7 +101,8 @@ public final class PrivateLinkDelivery {
 
     public enum Kind {
         FISCAL("Dados fiscais"),
-        MINOR_CONSENT("Consentimento do responsável legal");
+        MINOR_CONSENT("Consentimento do responsável legal"),
+        BRIEFING("Briefing");
 
         private final String label;
 
@@ -92,7 +111,7 @@ public final class PrivateLinkDelivery {
         }
     }
 
-    private record LocalRecipient(String contactId, Kind kind) {}
+    private record LocalRecipient(String contactId, Kind kind, String unitId) {}
 
     private record LocalDelivery(Instant expiresAt, List<ReceptionMessage> messages) {}
 }

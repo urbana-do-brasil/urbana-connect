@@ -4,6 +4,7 @@ import br.com.urbana.connect.domain.payment.model.AsaasCustomer;
 import br.com.urbana.connect.domain.payment.model.AsaasCustomerRequest;
 import br.com.urbana.connect.domain.payment.model.AsaasHostedCheckout;
 import br.com.urbana.connect.domain.payment.model.AsaasPixCharge;
+import br.com.urbana.connect.domain.payment.model.AsaasPixDetails;
 import br.com.urbana.connect.domain.payment.model.AsaasProviderPayment;
 import br.com.urbana.connect.domain.payment.model.HostedCardCheckoutRequest;
 import br.com.urbana.connect.domain.payment.model.PaymentProviderUnavailableException;
@@ -16,6 +17,10 @@ public interface AsaasPaymentGateway {
     boolean available();
 
     AsaasPixCharge createPixCharge(PixChargeRequest request);
+
+    default AsaasPixDetails findPixDetails(String providerChargeId) {
+        return AsaasPixDetails.EMPTY;
+    }
 
     /**
      * Returns the provider customer for the validated fiscal identity, creating

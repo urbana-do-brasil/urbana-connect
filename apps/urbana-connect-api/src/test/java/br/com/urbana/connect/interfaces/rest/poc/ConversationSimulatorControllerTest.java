@@ -38,6 +38,30 @@ import org.springframework.http.HttpHeaders;
 
 class ConversationSimulatorControllerTest {
     @Test
+    void aBriefingVerificationCodeIsConsumedBeforeTheConversationReceivesTheEvent() throws Exception {
+        ReceptionOrchestrator orchestrator = mock(ReceptionOrchestrator.class);
+        PocReceptionIngress ingress = new PocReceptionIngress(orchestrator, new MessageBatcher(),
+                new MediaNormalizationService(media -> java.util.Optional.empty()));
+        ConversationSimulatorController controller = new ConversationSimulatorController(orchestrator, ingress);
+        br.com.urbana.connect.application.briefing.BriefingAccessService briefing =
+                mock(br.com.urbana.connect.application.briefing.BriefingAccessService.class);
+        when(briefing.verifySimulatorMessage("poc:ana", "BRF-AAAAAA-BBBBBB")).thenReturn(true);
+        controller.setBriefingAccess(briefing);
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(controller).build();
+
+        mvc.perform(post("/api/poc/conversations/ana/messages")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"eventId":"evt-brf","type":"TEXT","text":"BRF-AAAAAA-BBBBBB","occurredAt":"2026-08-05T12:00:00Z"}
+                                """))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.status").value("COMPLETED"))
+                .andExpect(jsonPath("$.correlationId").value("briefing-verification:evt-brf"));
+
+        verify(orchestrator, org.mockito.Mockito.never()).processBatch(anyList());
+    }
+
+    @Test
     void mapsImmediateSyntheticEventThroughPocIngressAndReturnsTurnReceipt() throws Exception {
         ReceptionOrchestrator orchestrator = mock(ReceptionOrchestrator.class);
         when(orchestrator.processBatch(anyList())).thenAnswer(invocation -> {

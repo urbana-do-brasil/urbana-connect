@@ -48,6 +48,7 @@ export interface CanonicalMessage {
 }
 
 export interface ConversationSummary {
+  awaitingProviderPayment?: boolean;
   mode?: ConversationMode;
   ownership?: ConversationOwnership;
   resume?: ResumeSummary | null;
@@ -336,6 +337,9 @@ function isTurnReceiptStatus(value: unknown): value is TurnReceiptStatus {
 
 function parseConversationSummary(value: Record<string, unknown>): ConversationSummary {
   const summary: ConversationSummary = {};
+  if (value.paymentStatus === 'AWAITING_PROVIDER' || value.awaitingProviderPayment === true) {
+    summary.awaitingProviderPayment = true;
+  }
   if (value.mode === 'AI' || value.mode === 'HUMAN') {
     summary.mode = value.mode;
   }

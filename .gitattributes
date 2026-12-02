@@ -1,0 +1,3 @@
+# PDFs are binary documents: never normalize line endings or report
+# whitespace inside their streams.
+*.pdf binary

@@ -82,6 +82,20 @@ describe('ChatView', () => {
     expect(onRetry).toHaveBeenCalledWith('ui-22222222-2222-4222-8222-222222222222');
   });
 
+  it('shows a briefing-code transport failure outside the message history', () => {
+    render(
+      <ChatView
+        contact={contact}
+        conversation={state({ briefingSendFailed: true })}
+        onSend={vi.fn()}
+        onRetry={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole('alert')).toHaveTextContent(/não foi possível enviar o código do briefing/i);
+    expect(screen.getByRole('log')).not.toHaveTextContent(/código do briefing/i);
+  });
+
   it.each([
     ['DELAYED', /resposta está demorando/i],
     ['RECONCILING', /confirmando o resultado/i],

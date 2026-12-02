@@ -278,7 +278,7 @@ public class JointChargeService {
     private static boolean matches(ContractingOrderItem item, JointChargeItemDraft draft) {
         return item.contractingUnitId().equals(draft.contractingUnitId())
                 && item.serviceType().equals(draft.serviceType())
-                && item.environmentLabel().equals(draft.environmentLabel())
+                && item.matchesEnvironment(draft.environmentLabel())
                 && Objects.equals(item.environmentSourceMessageId(), draft.environmentSourceMessageId())
                 && item.amount().compareTo(draft.amount()) == 0
                 && item.termsPresentationId().equals(draft.termsPresentationId())

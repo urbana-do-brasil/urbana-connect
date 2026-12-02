@@ -63,7 +63,8 @@ public class BriefingCustomerController {
         if (!browser.equals(presentedCookie)) {
             response.header(HttpHeaders.SET_COOKIE, BriefingCookies.cookie(browser, properties).toString());
         }
-        return response.body(new VerificationResponse(ticket.code(), ticket.maskedPhone(), ticket.expiresAt()));
+        return response.body(new VerificationResponse(ticket.code(), ticket.maskedPhone(), ticket.expiresAt(),
+                ticket.simulator()));
     }
 
     @GetMapping("/briefing/{token}/api/session")
@@ -165,7 +166,7 @@ public class BriefingCustomerController {
                 .body(response);
     }
 
-    public record VerificationResponse(String code, String maskedPhone, Instant expiresAt) {
+    public record VerificationResponse(String code, String maskedPhone, Instant expiresAt, boolean simulator) {
     }
 
     public record DraftRequest(String environmentName, BigDecimal widthMeters, BigDecimal lengthMeters,

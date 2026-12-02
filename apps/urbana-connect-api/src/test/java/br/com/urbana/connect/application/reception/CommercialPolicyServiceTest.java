@@ -10,7 +10,9 @@ import br.com.urbana.connect.domain.reception.model.CommercialStage;
 import br.com.urbana.connect.domain.reception.model.TermsStatus;
 import br.com.urbana.connect.domain.servicecatalog.model.AreaRule;
 import org.junit.jupiter.api.Test;
+import org.springframework.core.io.ClassPathResource;
 
+import java.net.URI;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
@@ -20,6 +22,21 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class CommercialPolicyServiceTest {
     private static final Instant NOW = Instant.parse("2026-08-05T12:00:00Z");
+
+    @Test
+    void localTermsLinksPointToVersionedPdfsForEveryService() {
+        CommercialPolicyService policy = new CommercialPolicyService("http://localhost:3000/");
+
+        for (String service : List.of("DECOR_INTERIORES", "DECOR_PINTURA", "DECOR_FACHADA", "DECOR_REFORMA")) {
+            String url = policy.termsUrl(service);
+            assertThat(url).startsWith("http://localhost:3000/termos/decor-");
+            assertThat(new ClassPathResource("static" + URI.create(url).getPath()).exists()).isTrue();
+            assertThat(TermsPresentationResources.version(url)).isEqualTo("2026-12-01");
+        }
+        assertThat(policy.termsUrl("DECOR")).isEqualTo(policy.termsUrl("DECOR_INTERIORES"));
+        assertThat(new CommercialPolicyService().termsUrl("DECOR"))
+                .startsWith("https://fixtures.urbana.local/");
+    }
 
     @Test
     void rejectsPreparedPaymentOutputWithoutQuantityAndProofCopyButAllowsTheRequiredGuidance() {

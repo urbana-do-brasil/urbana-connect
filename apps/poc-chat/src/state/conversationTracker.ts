@@ -66,6 +66,16 @@ export class ConversationTracker {
       return null;
     }
     const payload: SyntheticTextPayload = { eventId, type: 'TEXT', text, occurredAt };
+    if (/^BRF-/i.test(text.trim())) {
+      try {
+        const receipt = await this.api.sendTextMessage(contactAlias, payload);
+        this.dispatch({ type: 'BRIEFING_SEND_RESULT', alias: contactAlias, failed: false });
+        return receipt;
+      } catch {
+        this.dispatch({ type: 'BRIEFING_SEND_RESULT', alias: contactAlias, failed: true });
+        return null;
+      }
+    }
     const pending: PendingSend = {
       eventId,
       contactAlias,
@@ -201,10 +211,10 @@ export class ConversationTracker {
       return;
     }
     this.inFlight.add(contactAlias);
-    let succeeded = false;
+    let awaitingProviderPayment: boolean | undefined;
     try {
       const projection = await this.api.getConversationProjection(contactAlias);
-      succeeded = true;
+      awaitingProviderPayment = projection.conversation.awaitingProviderPayment === true;
       this.dispatch({
         type: 'PROJECTION_RECEIVED',
         alias: contactAlias,
@@ -223,27 +233,32 @@ export class ConversationTracker {
       return;
     }
 
-    const pending = hasPendingWork(this.getConversationState(contactAlias));
-    if (!succeeded) {
+    if (awaitingProviderPayment === undefined) {
       // A GET error is recoverable synchronization loss. Keep trying even when
       // reload left no optimistic copy in memory; a successful projection can
       // then decide whether there is work to continue.
-      this.scheduleNext(contactAlias, true);
+      this.scheduleNext(contactAlias);
       return;
     }
+    if (awaitingProviderPayment) {
+      this.scheduleNext(contactAlias);
+      return;
+    }
+    const current = this.getConversationState(contactAlias);
+    const pending = current !== undefined && hasPendingWork({ ...current, awaitingProviderPayment });
     if (!continuePolling && pending) {
       await this.startPolling(contactAlias);
       return;
     }
     if (continuePolling && pending) {
-      this.scheduleNext(contactAlias, false);
+      this.scheduleNext(contactAlias);
       return;
     }
     this.stop(contactAlias);
   }
 
-  private scheduleNext(contactAlias: string, allowWithoutPending: boolean): void {
-    if (this.disposed || (!allowWithoutPending && !hasPendingWork(this.getConversationState(contactAlias)))) {
+  private scheduleNext(contactAlias: string): void {
+    if (this.disposed) {
       this.stop(contactAlias);
       return;
     }

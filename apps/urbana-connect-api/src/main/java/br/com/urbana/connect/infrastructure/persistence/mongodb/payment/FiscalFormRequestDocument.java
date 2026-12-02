@@ -19,4 +19,5 @@ public class FiscalFormRequestDocument {
     private Instant expiresAt;
     private Instant usedAt;
     private Instant createdAt;
+    private Long orderRevision;
 }

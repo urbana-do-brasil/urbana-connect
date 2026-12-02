@@ -51,6 +51,16 @@ export default function App() {
 
   useEffect(() => () => tracker.dispose(), [tracker]);
 
+  useEffect(() => {
+    function refreshActiveConversation(): void {
+      if (activeAliasRef.current !== null) {
+        void tracker.startPolling(activeAliasRef.current, true);
+      }
+    }
+    window.addEventListener('focus', refreshActiveConversation);
+    return () => window.removeEventListener('focus', refreshActiveConversation);
+  }, [tracker]);
+
   function persist(next: PersistedUiState): void {
     setUiState(next);
     activeAliasRef.current = next.activeContactAlias;

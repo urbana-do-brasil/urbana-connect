@@ -14,6 +14,7 @@ import java.time.Instant;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Predicate;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -38,17 +39,26 @@ public final class BriefingAccessService {
     private final Optional<ChannelAddressGateway> addresses;
     private final BriefingProperties properties;
     private final Clock clock;
+    private final boolean simulatorEnabled;
 
     public BriefingAccessService(BriefingPageService locator, BriefingAccessGateway sessions,
                                  BriefingRetentionGateway retentions,
                                  Optional<ChannelAddressGateway> addresses, BriefingProperties properties,
                                  Clock clock) {
+        this(locator, sessions, retentions, addresses, properties, clock, false);
+    }
+
+    public BriefingAccessService(BriefingPageService locator, BriefingAccessGateway sessions,
+                                 BriefingRetentionGateway retentions,
+                                 Optional<ChannelAddressGateway> addresses, BriefingProperties properties,
+                                 Clock clock, boolean simulatorEnabled) {
         this.locator = Objects.requireNonNull(locator, "locator");
         this.sessions = Objects.requireNonNull(sessions, "sessions");
         this.retentions = Objects.requireNonNull(retentions, "retentions");
         this.addresses = Objects.requireNonNull(addresses, "addresses");
         this.properties = Objects.requireNonNull(properties, "properties");
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.simulatorEnabled = simulatorEnabled;
     }
 
     public PageView pageView(String token) {
@@ -76,9 +86,12 @@ public final class BriefingAccessService {
     public VerificationTicket issueChallenge(String token, String browserCookie) {
         BriefingPageService.BriefingAccess access = requireReleased(token);
         String browserHash = browserHash(browserCookie);
-        String phone = addresses.flatMap(gateway -> gateway.findAddress(access.contactId()))
-                .filter(value -> !value.isBlank())
-                .orElseThrow(BriefingException::verificationUnavailable);
+        boolean simulator = isSimulatorContact(access.contactId());
+        String destination = simulator ? "a conversa local da contratação"
+                : addresses.flatMap(gateway -> gateway.findAddress(access.contactId()))
+                        .filter(value -> !value.isBlank())
+                        .map(BriefingAccessService::maskedPhone)
+                        .orElseThrow(BriefingException::verificationUnavailable);
         Instant now = clock.instant();
         sessions.revokePendingChallenges(access.chargeId(), browserHash, now);
         for (int attempt = 0; attempt < MAX_CREATE_ATTEMPTS; attempt++) {
@@ -90,8 +103,8 @@ public final class BriefingAccessService {
                     now.plus(properties.getChallengeTtl()));
             try {
                 sessions.createChallenge(challenge);
-                return new VerificationTicket("BRF-" + publicRef + "-" + secret, maskedPhone(phone),
-                        challenge.expiresAt());
+                return new VerificationTicket("BRF-" + publicRef + "-" + secret, destination,
+                        challenge.expiresAt(), simulator);
             } catch (DuplicateKeyException collision) {
                 // Regenerate a fresh public reference without exposing any state.
             }
@@ -130,6 +143,20 @@ public final class BriefingAccessService {
      * verification attempts at all.
      */
     public boolean verifyWhatsAppMessage(String phoneNumber, String text) {
+        return verifyMessage(text, contactId -> !isSimulatorContact(contactId)
+                && addresses.flatMap(gateway -> gateway.findAddress(contactId))
+                        .filter(expected -> samePhone(expected, phoneNumber)).isPresent());
+    }
+
+    public boolean verifySimulatorMessage(String contactId, String text) {
+        return isSimulatorContact(contactId) && verifyMessage(text, contactId::equals);
+    }
+
+    private boolean isSimulatorContact(String contactId) {
+        return simulatorEnabled && contactId.startsWith("poc:");
+    }
+
+    private boolean verifyMessage(String text, Predicate<String> sameSender) {
         if (text == null) {
             return false;
         }
@@ -146,6 +173,9 @@ public final class BriefingAccessService {
             return true;
         }
         BriefingAccessChallenge challenge = found.orElseThrow();
+        if (!sameSender.test(challenge.contactId())) {
+            return true;
+        }
         Instant now = clock.instant();
         if (challenge.status() != br.com.urbana.connect.domain.briefing.model.BriefingAccessChallengeStatus.PENDING
                 || !challenge.active(now)) {
@@ -155,12 +185,9 @@ public final class BriefingAccessService {
             }
             return true;
         }
-        String expectedPhone = addresses.flatMap(gateway -> gateway.findAddress(challenge.contactId()))
-                .orElse(null);
-        boolean samePhone = expectedPhone != null && samePhone(expectedPhone, phoneNumber);
         boolean sameSecret = BriefingSecrets.constantTimeEquals(challenge.codeHash(),
                 BriefingSecrets.sha256(matcher.group(2)));
-        if (!samePhone || !sameSecret) {
+        if (!sameSecret) {
             sessions.saveChallenge(challenge.recordAttempt(now));
             return true;
         }
@@ -221,6 +248,6 @@ public final class BriefingAccessService {
     public record PageView(PageState state, BriefingPageService.BriefingAccess access) {
     }
 
-    public record VerificationTicket(String code, String maskedPhone, Instant expiresAt) {
+    public record VerificationTicket(String code, String maskedPhone, Instant expiresAt, boolean simulator) {
     }
 }

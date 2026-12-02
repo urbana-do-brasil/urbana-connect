@@ -50,6 +50,13 @@ async function requestCode() {
     currentCode = body.code;
     codeElement.textContent = body.code;
     maskedPhone.textContent = body.maskedPhone;
+    if (body.simulator) {
+      document.getElementById('verification-heading').textContent = 'Confirme pela conversa local';
+      document.getElementById('verification-instructions').textContent =
+        'Neste teste, envie o código no simulador, na conversa da contratação. O link sozinho não libera o briefing.';
+      document.getElementById('verification-destination').textContent =
+        'Envie esta mensagem na conversa local da contratação';
+    }
     loading.hidden = true;
     verification.hidden = false;
     startPolling();
@@ -97,9 +104,9 @@ copyButton?.addEventListener('click', async () => {
   }
   try {
     await navigator.clipboard.writeText(currentCode);
-    setStatus('Código copiado. Agora envie pelo WhatsApp da contratação.');
+    setStatus('Código copiado. Envie-o na conversa indicada acima.');
   } catch {
-    setStatus('Selecione o código acima e envie pelo WhatsApp da contratação.');
+    setStatus('Selecione o código acima e envie-o na conversa indicada.');
   }
 });
 

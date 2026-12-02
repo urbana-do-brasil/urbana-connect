@@ -30,6 +30,63 @@ O script configura `DOCKER_HOST` para o soquete do Docker Desktop e usa `--maxWo
 
 Siga [`infra/local-poc/README.md`](../infra/local-poc/README.md). Use apenas `.env.poc` local, contatos fictícios e Asaas sandbox. Os recursos pagos e destrutivos continuam desligados por padrão. Não habilite modelos pagos da Meta nem cobrança real.
 
+### Credencial órfã no Docker pode bloquear o GHCR
+
+Se `docker pull ghcr.io/...` retornar `denied: denied` mesmo para imagens públicas, verifique `~/.docker/config.json`. Uma entrada `ghcr.io` sem credencial válida faz o Docker enviar um header inválido e o registry recusar a requisição. Confirme com:
+
+```bash
+docker logout ghcr.io
+docker pull ghcr.io/astral-sh/uv:0.11.6-python3.13-trixie
+```
+
+O pull anônimo deve funcionar. Não é necessário um token do GitHub para imagens públicas; se o acesso autenticado for realmente necessário, use um PAT com `read:packages` e valide o escopo antes de configurar o Docker.
+
+### O que o stack local cobre
+
+- `./integrations/hermes-agent/scripts/install-local.sh` constrói a imagem base `urbana-hermes-agent:0.20.0` a partir do Hermes fixado em `v2026.8.3`.
+- `./integrations/hermes-agent/scripts/run-local.sh -d` constrói a sobreposição PEE-103 e sobe MongoDB, Hermes, Urbana Connect, `poc-chat` e os proxies.
+- `http://127.0.0.1:3000` é o simulador de chat; `http://127.0.0.1:8081` é o backend.
+- O fluxo conversacional usa o modelo configurado em `HERMES_MODEL` via OpenRouter e pode levar dezenas de segundos por turno.
+
+O formulário de dados fiscais (`/pagamento/dados-fiscais/...`) só é servido com `urbana.payments.asaas.enabled=true`. Com o Asaas desligado, o link e o código são gerados, mas a página responde 403 porque o controller não é registrado. Para completar essa etapa localmente, habilite o Asaas sandbox com uma chave de teste; sem isso, o ensaio termina na escolha da forma de pagamento.
+
+### Asaas sandbox local
+
+Preencha no `.env.poc` (nunca versione esse arquivo):
+
+```bash
+ASAAS_ENABLED=true
+ASAAS_BASE_URL=https://api-sandbox.asaas.com
+ASAAS_API_KEY=<chave sandbox>
+ASAAS_WEBHOOK_TOKEN=<token local aleatório>
+PAYMENTS_POC_API_ENABLED=true
+NOTICES_ENABLED=true
+NOTICES_LOCATOR_KEY=<chave AES-256 em base64>
+PRIVATE_LINK_CODE_SECRET=<segredo local persistente>
+```
+
+O backend precisa alcançar `api-sandbox.asaas.com`. No compose local, a rede `poc_ingress` desabilita masquerade; por isso o serviço `urbana-connect` também entra na rede `llm_egress`, que tem saída. Confirme com:
+
+```bash
+docker exec urbana-connect-hermes-poc-urbana-connect-1 \
+  sh -c 'timeout 10 bash -c "echo > /dev/tcp/api-sandbox.asaas.com/443" && echo TCP_OK'
+```
+
+Para simular a confirmação do Pix sem dinheiro real, envie um evento `PAYMENT_RECEIVED` ao webhook com o token configurado e o `externalReference` da cobrança. O resultado esperado é `{"result":"RELEASED"}` e a conversa passa para `paymentStatus: CONFIRMED`.
+
+Esse evento gerado localmente é útil para diagnóstico, mas não valida o retorno
+do provedor. Para o ensaio integrado, use uma cobrança nova e registre que o
+briefing está bloqueado enquanto ela estiver pendente. Configure no Asaas
+Sandbox um endpoint HTTPS temporário que encaminhe somente o `POST`
+`/api/payments/asaas/webhook` ao backend local. Confirme a cobrança pelo
+[Sandbox](https://docs.asaas.com/reference/confirmar-pagamento) e verifique a
+entrega no provedor e a liberação correspondente na aplicação. Remova o
+endpoint de teste ao terminar.
+
+O link do briefing é gravado cifrado em `briefing_locators`. No perfil `poc`,
+o contato fictício confirma pelo simulador: envia o código exibido no navegador
+na mesma conversa da contratação. O WhatsApp real permanece desligado.
+
 ## Recuperação de uma reserva de pagamento ou consentimento
 
 `exclusive_operations` guarda uma reserva por contato (`payment:<contactId>`) ou unidade (`minor-consent:<unitId>`). A reserva é criada antes da ação e removida pelo dono quando a ação termina. `acquiredAt` serve para diagnóstico: a coleção não deve ter índice TTL nem rotina de limpeza por idade. Um processo pausado pode voltar a executar mesmo após um intervalo longo.

@@ -49,8 +49,12 @@ public final class CommercialPolicyService {
     private final Map<String, ServiceFixture> catalog;
 
     public CommercialPolicyService() {
+        this("");
+    }
+
+    public CommercialPolicyService(String localTermsBaseUrl) {
         this(ServiceCatalogItem.canonicalCatalog().stream()
-                .map(ServiceFixture::from)
+                .map(item -> ServiceFixture.from(item, localTermsBaseUrl))
                 .toList());
     }
 
@@ -653,7 +657,13 @@ public final class CommercialPolicyService {
                     List.of(), List.of(), List.of(), List.of(), "legacy adapter");
         }
 
-        private static ServiceFixture from(ServiceCatalogItem item) {
+        private static ServiceFixture from(ServiceCatalogItem item, String localTermsBaseUrl) {
+            String termsUrl = item.termsResource();
+            if (!localTermsBaseUrl.isBlank()) {
+                String slug = item.type().name().toLowerCase(Locale.ROOT).replace('_', '-');
+                termsUrl = localTermsBaseUrl.replaceFirst("/+$", "") + "/termos/" + slug
+                        + "-" + TermsPresentationResources.LOCAL_VERSION + ".pdf";
+            }
             return new ServiceFixture(
                     item.type().name(),
                     item.name(),
@@ -661,7 +671,7 @@ public final class CommercialPolicyService {
                     item.scope(),
                     item.price(),
                     item.paymentResource(),
-                    item.termsResource(),
+                    termsUrl,
                     item.briefingResource(),
                     "Briefing " + item.type().name() + " — " + item.scope(),
                     item.available(),

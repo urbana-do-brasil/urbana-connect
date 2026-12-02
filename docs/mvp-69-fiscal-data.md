@@ -140,3 +140,17 @@ e um gateway Asaas fake; nenhuma conta ou API real é acessada.
   conversacional.
 - A validação em sandbox real do cadastro do tomador continua pendente e deve
   ser feita apenas com dados fictícios.
+
+## Checkout Pix no ensaio local da #69
+
+Depois dos aceites do pedido, a Urba entrega o endereço privado e o código em
+duas mensagens da mesma conversa. No checkout, o cliente registra os dados
+fiscais e em seguida solicita o Pix, sem trocar de página ou voltar ao chat.
+O checkout não envia dados fiscais, código ou endereço privado ao modelo.
+
+- O Pix mostra o QR Code e o código Copia e Cola da cobrança do pedido.
+- A confirmação do pagamento continua sendo responsabilidade do Asaas. O
+  checkout não libera o briefing, mesmo quando a cobrança já foi criada.
+- O pedido precisa continuar na mesma revisão e com os aceites vigentes.
+  Tentativas repetidas de gerar o Pix reutilizam a cobrança elegível.
+- A página fiscal anterior permanece compatível com links já emitidos.

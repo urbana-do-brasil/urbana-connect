@@ -106,10 +106,23 @@ public final class BriefingLinkDeliveryService {
         }
 
         Optional<JointCharge> joint = jointCharges.findCurrentByContactId(contactId);
-        if (joint.isEmpty()) {
+        return joint.flatMap(charge -> reissueJointItem(charge, unitId, base, now));
+    }
+
+    public Optional<String> reissueReleasedJointLink(ReceptionConversation conversation, String chargeId,
+                                                      String unitId, Instant now) {
+        String base = baseUrl();
+        if (base.isEmpty() || contentBlocked(unitId)) {
             return Optional.empty();
         }
-        JointCharge charge = joint.orElseThrow();
+        return jointCharges.findById(chargeId)
+                .filter(charge -> charge.current() && charge.released()
+                        && charge.contactId().equals(conversation.contactId())
+                        && charge.conversationId().equals(conversation.id()))
+                .flatMap(charge -> reissueJointItem(charge, unitId, base, now));
+    }
+
+    private Optional<String> reissueJointItem(JointCharge charge, String unitId, String base, Instant now) {
         Optional<JointChargeItem> item = charge.itemByContractingUnitId(unitId);
         if (item.isEmpty() || !item.orElseThrow().released()) {
             return Optional.empty();

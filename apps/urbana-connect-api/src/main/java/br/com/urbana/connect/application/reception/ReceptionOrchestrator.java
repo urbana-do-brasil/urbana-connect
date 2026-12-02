@@ -1068,6 +1068,9 @@ public final class ReceptionOrchestrator {
                 reissued = Optional.empty();
             }
             if (reissued.isPresent()) {
+                if (privateLinks != null) {
+                    privateLinks.showBriefingInSimulator(initial, reissued.orElseThrow());
+                }
                 // The durable transcript and turn keep only a redacted marker;
                 // the locator exists only in the channel-bound receipt.
                 appendOutbound(initial, last.eventId() + ":briefing-link",
@@ -1478,7 +1481,8 @@ public final class ReceptionOrchestrator {
                 + ":" + invocation.get().id();
         TermsConsentAudit audit = new TermsConsentAudit(presentationId, conversation.id(), conversation.contactId(),
                 turn.id(), conversation.contractingUnitId(), conversation.environmentLabel(),
-                conversation.environmentSourceMessageId(), conversation.selectedService(), resource, null,
+                conversation.environmentSourceMessageId(), conversation.selectedService(), resource,
+                TermsPresentationResources.version(resource),
                 invocation.get().id(), outbound.id(), outbound.createdAt(), null, null, null, null, outbound.createdAt(),
                 TermsConsentStatus.PRESENTED, conversation.version(), null);
         termsAcceptance.recordPresentation(audit);

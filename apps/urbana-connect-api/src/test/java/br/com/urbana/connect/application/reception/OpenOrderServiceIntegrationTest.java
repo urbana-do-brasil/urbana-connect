@@ -2,21 +2,27 @@ package br.com.urbana.connect.application.reception;
 
 import br.com.urbana.connect.application.payment.AsaasWebhookEvent;
 import br.com.urbana.connect.application.payment.AsaasWebhookService;
+import br.com.urbana.connect.application.payment.FiscalDataInput;
+import br.com.urbana.connect.application.payment.FiscalDataService;
+import br.com.urbana.connect.application.payment.FiscalFormService;
 import br.com.urbana.connect.application.payment.JointChargeService;
 import br.com.urbana.connect.application.payment.JointChargeCheckoutRequest;
 import br.com.urbana.connect.application.payment.OrderPaymentResult;
 import br.com.urbana.connect.application.payment.OrderPaymentRouter;
 import br.com.urbana.connect.application.payment.PaymentProperties;
 import br.com.urbana.connect.application.payment.PixCheckoutService;
+import br.com.urbana.connect.application.payment.PrivatePixCheckout;
 import br.com.urbana.connect.application.reception.tools.DomainToolInvocationUseCase;
 import br.com.urbana.connect.application.reception.tools.StatefulDomainToolService;
 import br.com.urbana.connect.application.reception.tools.ToolExecutionContext;
+import br.com.urbana.connect.application.security.ExclusiveOperation;
 import br.com.urbana.connect.domain.payment.model.AsaasCustomer;
 import br.com.urbana.connect.domain.payment.model.AsaasCustomerRequest;
 import br.com.urbana.connect.domain.payment.model.AsaasHostedCheckout;
 import br.com.urbana.connect.domain.payment.model.AsaasPixCharge;
 import br.com.urbana.connect.domain.payment.model.AsaasProviderPayment;
 import br.com.urbana.connect.domain.payment.model.BriefingReleaseNotice;
+import br.com.urbana.connect.domain.payment.model.FiscalPersonType;
 import br.com.urbana.connect.domain.payment.model.HostedCardCheckoutRequest;
 import br.com.urbana.connect.domain.payment.model.JointCharge;
 import br.com.urbana.connect.domain.payment.model.JointChargeCancellationRequiresReviewException;
@@ -29,6 +35,8 @@ import br.com.urbana.connect.domain.payment.model.PixChargeRequest;
 import br.com.urbana.connect.domain.payment.model.TermsNotAcceptedException;
 import br.com.urbana.connect.domain.payment.port.out.AsaasPaymentGateway;
 import br.com.urbana.connect.domain.payment.port.out.BriefingReleaseNoticeGateway;
+import br.com.urbana.connect.domain.payment.port.out.FiscalFormGateway;
+import br.com.urbana.connect.domain.payment.port.out.FiscalProfileGateway;
 import br.com.urbana.connect.domain.payment.port.out.JointChargeGateway;
 import br.com.urbana.connect.domain.payment.port.out.PaymentChargeGateway;
 import br.com.urbana.connect.domain.payment.port.out.PaymentEventGateway;
@@ -57,6 +65,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -68,6 +77,11 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * Integration seam for the conversational multi-environment MVP: durable open
@@ -147,7 +161,7 @@ class OpenOrderServiceIntegrationTest {
         assertThat(needsItemOne.status()).isEqualTo("ACCEPTANCE_REQUIRED");
         assertThat(needsItemOne.itemNumber()).isEqualTo(1);
         assertThat(needsItemOne.termsUrl()).contains("decor-interiores");
-        acceptPresentedItem("presentation-sala-1", NOW.plusSeconds(3));
+        acceptPresentedItem("presentation-sala-1", "SALA", NOW.plusSeconds(3));
 
         OpenOrderService.PaymentOutcome needsItemTwo = service.preparePayment(CONTACT, "PIX",
                 NOW.plusSeconds(4));
@@ -164,7 +178,7 @@ class OpenOrderServiceIntegrationTest {
         assertThat(paid.payment().items()).hasSize(2);
         assertThat(asaas.pixRequests).hasSize(1);
         JointCharge firstJoint = jointCharges.findCurrentByContactId(CONTACT).orElseThrow();
-        assertThat(firstJoint.itemizedSummary()).contains("sala", "quarto", "Total: R$ 650,00");
+        assertThat(firstJoint.itemizedSummary()).contains("SALA", "quarto", "Total: R$ 650,00");
 
         OpenOrderService.OrderView changed = service.changeItem(CONTACT, 2, "DECOR_PINTURA",
                 "Decor Pintura", "varanda", "message-varanda", unit("message-varanda", "varanda"),
@@ -225,6 +239,85 @@ class OpenOrderServiceIntegrationTest {
                 .hasSize(1);
         assertThat(asaas.canceledProviderIds).contains(secondJoint.providerChargeId());
         assertThat(jointCharges.findCurrentByContactId(CONTACT)).isEmpty();
+    }
+
+    @Test
+    void paymentProjectsDurableAcceptanceBackAfterALaterTermsRepresentation() {
+        service.addItem(CONTACT, "DECOR_INTERIORES", "Decor Interiores", "sala", "message-sala",
+                unit("message-sala", "sala"), NOW);
+        service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(1));
+        acceptPresentedItem("presentation-reset", NOW.plusSeconds(2));
+
+        ReceptionConversation accepted = conversations.findByContactId(CONTACT).orElseThrow();
+        ReceptionConversation reset = policy.presentTerms(accepted.resetForOrderItem(
+                accepted.contractingUnitId(), accepted.environmentLabel(),
+                accepted.environmentSourceMessageId(), accepted.selectedService(), NOW.plusSeconds(3)),
+                List.of(), NOW.plusSeconds(3));
+        conversations.save(reset);
+        assertThat(conversations.findByContactId(CONTACT).orElseThrow().termsStatus())
+                .isEqualTo(br.com.urbana.connect.domain.reception.model.TermsStatus.PRESENTED);
+
+        Clock checkoutClock = Clock.fixed(NOW.plusSeconds(4), ZoneOffset.UTC);
+        var checkoutOrders = new OpenOrderService(policy, orders, conversations, audits, facts, checkoutClock);
+        var formStore = mock(FiscalFormGateway.class);
+        var profiles = mock(FiscalProfileGateway.class);
+        when(formStore.save(any())).thenAnswer(call -> call.getArgument(0));
+        when(profiles.save(any())).thenAnswer(call -> call.getArgument(0));
+        var fiscalData = new FiscalDataService(profiles, asaas, conversations, checkoutClock);
+        fiscalData.setContractingOrders(orders);
+        var forms = new FiscalFormService(formStore, fiscalData, checkoutClock, "", Duration.ofHours(1), "test-secret");
+        var current = checkoutOrders.get(CONTACT);
+        assertThat(current.allAccepted()).isTrue();
+        var link = forms.open(CONTACT, CONVERSATION, current.revision());
+        var savedForm = org.mockito.ArgumentCaptor.forClass(
+                br.com.urbana.connect.domain.payment.model.FiscalFormRequest.class);
+        verify(formStore).save(savedForm.capture());
+        when(formStore.findByTokenHash(anyString())).thenReturn(Optional.of(savedForm.getValue()));
+        var checkout = new PrivatePixCheckout(forms, () -> checkoutOrders, ExclusiveOperation.unguarded(),
+                unitCharges, jointCharges, asaas, checkoutClock);
+        var input = new FiscalDataInput(FiscalPersonType.INDIVIDUAL, "Ana Souza", "52998224725",
+                "ana@example.com", "01310000", "Rua A", "1", null, "Centro", "São Paulo", "SP", "Brasil");
+
+        assertThat(checkout.submit(link.token(), link.verificationCode(), input).status()).isEqualTo("RECORDED");
+        assertThat(conversations.findByContactId(CONTACT).orElseThrow().termsStatus())
+                .isEqualTo(br.com.urbana.connect.domain.reception.model.TermsStatus.ACCEPTED);
+    }
+
+    @Test
+    void aNewTermsResourceRequestsFreshAcceptanceWithoutDiscardingThePriorAudit() {
+        String unitId = unit("message-sala", "sala");
+        service.addItem(CONTACT, "DECOR_INTERIORES", "Decor Interiores", "sala", "message-sala", unitId, NOW);
+        service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(1));
+        acceptPresentedItem("old-terms", NOW.plusSeconds(2));
+        Clock nextClock = Clock.fixed(NOW.plusSeconds(3), ZoneOffset.UTC);
+        var previous = new OpenOrderService(policy, orders, conversations, audits, facts, nextClock).get(CONTACT);
+        assertThat(previous.allAccepted()).isTrue();
+
+        var nextPolicy = new CommercialPolicyService("http://localhost:3000");
+        var nextService = new OpenOrderService(nextPolicy, orders, conversations, audits, facts, nextClock);
+        assertThat(nextService.get(CONTACT).allAccepted()).isFalse();
+        var result = nextService.preparePayment(CONTACT, "PIX", nextClock.instant());
+
+        assertThat(result.status()).isEqualTo("ACCEPTANCE_REQUIRED");
+        assertThat(result.termsUrl()).endsWith("-2026-12-01.pdf");
+        assertThat(result.order().revision()).isEqualTo(previous.revision() + 1);
+        assertThat(audits.findByPresentationId("old-terms")).hasValueSatisfying(
+                audit -> assertThat(audit.status()).isEqualTo(TermsConsentStatus.ACCEPTED));
+        assertThat(asaas.pixRequests).isEmpty();
+    }
+
+    @Test
+    void acceptanceBindsWhenTheModelRepeatsTheEnvironmentWithDifferentCase() {
+        service.addItem(CONTACT, "DECOR_INTERIORES", "Decor Interiores", "sala", "message-sala",
+                unit("message-sala", "sala"), NOW);
+        OpenOrderService.PaymentOutcome presented = service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(1));
+        assertThat(presented.status()).isEqualTo("ACCEPTANCE_REQUIRED");
+
+        acceptPresentedItem("presentation-case", "SALA", NOW.plusSeconds(2));
+
+        OpenOrderService.PaymentOutcome paid = service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(3));
+        assertThat(paid.status()).isEqualTo("AWAITING_PAYMENT");
+        assertThat(paid.payment().amount()).isEqualByComparingTo("400.00");
     }
 
     @Test
@@ -617,13 +710,18 @@ class OpenOrderServiceIntegrationTest {
 
     private void acceptPresentedItem(String presentationId, Instant acceptedAt) {
         ReceptionConversation conversation = conversations.findByContactId(CONTACT).orElseThrow();
+        acceptPresentedItem(presentationId, conversation.environmentLabel(), acceptedAt);
+    }
+
+    private void acceptPresentedItem(String presentationId, String environmentSnapshot, Instant acceptedAt) {
+        ReceptionConversation conversation = conversations.findByContactId(CONTACT).orElseThrow();
         assertThat(conversation.termsStatus())
                 .isEqualTo(br.com.urbana.connect.domain.reception.model.TermsStatus.PRESENTED);
         String resource = policy.termsUrl(conversation.selectedService());
         Instant presentedAt = acceptedAt.minusSeconds(1);
         TermsConsentAudit presentation = new TermsConsentAudit(presentationId, conversation.id(),
                 CONTACT, "turn-" + presentationId, conversation.contractingUnitId(),
-                conversation.environmentLabel(), conversation.environmentSourceMessageId(),
+                environmentSnapshot, conversation.environmentSourceMessageId(),
                 conversation.selectedService(), resource, "v1", "invoke-" + presentationId,
                 "outbound-" + presentationId, presentedAt, null, null, null, null, presentedAt,
                 TermsConsentStatus.PRESENTED, conversation.version(), null);
