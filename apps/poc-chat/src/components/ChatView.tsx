@@ -76,6 +76,9 @@ export function ChatView({ contact, conversation, onSend, onRetry, onPocControl 
         turn={conversation.turn}
         onRetry={onRetry}
       />
+      {conversation.briefingSendFailed ? (
+        <p role="alert">Não foi possível enviar o código do briefing. Tente enviá-lo novamente.</p>
+      ) : null}
       <MessageComposer onSend={onSend} disabled={humanOwned || conversation.processingState === 'HUMAN'} />
     </section>
   );

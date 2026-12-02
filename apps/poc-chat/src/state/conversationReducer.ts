@@ -60,6 +60,7 @@ export interface ConversationUiState {
   conversationVersion: number | null;
   pocControls: PocControlAvailability | null;
   awaitingProviderPayment: boolean;
+  briefingSendFailed: boolean;
 }
 
 export type ConversationState = Record<string, ConversationUiState>;
@@ -73,6 +74,7 @@ export type ConversationAction =
   | { type: 'RECEIPT_RECEIVED'; alias: string; eventId: string; correlationId: string; status: string }
   | { type: 'SEND_FAILED'; alias: string; eventId: string; error: string; retryable: boolean }
   | { type: 'SYNC_FAILED'; alias: string; error: string }
+  | { type: 'BRIEFING_SEND_RESULT'; alias: string; failed: boolean }
   | { type: 'POLLING_SLOW'; alias: string }
   | { type: 'MARK_READ'; alias: string };
 
@@ -85,6 +87,7 @@ export function createConversationUiState(): ConversationUiState {
     processingState: 'IDLE',
     unread: false,
     awaitingProviderPayment: false,
+    briefingSendFailed: false,
     lastSuccessfulSyncAt: null,
     lastError: null,
     mode: null,
@@ -166,6 +169,8 @@ export function conversationReducer(
         processingState: isHumanOwned(current) ? 'HUMAN' : activeProcessingState(current.processingState),
         lastError: action.error,
       });
+    case 'BRIEFING_SEND_RESULT':
+      return withConversation(state, action.alias, { ...current, briefingSendFailed: action.failed });
     case 'SYNC_FAILED':
       return withConversation(state, action.alias, {
         ...current,

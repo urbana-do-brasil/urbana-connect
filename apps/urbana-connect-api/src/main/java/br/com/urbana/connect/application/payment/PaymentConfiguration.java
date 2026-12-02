@@ -112,8 +112,9 @@ public class PaymentConfiguration {
     @Bean
     public PrivatePixCheckout privatePixCheckout(FiscalFormService forms, ObjectProvider<OpenOrderService> orders,
                                                  ExclusiveOperation operations, PaymentChargeGateway charges,
-                                                 JointChargeGateway jointCharges, Clock paymentClock) {
-        return new PrivatePixCheckout(forms, orders::getIfAvailable, operations, charges, jointCharges, paymentClock);
+                                                 JointChargeGateway jointCharges, AsaasPaymentGateway asaas,
+                                                 Clock paymentClock) {
+        return new PrivatePixCheckout(forms, orders::getIfAvailable, operations, charges, jointCharges, asaas, paymentClock);
     }
 
     @Bean

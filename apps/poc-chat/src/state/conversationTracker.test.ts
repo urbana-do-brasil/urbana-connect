@@ -70,6 +70,43 @@ describe('ConversationTracker', () => {
     vi.useRealTimers();
   });
 
+  it('polls a pending Pix even before React has committed the projection', async () => {
+    const api: ConversationApi = {
+      sendTextMessage: vi.fn(),
+      getConversationProjection: vi.fn()
+        .mockResolvedValueOnce({ ...projection(ALIAS_A), conversation: { awaitingProviderPayment: true } })
+        .mockResolvedValue(projection(ALIAS_A, true)),
+    };
+    const tracker = new ConversationTracker({
+      api,
+      dispatch: vi.fn(),
+      getConversationState: () => undefined,
+      getActiveAlias: () => ALIAS_A,
+      intervalMs: 100,
+    });
+
+    await tracker.startPolling(ALIAS_A, true);
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(api.getConversationProjection).toHaveBeenCalledTimes(2);
+    tracker.dispose();
+  });
+
+  it('reports a failed briefing-code send without adding the code to the conversation state', async () => {
+    const api: ConversationApi = {
+      sendTextMessage: vi.fn().mockRejectedValue(new Error('upstream unavailable')),
+      getConversationProjection: vi.fn(),
+    };
+    const { tracker, getState } = harness(api);
+    const code = 'BRF-example';
+
+    await tracker.send(ALIAS_A, code, NOW, EVENT_ID);
+
+    expect(getState()[ALIAS_A]?.briefingSendFailed).toBe(true);
+    expect(JSON.stringify(getState())).not.toContain(code);
+    tracker.dispose();
+  });
+
   it('does not retry an ambiguous transport failure automatically', async () => {
     const api: ConversationApi = {
       sendTextMessage: vi.fn()

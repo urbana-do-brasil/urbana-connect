@@ -81,6 +81,7 @@ function showRecorded(code = '') {
   form.hidden = true;
   success.hidden = false;
   document.getElementById('legacy-next-step').hidden = pixCheckout;
+  document.getElementById('card-next-step').hidden = !pixCheckout;
   pixForm.hidden = !pixCheckout;
   pixForm.elements.namedItem('verificationCode').value = code;
 }
@@ -119,9 +120,13 @@ pixForm.addEventListener('submit', async (event) => {
       invoice.href = result.invoiceUrl;
       invoice.hidden = false;
     }
+    document.getElementById('pix-details').hidden = false;
+    if (!result.qrCodeBase64 || !result.copyPaste) {
+      pixStatus.textContent = 'O QR Code e o Pix Copia e Cola ainda não estão disponíveis. Tente gerar novamente.';
+      return;
+    }
     pixForm.reset();
     pixForm.hidden = true;
-    document.getElementById('pix-details').hidden = false;
   } catch {
     pixStatus.textContent = 'Não foi possível gerar o Pix agora. Tente novamente.';
   } finally {

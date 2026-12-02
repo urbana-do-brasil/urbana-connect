@@ -4,6 +4,7 @@ import br.com.urbana.connect.domain.payment.model.AsaasCustomer;
 import br.com.urbana.connect.domain.payment.model.AsaasCustomerRequest;
 import br.com.urbana.connect.domain.payment.model.AsaasHostedCheckout;
 import br.com.urbana.connect.domain.payment.model.AsaasPixCharge;
+import br.com.urbana.connect.domain.payment.model.AsaasPixDetails;
 import br.com.urbana.connect.domain.payment.model.AsaasProviderPayment;
 import br.com.urbana.connect.domain.payment.model.HostedCardCheckoutRequest;
 import br.com.urbana.connect.domain.payment.model.PaymentProviderUnavailableException;
@@ -352,25 +353,27 @@ public final class HttpAsaasPaymentGateway implements AsaasPaymentGateway {
             throw new PaymentProviderUnavailableException("Asaas returned a different charge amount");
         }
 
-        String pixPayload = null;
-        String encodedImage = null;
-        Instant expiresAt = null;
+        AsaasPixDetails pix = findPixDetails(payment.id());
+        return new AsaasPixCharge(payment.id(), payment.status(), payment.invoiceUrl(),
+                pix.payload(), pix.encodedImage(), pix.expiresAt());
+    }
+
+    @Override
+    public AsaasPixDetails findPixDetails(String providerChargeId) {
         try {
             QrCodeResponse qrCode = client.get()
-                    .uri("/v3/payments/{id}/pixQrCode", payment.id())
+                    .uri("/v3/payments/{id}/pixQrCode", providerChargeId)
                     .retrieve()
                     .body(QrCodeResponse.class);
             if (qrCode != null) {
-                pixPayload = qrCode.payload();
-                encodedImage = qrCode.encodedImage();
-                expiresAt = parseExpiration(qrCode.expirationDate());
+                return new AsaasPixDetails(qrCode.payload(), qrCode.encodedImage(),
+                        parseExpiration(qrCode.expirationDate()));
             }
         } catch (RestClientException ignored) {
             // The invoice URL still lets the customer pay; a transient QR read
             // failure must not create a second provider charge.
         }
-        return new AsaasPixCharge(payment.id(), payment.status(), payment.invoiceUrl(),
-                pixPayload, encodedImage, expiresAt);
+        return AsaasPixDetails.EMPTY;
     }
 
     private static String digits(String value) {

@@ -1,7 +1,9 @@
 package br.com.urbana.connect.domain.reception.model;
 
 import java.math.BigDecimal;
+import java.text.Normalizer;
 import java.time.Instant;
+import java.util.Locale;
 import java.util.Objects;
 
 /**
@@ -53,6 +55,18 @@ public record ContractingOrderItem(
 
     public boolean accepted() {
         return termsPresentationId != null && acceptedAt != null;
+    }
+
+    public boolean matchesEnvironment(String label) {
+        return label != null && normalizeEnvironment(environmentLabel).equals(normalizeEnvironment(label));
+    }
+
+    private static String normalizeEnvironment(String label) {
+        return Normalizer.normalize(label, Normalizer.Form.NFD)
+                .replaceAll("\\p{M}+", "")
+                .toUpperCase(Locale.ROOT)
+                .replaceAll("\\s+", " ")
+                .trim();
     }
 
     public ContractingOrderItem invalidate(Instant now) {

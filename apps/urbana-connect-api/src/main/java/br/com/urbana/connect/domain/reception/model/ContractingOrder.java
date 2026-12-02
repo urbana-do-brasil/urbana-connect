@@ -128,6 +128,14 @@ public record ContractingOrder(
                 now);
     }
 
+    public ContractingOrder refreshTerms(Map<String, String> resources, Instant now) {
+        List<ContractingOrderItem> next = items.stream()
+                .map(item -> item.accepted() && !item.termsResource().equals(resources.get(item.serviceType()))
+                        ? item.invalidate(now) : item)
+                .toList();
+        return next.equals(items) ? this : revise("TERMS_REFRESHED", next, now);
+    }
+
     public ContractingOrder acceptAll(List<Acceptance> acceptances, Instant now) {
         if (acceptances == null || acceptances.isEmpty()) {
             return this;

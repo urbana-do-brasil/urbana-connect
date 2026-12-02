@@ -175,6 +175,26 @@ public final class OpenOrderService {
         return operations.run(ExclusiveOperation.paymentKey(contactId), () -> preparePaymentLocked(contactId, method, now));
     }
 
+    public void prepareFiscalCheckout(String contactId, String conversationId, long revision, Instant now) {
+        ReceptionConversation conversation = requireConversation(contactId);
+        ContractingOrder order = orders.findByConversationId(conversation.id())
+                .orElseThrow(() -> new IllegalStateException("order checkout is unavailable"));
+        if (!conversation.id().equals(conversationId) || order.revision() != revision) {
+            throw new IllegalStateException("order changed after the checkout link was issued");
+        }
+        order = reconcile(order, conversation, now);
+        if (!order.allAccepted() || order.items().stream().anyMatch(item -> !hasCurrentTerms(item))) {
+            throw new IllegalStateException("order changed after the checkout link was issued");
+        }
+        ContractingOrderItem item = order.items().stream()
+                .filter(candidate -> candidate.contractingUnitId().equals(conversation.contractingUnitId()))
+                .findFirst().orElse(order.items().getLast());
+        if (conversation.termsStatus() != TermsStatus.ACCEPTED
+                || !item.termsPresentationId().equals(conversation.activeTermsConsentId())) {
+            projectAcceptedItem(conversation, item, now);
+        }
+    }
+
     private PaymentOutcome preparePaymentLocked(String contactId, String method, Instant now) {
         ReceptionConversation conversation = requireConversation(contactId);
         ContractingOrder order = requireOrderForMutation(conversation, now).order();
@@ -184,7 +204,7 @@ public final class OpenOrderService {
         PaymentMethod paymentMethod = paymentMethod(method);
         ContractingOrder repriced = refreshPrices(order, conversation, now);
         boolean priceChanged = repriced != order;
-        order = reconcile(repriced, conversation, now);
+        order = reconcile(refreshTerms(repriced, conversation, now), conversation, now);
 
         if (!order.allAccepted()) {
             TermsPresentation presentation = presentNextTerms(conversation, order, now);
@@ -198,18 +218,8 @@ public final class OpenOrderService {
         if (payments == null || !payments.enabled()) {
             throw new PaymentProviderUnavailableException("order payment is disabled");
         }
-        // A later terms re-presentation may have cleared the conversation
-        // projection even though the order item already carries durable
-        // acceptance evidence. Project that evidence back before the fiscal
-        // gate so the payer is not asked to accept the same item again.
-        if (order.items().size() == 1 && order.allAccepted()) {
-            ContractingOrderItem item = order.items().getFirst();
-            ReceptionConversation projected = conversation.projectAcceptedOrderItem(
-                    item.contractingUnitId(), item.environmentLabel(), item.environmentSourceMessageId(),
-                    item.serviceType(), item.termsPresentationId(), now);
-            if (projected != conversation) {
-                conversation = conversations.saveExpected(projected, conversation.version());
-            }
+        if (order.items().size() == 1) {
+            conversation = projectAcceptedItem(conversation, order.items().getFirst(), now);
         }
         if (pixCheckout != null && pixCheckout.enabled() && fiscalData != null) {
             fiscalData.requireReady(conversation);
@@ -218,6 +228,14 @@ public final class OpenOrderService {
                 paymentMethod.providerBillingType(), now);
         return new PaymentOutcome(result.status(), view(order), null, null,
                 paymentCustomerMessage(result), false, result);
+    }
+
+    private ReceptionConversation projectAcceptedItem(ReceptionConversation conversation,
+                                                      ContractingOrderItem item, Instant now) {
+        ReceptionConversation projected = conversation.projectAcceptedOrderItem(
+                item.contractingUnitId(), item.environmentLabel(), item.environmentSourceMessageId(),
+                item.serviceType(), item.termsPresentationId(), now);
+        return projected == conversation ? conversation : conversations.saveExpected(projected, conversation.version());
     }
 
     private TermsPresentation presentNextTerms(ReceptionConversation conversation,
@@ -258,7 +276,7 @@ public final class OpenOrderService {
                     || audit.presentedAt().isBefore(item.acceptanceRequiredSince())
                     || audit.acceptedAt().isBefore(item.acceptanceRequiredSince())
                     || !item.serviceType().equals(audit.serviceType())
-                    || !sameEnvironment(item.environmentLabel(), audit.environmentLabelSnapshot())
+                    || !item.matchesEnvironment(audit.environmentLabelSnapshot())
                     || !policy.termsUrl(item.serviceType()).equals(audit.termsResource())) {
                 continue;
             }
@@ -272,23 +290,21 @@ public final class OpenOrderService {
         return orders.saveExpected(accepted, order.version());
     }
 
-    /**
-     * The model may repeat the same environment as "sala" or "SALA" across
-     * tool calls; the acceptance must still bind to the item it describes.
-     */
-    private static boolean sameEnvironment(String itemLabel, String presentedSnapshot) {
-        return normalizeEnvironment(itemLabel).equals(normalizeEnvironment(presentedSnapshot));
+    private boolean hasCurrentTerms(ContractingOrderItem item) {
+        return policy.termsUrl(item.serviceType()).equals(item.termsResource());
     }
 
-    private static String normalizeEnvironment(String value) {
-        if (value == null) {
-            return "";
+    private ContractingOrder refreshTerms(ContractingOrder order, ReceptionConversation conversation, Instant now) {
+        Map<String, String> resources = new LinkedHashMap<>();
+        for (ContractingOrderItem item : order.items()) {
+            resources.put(item.serviceType(), policy.termsUrl(item.serviceType()));
         }
-        return java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFD)
-                .replaceAll("\\p{M}+", "")
-                .toUpperCase(java.util.Locale.ROOT)
-                .replaceAll("\\s+", " ")
-                .trim();
+        ContractingOrder refreshed = order.refreshTerms(resources, now);
+        if (refreshed == order) {
+            return order;
+        }
+        closePaymentForRevision(conversation, now);
+        return orders.saveExpected(refreshed, order.version());
     }
 
     private ContractingOrder refreshPrices(ContractingOrder order, ReceptionConversation conversation, Instant now) {
@@ -360,16 +376,17 @@ public final class OpenOrderService {
         List<OrderView.Item> items = new ArrayList<>();
         for (int index = 0; index < order.items().size(); index++) {
             ContractingOrderItem item = order.items().get(index);
+            boolean accepted = item.accepted() && hasCurrentTerms(item);
             items.add(new OrderView.Item(index + 1, item.itemId(), item.serviceType(),
-                    item.serviceName(), item.environmentLabel(), item.amount(), item.accepted(),
-                    item.termsPresentationId(), item.acceptedAt()));
+                    item.serviceName(), item.environmentLabel(), item.amount(), accepted,
+                    accepted ? item.termsPresentationId() : null, accepted ? item.acceptedAt() : null));
         }
         List<OrderView.Revision> history = order.history().stream()
                 .map(OpenOrderService::revision).toList();
-        return new OrderView(items, order.total(), order.summary(), order.allAccepted(),
-                order.nextAcceptanceNumber().isPresent()
-                        ? order.nextAcceptanceNumber().getAsInt() : null,
-                order.revision(), history);
+        Integer nextAcceptance = items.stream().filter(item -> !item.accepted())
+                .map(OrderView.Item::number).findFirst().orElse(null);
+        return new OrderView(items, order.total(), order.summary(), !items.isEmpty() && nextAcceptance == null,
+                nextAcceptance, order.revision(), history);
     }
 
     private static OrderView.Revision revision(ContractingOrderRevision revision) {

@@ -2,7 +2,9 @@ package br.com.urbana.connect.application.payment;
 
 import br.com.urbana.connect.application.reception.OpenOrderService;
 import br.com.urbana.connect.application.security.ExclusiveOperation;
+import br.com.urbana.connect.domain.payment.model.AsaasPixDetails;
 import br.com.urbana.connect.domain.payment.model.FiscalFormRequest;
+import br.com.urbana.connect.domain.payment.port.out.AsaasPaymentGateway;
 import br.com.urbana.connect.domain.payment.port.out.JointChargeGateway;
 import br.com.urbana.connect.domain.payment.port.out.PaymentChargeGateway;
 
@@ -18,16 +20,18 @@ public final class PrivatePixCheckout {
     private final ExclusiveOperation operations;
     private final PaymentChargeGateway charges;
     private final JointChargeGateway jointCharges;
+    private final AsaasPaymentGateway asaas;
     private final Clock clock;
 
     public PrivatePixCheckout(FiscalFormService forms, Supplier<OpenOrderService> orders,
                               ExclusiveOperation operations, PaymentChargeGateway charges,
-                              JointChargeGateway jointCharges, Clock clock) {
+                              JointChargeGateway jointCharges, AsaasPaymentGateway asaas, Clock clock) {
         this.forms = forms;
         this.orders = orders;
         this.operations = operations;
         this.charges = charges;
         this.jointCharges = jointCharges;
+        this.asaas = asaas;
         this.clock = clock;
     }
 
@@ -36,8 +40,12 @@ public final class PrivatePixCheckout {
         if (request.orderRevision() == null) {
             return forms.submit(token, code, input);
         }
+        if (request.used()) {
+            throw new IllegalStateException("fiscal form link already used");
+        }
         return operations.run(ExclusiveOperation.paymentKey(request.contactId()), () -> {
-            requireCurrentOrder(request);
+            orderService().prepareFiscalCheckout(
+                    request.contactId(), request.conversationId(), request.orderRevision(), clock.instant());
             return forms.submit(token, code, input);
         });
     }
@@ -49,26 +57,39 @@ public final class PrivatePixCheckout {
         }
         return operations.run(ExclusiveOperation.paymentKey(request.contactId()), () -> {
             OpenOrderService order = requireCurrentOrder(request);
-            OrderPaymentResult result = order.preparePayment(request.contactId(), "PIX", clock.instant()).payment();
+            Instant now = clock.instant();
+            OrderPaymentResult result = order.preparePayment(request.contactId(), "PIX", now).payment();
             if (result == null || !"AWAITING_PAYMENT".equals(result.status()) || result.requiresHumanReview()) {
                 throw new IllegalStateException("Pix is unavailable for this order");
             }
             String image = charges.findById(result.chargeId()).map(charge -> charge.pixEncodedImage())
                     .or(() -> jointCharges.findById(result.chargeId()).map(charge -> charge.pixEncodedImage()))
                     .orElse(null);
-            return new PixDetails(result.amount(), result.pixPayload(), image, result.pixExpiresAt(),
+            AsaasPixDetails details = new AsaasPixDetails(result.pixPayload(), image, result.pixExpiresAt());
+            if (!details.usableAt(now) && result.providerChargeId() != null) {
+                details = asaas.findPixDetails(result.providerChargeId());
+            }
+            if (!details.usableAt(now)) {
+                details = AsaasPixDetails.EMPTY;
+            }
+            return new PixDetails(result.amount(), details.payload(), details.encodedImage(), details.expiresAt(),
                     result.invoiceUrl());
         });
     }
 
     private OpenOrderService requireCurrentOrder(FiscalFormRequest request) {
-        OpenOrderService order = orders.get();
-        if (order == null) {
-            throw new IllegalStateException("order checkout is unavailable");
-        }
+        OpenOrderService order = orderService();
         OpenOrderService.OrderView current = order.get(request.contactId());
         if (current.revision() != request.orderRevision() || !current.allAccepted()) {
             throw new IllegalStateException("order changed after the checkout link was issued");
+        }
+        return order;
+    }
+
+    private OpenOrderService orderService() {
+        OpenOrderService order = orders.get();
+        if (order == null) {
+            throw new IllegalStateException("order checkout is unavailable");
         }
         return order;
     }

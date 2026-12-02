@@ -598,21 +598,32 @@ public class AsaasWebhookService {
     }
 
     private Result reconcileReleasedJoint(JointCharge charge, Instant now) {
-        deliverSimulatorBriefing(charge.contactId(), charge.conversationId(), now);
+        for (JointChargeItem item : charge.items()) {
+            deliverSimulatorBriefing(charge.contactId(), charge.conversationId(), conversation ->
+                    briefingLinks.reissueReleasedJointLink(conversation, charge.id(), item.contractingUnitId(), now)
+                            .ifPresent(link -> simulatorDelivery.showBriefingInSimulator(conversation,
+                                    item.contractingUnitId(), item.environmentLabel(), link)));
+        }
         confirmJointConversation(charge, now);
         enqueueJointPaymentNotices(charge);
         return Result.ALREADY_RELEASED;
     }
 
     private void deliverSimulatorBriefing(String contactId, String conversationId, Instant now) {
+        deliverSimulatorBriefing(contactId, conversationId, conversation ->
+                briefingLinks.reissueCurrentLink(contactId, now)
+                        .ifPresent(link -> simulatorDelivery.showBriefingInSimulator(conversation, link)));
+    }
+
+    private void deliverSimulatorBriefing(String contactId, String conversationId,
+                                          java.util.function.Consumer<ReceptionConversation> deliver) {
         if (simulatorDelivery == null || !contactId.startsWith("poc:")) {
             return;
         }
         try {
             conversations.findByContactId(contactId)
                     .filter(conversation -> conversation.id().equals(conversationId))
-                    .ifPresent(conversation -> briefingLinks.reissueCurrentLink(contactId, now)
-                            .ifPresent(link -> simulatorDelivery.showBriefingInSimulator(conversation, link)));
+                    .ifPresent(deliver);
         } catch (RuntimeException failure) {
             LOGGER.warn("simulator_briefing_delivery_failed: {}", failure.getClass().getSimpleName());
         }

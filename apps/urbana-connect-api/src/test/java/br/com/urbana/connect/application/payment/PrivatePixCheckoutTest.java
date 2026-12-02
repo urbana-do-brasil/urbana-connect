@@ -2,8 +2,10 @@ package br.com.urbana.connect.application.payment;
 
 import br.com.urbana.connect.application.reception.OpenOrderService;
 import br.com.urbana.connect.application.security.ExclusiveOperation;
+import br.com.urbana.connect.domain.payment.model.AsaasPixDetails;
 import br.com.urbana.connect.domain.payment.model.FiscalFormRequest;
 import br.com.urbana.connect.domain.payment.model.PaymentCharge;
+import br.com.urbana.connect.domain.payment.port.out.AsaasPaymentGateway;
 import br.com.urbana.connect.domain.payment.port.out.JointChargeGateway;
 import br.com.urbana.connect.domain.payment.port.out.PaymentChargeGateway;
 import org.junit.jupiter.api.Test;
@@ -19,8 +21,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -33,8 +37,9 @@ class PrivatePixCheckoutTest {
     private final OpenOrderService orders = mock(OpenOrderService.class);
     private final PaymentChargeGateway charges = mock(PaymentChargeGateway.class);
     private final JointChargeGateway jointCharges = mock(JointChargeGateway.class);
+    private final AsaasPaymentGateway asaas = mock(AsaasPaymentGateway.class);
     private final PrivatePixCheckout checkout = new PrivatePixCheckout(forms, () -> orders,
-            ExclusiveOperation.unguarded(), charges, jointCharges, Clock.fixed(NOW, ZoneOffset.UTC));
+            ExclusiveOperation.unguarded(), charges, jointCharges, asaas, Clock.fixed(NOW, ZoneOffset.UTC));
 
     @Test
     void legacyLinksKeepSubmittingThroughTheStandaloneFiscalForm() {
@@ -49,7 +54,8 @@ class PrivatePixCheckoutTest {
     @Test
     void aCheckoutFromAnEarlierOrderRevisionIsRefusedBeforeSavingFiscalData() {
         when(forms.verify(TOKEN, CODE)).thenReturn(request(1L, null));
-        when(orders.get("poc:contact")).thenReturn(view(2L));
+        doThrow(new IllegalStateException("order changed")).when(orders)
+                .prepareFiscalCheckout("poc:contact", "conversation", 1L, NOW);
 
         assertThatThrownBy(() -> checkout.submit(TOKEN, CODE, input()))
                 .isInstanceOf(IllegalStateException.class);
@@ -96,10 +102,30 @@ class PrivatePixCheckoutTest {
     @Test
     void pixRefusesWhenTheOrderServiceIsNotWired() {
         PrivatePixCheckout unavailable = new PrivatePixCheckout(forms, () -> null,
-                ExclusiveOperation.unguarded(), charges, jointCharges, Clock.fixed(NOW, ZoneOffset.UTC));
+                ExclusiveOperation.unguarded(), charges, jointCharges, asaas, Clock.fixed(NOW, ZoneOffset.UTC));
         when(forms.verify(TOKEN, CODE)).thenReturn(request(1L, NOW));
 
         assertThatThrownBy(() -> unavailable.pix(TOKEN, CODE)).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void aMissingQrCodeCanBeRetrievedLaterForTheSameProviderCharge() {
+        when(forms.verify(TOKEN, CODE)).thenReturn(request(1L, NOW));
+        when(orders.get("poc:contact")).thenReturn(view(1L));
+        when(orders.preparePayment("poc:contact", "PIX", NOW))
+                .thenReturn(outcome(payment("AWAITING_PAYMENT", false)));
+        when(asaas.findPixDetails("provider")).thenReturn(AsaasPixDetails.EMPTY,
+                new AsaasPixDetails("fresh-payload", "fresh-image", NOW.plusSeconds(180)));
+
+        var pending = checkout.pix(TOKEN, CODE);
+        var ready = checkout.pix(TOKEN, CODE);
+
+        assertThat(pending.invoiceUrl()).isEqualTo(ready.invoiceUrl());
+        assertThat(pending.copyPaste()).isNull();
+        assertThat(ready.copyPaste()).isEqualTo("fresh-payload");
+        assertThat(ready.qrCodeBase64()).isEqualTo("fresh-image");
+        verify(asaas, times(2)).findPixDetails("provider");
+        verify(asaas, never()).createPixCharge(any());
     }
 
     private static FiscalDataInput input() {

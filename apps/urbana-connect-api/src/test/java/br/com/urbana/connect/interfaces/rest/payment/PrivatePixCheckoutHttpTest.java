@@ -8,6 +8,7 @@ import br.com.urbana.connect.application.reception.OpenOrderService;
 import br.com.urbana.connect.application.security.ExclusiveOperation;
 import br.com.urbana.connect.domain.payment.model.FiscalFormRequest;
 import br.com.urbana.connect.domain.payment.model.PaymentCharge;
+import br.com.urbana.connect.domain.payment.port.out.AsaasPaymentGateway;
 import br.com.urbana.connect.domain.payment.port.out.JointChargeGateway;
 import br.com.urbana.connect.domain.payment.port.out.PaymentChargeGateway;
 import org.junit.jupiter.api.Test;
@@ -115,7 +116,8 @@ class PrivatePixCheckoutHttpTest {
         @Bean
         PrivatePixCheckout checkout(FiscalFormService forms, OpenOrderService orders, PaymentChargeGateway charges) {
             return new PrivatePixCheckout(forms, () -> orders, ExclusiveOperation.unguarded(),
-                    charges, mock(JointChargeGateway.class), Clock.fixed(NOW, ZoneOffset.UTC));
+                    charges, mock(JointChargeGateway.class), mock(AsaasPaymentGateway.class),
+                    Clock.fixed(NOW, ZoneOffset.UTC));
         }
     }
 }
