@@ -244,6 +244,25 @@ Fluxo esperado:
 
 Nenhum agente deve considerar trabalho concluído apenas porque o código foi escrito. PR e rastreabilidade fazem parte da entrega.
 
+### Revisão de PR com a skill `the-judge`
+
+A skill de projeto `the-judge` fica em `.opencode/skills/the-judge` e deve ser
+usada quando Emanuel pedir `revise esse PR`, `julgue esse PR`, `faca o code
+review` ou uma revisão antes do merge.
+
+Regras:
+
+- rodar na branch do PR, com `gh` autenticado e `python3` disponível;
+- executar primeiro as validações determinísticas do repositório e o gate da
+  própria skill; achado sem evidência `arquivo:linha` ou fonte oficial não é
+  publicado;
+- publicar uma única revisão consolidada no GitHub; não fragmentar em vários
+  comentários nem abrir frentes novas em rodadas seguintes;
+- não usar a skill para revisar documentos, corrigir CI, resolver conflitos,
+  escrever a correção ou responder comentários de revisão;
+- o parecer da skill é evidência técnica e não substitui a revisão/aprovação
+  humana exigida pelo fluxo de PR.
+
 ## Fluxo de Jira
 
 Para subtarefas e tasks da Urbana:
