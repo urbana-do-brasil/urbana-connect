@@ -9,7 +9,6 @@ import br.com.urbana.connect.domain.briefing.model.BriefingAttachmentKind;
 import br.com.urbana.connect.domain.briefing.model.BriefingDraft;
 import br.com.urbana.connect.domain.briefing.model.BriefingFormDefinition;
 import br.com.urbana.connect.domain.briefing.model.BriefingFormRequirements;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -36,8 +35,7 @@ import java.util.Map;
  * requires the browser-bound WhatsApp session; the token alone is never enough.
  */
 @RestController
-@ConditionalOnExpression("${urbana.payments.asaas.enabled:false} || "
-        + "(${hermes.poc.enabled:false} && ${urbana.briefing.poc-fixtures-enabled:false})")
+@ConditionalOnCustomerBriefingEnabled
 public class BriefingCustomerController {
     private final BriefingAccessService access;
     private final BriefingDraftService service;
