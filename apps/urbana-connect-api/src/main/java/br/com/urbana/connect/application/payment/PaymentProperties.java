@@ -38,6 +38,7 @@ public class PaymentProperties {
         private boolean enabled;
         private String transport = "http";
         private String baseUrl = "https://api-sandbox.asaas.com";
+        private String proxyUrl = "";
         private String apiKey = "";
         private String customerId = "";
         private String webhookToken = "";
@@ -66,6 +67,14 @@ public class PaymentProperties {
 
         public void setBaseUrl(String baseUrl) {
             this.baseUrl = baseUrl;
+        }
+
+        public String getProxyUrl() {
+            return proxyUrl;
+        }
+
+        public void setProxyUrl(String proxyUrl) {
+            this.proxyUrl = proxyUrl;
         }
 
         public String getApiKey() {

@@ -151,7 +151,7 @@ public class PaymentConfiguration {
         PaymentProperties.Asaas asaas = properties.getAsaas();
         if (asaas.isEnabled() && "http".equalsIgnoreCase(asaas.getTransport())) {
             return new HttpAsaasPaymentGateway(restClientBuilder, asaas.getBaseUrl(), asaas.getApiKey(),
-                    asaas.getUserAgent(), asaas.getTimeout());
+                    asaas.getUserAgent(), asaas.getTimeout(), asaas.getProxyUrl());
         }
         return new DisabledAsaasPaymentGateway();
     }

@@ -3,7 +3,7 @@ package br.com.urbana.connect.interfaces.rest.payment;
 import br.com.urbana.connect.application.briefing.BriefingAccessService;
 import br.com.urbana.connect.application.briefing.BriefingProperties;
 import br.com.urbana.connect.interfaces.rest.briefing.BriefingCookies;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
@@ -23,7 +23,8 @@ import java.nio.charset.StandardCharsets;
  * renders the WhatsApp proof shell until this browser has a verified session.
  */
 @RestController
-@ConditionalOnProperty(name = "urbana.payments.asaas.enabled", havingValue = "true")
+@ConditionalOnExpression("${urbana.payments.asaas.enabled:false} || "
+        + "(${hermes.poc.enabled:false} && ${urbana.briefing.poc-fixtures-enabled:false})")
 public class BriefingPageController {
     private static final MediaType HTML = MediaType.parseMediaType("text/html;charset=UTF-8");
     private static final String PAGE_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; "

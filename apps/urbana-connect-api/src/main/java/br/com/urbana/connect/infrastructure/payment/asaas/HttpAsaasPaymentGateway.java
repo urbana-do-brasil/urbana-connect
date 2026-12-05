@@ -18,6 +18,9 @@ import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
 import java.math.BigDecimal;
+import java.net.InetSocketAddress;
+import java.net.ProxySelector;
+import java.net.URI;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import java.time.Instant;
@@ -43,8 +46,8 @@ public final class HttpAsaasPaymentGateway implements AsaasPaymentGateway {
     private final RestClient client;
 
     public HttpAsaasPaymentGateway(RestClient.Builder builder, String baseUrl, String apiKey,
-                                   String userAgent, Duration timeout) {
-        this(builder.clone().requestFactory(requestFactory(timeout)), baseUrl, apiKey, userAgent);
+                                   String userAgent, Duration timeout, String proxyUrl) {
+        this(builder.clone().requestFactory(requestFactory(timeout, proxyUrl)), baseUrl, apiKey, userAgent);
     }
 
     HttpAsaasPaymentGateway(RestClient.Builder builder, String baseUrl, String apiKey, String userAgent) {
@@ -63,14 +66,33 @@ public final class HttpAsaasPaymentGateway implements AsaasPaymentGateway {
                 .build();
     }
 
-    private static JdkClientHttpRequestFactory requestFactory(Duration timeout) {
+    private static JdkClientHttpRequestFactory requestFactory(Duration timeout, String proxyUrl) {
         if (timeout == null || timeout.isZero() || timeout.isNegative()) {
             throw new IllegalArgumentException("Asaas timeout must be positive");
         }
-        HttpClient httpClient = HttpClient.newBuilder().connectTimeout(timeout).build();
-        JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(httpClient);
+        HttpClient.Builder httpClient = HttpClient.newBuilder().connectTimeout(timeout);
+        if (proxyUrl != null && !proxyUrl.isBlank()) {
+            httpClient.proxy(ProxySelector.of(proxyAddress(proxyUrl)));
+        }
+        JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(httpClient.build());
         factory.setReadTimeout(timeout);
         return factory;
+    }
+
+    private static InetSocketAddress proxyAddress(String value) {
+        URI uri;
+        try {
+            uri = URI.create(value);
+        } catch (IllegalArgumentException invalid) {
+            throw new IllegalArgumentException("Asaas proxy URL must be http://host:port");
+        }
+        if (!"http".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null
+                || uri.getPort() < 1 || uri.getPort() > 65535 || uri.getUserInfo() != null
+                || (!uri.getPath().isEmpty() && !"/".equals(uri.getPath()))
+                || uri.getQuery() != null || uri.getFragment() != null) {
+            throw new IllegalArgumentException("Asaas proxy URL must be http://host:port");
+        }
+        return InetSocketAddress.createUnresolved(uri.getHost(), uri.getPort());
     }
 
     @Override
