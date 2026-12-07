@@ -87,6 +87,7 @@ urbana:
       enabled: ${ASAAS_ENABLED:false}
       transport: ${ASAAS_TRANSPORT:http}
       base-url: ${ASAAS_BASE_URL:https://api-sandbox.asaas.com}
+      proxy-url: ${ASAAS_PROXY_URL:}
       api-key: ${ASAAS_API_KEY:}
       customer-id: ${ASAAS_CUSTOMER_ID:}
       webhook-token: ${ASAAS_WEBHOOK_TOKEN:}
@@ -111,6 +112,7 @@ urbana:
     terms-version: ${MINORS_CONSENT_TERMS_VERSION:2026-11-29-mvp-draft}
     terms-resource: ${MINORS_CONSENT_TERMS_RESOURCE:consent/minor-consent-term.txt}
   briefing:
+    poc-fixtures-enabled: ${BRIEFING_POC_FIXTURES_ENABLED:false}
     # T04 is safe by default: private storage is off and every architect
     # request is denied until an explicit local demo identity is configured.
     # Production architect credential provisioning remains a pending decision.

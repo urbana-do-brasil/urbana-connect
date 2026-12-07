@@ -1,5 +1,7 @@
 package br.com.urbana.connect.infrastructure.payment.asaas;
 
+import br.com.urbana.connect.application.payment.PaymentConfiguration;
+import br.com.urbana.connect.application.payment.PaymentProperties;
 import br.com.urbana.connect.domain.payment.model.AsaasCustomer;
 import br.com.urbana.connect.domain.payment.model.AsaasCustomerRequest;
 import br.com.urbana.connect.domain.payment.model.AsaasHostedCheckout;
@@ -8,7 +10,14 @@ import br.com.urbana.connect.domain.payment.model.AsaasProviderPayment;
 import br.com.urbana.connect.domain.payment.model.HostedCardCheckoutRequest;
 import br.com.urbana.connect.domain.payment.model.PaymentProviderUnavailableException;
 import br.com.urbana.connect.domain.payment.model.PixChargeRequest;
+import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.context.properties.bind.Bindable;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.context.properties.source.MapConfigurationPropertySource;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -16,7 +25,12 @@ import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
 import java.math.BigDecimal;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.LocalDate;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -28,6 +42,71 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 class HttpAsaasPaymentGatewayTest {
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "/"})
+    void sendsAsaasRequestsThroughTheConfiguredProxy(String suffix) throws Exception {
+        HttpServer proxy = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        AtomicReference<String> target = new AtomicReference<>();
+        proxy.createContext("/", exchange -> {
+            try (exchange) {
+                target.set(exchange.getRequestURI().toString());
+                byte[] body = "{\"id\":\"pay_fixture\",\"deleted\":true}".getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, body.length);
+                exchange.getResponseBody().write(body);
+            }
+        });
+        proxy.start();
+        try {
+            var properties = new Binder(new MapConfigurationPropertySource(Map.of(
+                    "urbana.payments.asaas.enabled", "true",
+                    "urbana.payments.asaas.base-url", "http://asaas.invalid",
+                    "urbana.payments.asaas.api-key", "fixture",
+                    "urbana.payments.asaas.proxy-url", "http://127.0.0.1:" + proxy.getAddress().getPort() + suffix)))
+                    .bind("urbana.payments", Bindable.of(PaymentProperties.class)).get();
+            var gateway = new PaymentConfiguration().asaasPaymentGateway(properties, RestClient.builder());
+
+            gateway.cancelCharge("pay_fixture");
+
+            assertThat(target.get()).isEqualTo("http://asaas.invalid/v3/payments/pay_fixture");
+        } finally {
+            proxy.stop(0);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "http://proxy.invalid:3128/%",
+            "https://proxy.invalid:3128",
+            "http:/path:3128",
+            "http://proxy.invalid",
+            "http://proxy.invalid:0",
+            "http://proxy.invalid:65536",
+            "http://user:password@proxy.invalid:3128",
+            "http://proxy.invalid:3128/path",
+            "http://proxy.invalid:3128?target=sandbox",
+            "http://proxy.invalid:3128#fragment"
+    })
+    void rejectsInvalidProxyUrls(String proxyUrl) {
+        RestClient.Builder builder = RestClient.builder();
+        Duration timeout = Duration.ofSeconds(5);
+
+        assertThatThrownBy(() -> new HttpAsaasPaymentGateway(builder,
+                "https://api-sandbox.asaas.com", "fixture", "urbana-connect-test", timeout, proxyUrl))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Asaas proxy URL must be http://host:port");
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {" "})
+    void acceptsUnconfiguredProxy(String proxyUrl) {
+        var gateway = new HttpAsaasPaymentGateway(RestClient.builder(),
+                "https://api-sandbox.asaas.com", "fixture", "urbana-connect-test", Duration.ofSeconds(5), proxyUrl);
+
+        assertThat(gateway.available()).isTrue();
+    }
 
     @Test
     void createsPixPaymentAndReadsTheQrCodeWithoutRealNetworkAccess() {
