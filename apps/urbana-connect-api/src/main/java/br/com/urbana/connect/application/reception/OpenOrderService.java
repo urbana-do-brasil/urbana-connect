@@ -112,7 +112,8 @@ public final class OpenOrderService {
         ContractingOrder saved = draft.persisted()
                 ? orders.saveExpected(order, order.version() - 1)
                 : orders.save(order);
-        resetConversation(conversation, now);
+        resetConversationForItem(conversation, contractingUnitId, environmentLabel,
+                environmentSourceMessageId, serviceType, now);
         return view(saved);
     }
 
@@ -150,7 +151,8 @@ public final class OpenOrderService {
         }
         closePaymentForRevision(conversation, now);
         ContractingOrder saved = orders.saveExpected(order, order.version() - 1);
-        resetConversation(conversation, now);
+        resetConversationForItem(conversation, nextUnit, nextEnvironment, nextSource,
+                nextServiceType, now);
         return view(saved);
     }
 
@@ -335,6 +337,17 @@ public final class OpenOrderService {
 
     private void resetConversation(ReceptionConversation conversation, Instant now) {
         ReceptionConversation reset = conversation.resetForOrderReview(now);
+        conversations.saveExpected(reset, conversation.version());
+    }
+
+    /**
+     * Binds the single-unit projection to the item that was just added or
+     * changed, so a later environment confirmation cannot move the terms
+     * acceptance away from the order item.
+     */
+    private void resetConversationForItem(ReceptionConversation conversation, String unitId,
+                                          String label, String source, String service, Instant now) {
+        ReceptionConversation reset = conversation.resetForOrderItem(unitId, label, source, service, now);
         conversations.saveExpected(reset, conversation.version());
     }
 

@@ -114,6 +114,28 @@ class StatefulDomainToolServiceTest {
     }
 
     @Test
+    void keepsTheBoundUnitWhenTheSameEnvironmentIsConfirmedAgain() {
+        MemoryConversation conversations = new MemoryConversation();
+        MemoryFacts facts = new MemoryFacts();
+        MemoryTranscript transcript = new MemoryTranscript();
+        conversations.value = ReceptionConversation.start("conversation-1", "contact-1", NOW)
+                .bindContractingUnit("unit-1", "sala de estar", "environment-event", NOW);
+        transcript.messages.put("environment-event",
+                message("environment-event", "Quero contratar para a sala de estar."));
+        transcript.messages.put("repeat-event",
+                message("repeat-event", "Confirmo que é a sala de estar."));
+        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+                conversations, facts, transcript);
+
+        tools.execute(DomainToolName.UPDATE_CUSTOMER_FACT, "contact-1",
+                Map.of("factType", "ENVIRONMENT", "value", "Sala de estar", "confidence", "CONFIRMED"),
+                context("repeat-event", List.of("repeat-event")));
+
+        assertThat(conversations.value.contractingUnitId()).isEqualTo("unit-1");
+        assertThat(conversations.value.environmentSourceMessageId()).isEqualTo("environment-event");
+    }
+
+    @Test
     void neverConfirmsOrBindsANotInformedEnvironmentSentinel() {
         MemoryConversation conversations = new MemoryConversation();
         MemoryFacts facts = new MemoryFacts();
