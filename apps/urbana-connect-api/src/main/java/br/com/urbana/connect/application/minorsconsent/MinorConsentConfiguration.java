@@ -7,6 +7,7 @@ import br.com.urbana.connect.domain.briefing.port.out.BriefingRetentionGateway;
 import br.com.urbana.connect.domain.minorsconsent.port.out.MinorConsentAcceptanceGateway;
 import br.com.urbana.connect.domain.minorsconsent.port.out.MinorConsentGate;
 import br.com.urbana.connect.domain.minorsconsent.port.out.MinorConsentRequestGateway;
+import br.com.urbana.connect.domain.reception.port.out.ContractingOrderGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.minorsconsent.MongoMinorConsentAcceptanceGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.minorsconsent.MongoMinorConsentRequestGateway;
@@ -57,6 +58,7 @@ public class MinorConsentConfiguration {
 
     @Bean
     public MinorConsentService minorConsentService(ReceptionConversationGateway conversations,
+                                                   ContractingOrderGateway orders,
                                                    MinorConsentRequestGateway requests,
                                                    MinorConsentAcceptanceGateway acceptances,
                                                    BriefingRetentionGateway retentions,
@@ -64,7 +66,7 @@ public class MinorConsentConfiguration {
                                                    MinorConsentProperties properties,
                                                     Clock clock, Environment environment,
                                                     ExclusiveOperation operations) {
-        MinorConsentService service = new MinorConsentService(conversations, requests, acceptances, retentions, terms,
+        MinorConsentService service = new MinorConsentService(conversations, orders, requests, acceptances, retentions, terms,
                  properties, clock, PrivateLinkCode.configuredSecret(properties.getCodeSecret(), environment));
         service.setOperations(operations);
         return service;

@@ -4,7 +4,9 @@ import br.com.urbana.connect.domain.briefing.model.BriefingRetention;
 import br.com.urbana.connect.domain.minorsconsent.model.MinorConsentDecision;
 import br.com.urbana.connect.domain.minorsconsent.model.MinorConsentException;
 import br.com.urbana.connect.domain.minorsconsent.port.out.MinorConsentGate;
+import br.com.urbana.connect.domain.reception.model.ContractingOrder;
 import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
+import br.com.urbana.connect.domain.reception.port.out.ContractingOrderGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.briefing.BriefingRetentionDocument;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -31,6 +33,7 @@ import org.testcontainers.containers.MongoDBContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Clock;
@@ -101,6 +104,9 @@ class MinorConsentIntegrationTest {
     private ReceptionConversationGateway conversations;
 
     @Autowired
+    private ContractingOrderGateway orders;
+
+    @Autowired
     private MinorConsentGate gate;
 
     @Autowired
@@ -108,11 +114,63 @@ class MinorConsentIntegrationTest {
 
     @BeforeEach
     void resetState() {
-        for (String collection : new String[]{"reception_conversations", "briefing_retention_dispositions",
+        for (String collection : new String[]{"reception_conversations", "reception_contracting_orders", "briefing_retention_dispositions",
                 "minor_consent_requests", "minor_consent_acceptances"}) {
             mongoTemplate.remove(new Query(), collection);
         }
         clock.set(START);
+    }
+
+    @Test
+    void opensPrivateConsentForASingleOrderItemBeforeGeneralTerms() throws Exception {
+        conversations.save(ReceptionConversation.start(CONVERSATION_ID, CONTACT_ID, START));
+        ContractingOrder order = orders.save(ContractingOrder.open("order-minor-1", CONVERSATION_ID, CONTACT_ID, START)
+                .addItem("item-minor-1", SERVICE, "Decor Interiores", ENVIRONMENT, "message-room", UNIT,
+                        new BigDecimal("400.00"), START.plusSeconds(1)));
+
+        JsonNode opened = openRequest(CONTACT_ID, CONVERSATION_ID, order.revision());
+
+        assertThat(opened.path("contractingUnitId").asText()).isEqualTo(UNIT);
+        assertThat(opened.path("orderRevision").asLong()).isEqualTo(order.revision());
+        mvc.perform(get(opened.path("pagePath").asText())).andExpect(status().isOk());
+
+        orders.saveExpected(order.addItem("item-minor-2", SERVICE, "Decor Interiores", "sala",
+                "message-living-room", "unit-minor-2", new BigDecimal("400.00"), START.plusSeconds(2)),
+                order.version());
+
+        mvc.perform(get(opened.path("pagePath").asText())).andExpect(status().isGone());
+        accept(opened.path("token").asText(), opened.path("termsVersion").asText(),
+                opened.path("termsHash").asText(), VALID_CPF, BIRTH_DATE, true)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("STALE_REVISION"));
+    }
+
+    @Test
+    void checksTheOrderRevisionAndRequiresAnIdentifiedUnitForMultipleItems() throws Exception {
+        ReceptionConversation conversation = conversations.save(
+                ReceptionConversation.start(CONVERSATION_ID, CONTACT_ID, START));
+        ContractingOrder order = orders.save(ContractingOrder.open("order-minor-1", CONVERSATION_ID, CONTACT_ID, START)
+                .addItem("item-minor-1", SERVICE, "Decor Interiores", ENVIRONMENT, "message-room", UNIT,
+                        new BigDecimal("400.00"), START.plusSeconds(1))
+                .addItem("item-minor-2", SERVICE, "Decor Interiores", "sala", "message-living-room", "unit-minor-2",
+                        new BigDecimal("400.00"), START.plusSeconds(2)));
+
+        mvc.perform(post("/internal/minors-consent/requests")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + INTERNAL_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(openBody(CONTACT_ID, CONVERSATION_ID, order.revision() - 1)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("STALE_REVISION"));
+        mvc.perform(post("/internal/minors-consent/requests")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + INTERNAL_TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(openBody(CONTACT_ID, CONVERSATION_ID, order.revision())))
+                .andExpect(status().isBadRequest());
+        conversations.save(conversation.bindContractingUnit(
+                "unit-minor-2", "sala", "message-living-room", START.plusSeconds(3)));
+
+        JsonNode opened = openRequest(CONTACT_ID, CONVERSATION_ID, order.revision());
+        assertThat(opened.path("contractingUnitId").asText()).isEqualTo("unit-minor-2");
     }
 
     @Test
