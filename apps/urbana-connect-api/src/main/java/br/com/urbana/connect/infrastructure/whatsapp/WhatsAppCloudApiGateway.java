@@ -23,14 +23,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
-import java.util.regex.Pattern;
 
 public class WhatsAppCloudApiGateway implements WhatsAppMessageGateway {
 
     private static final Logger log = LoggerFactory.getLogger(WhatsAppCloudApiGateway.class);
     private static final Locale BRAZILIAN_PORTUGUESE = Locale.of("pt", "BR");
-    private static final Pattern BRAZILIAN_MOBILE_WITHOUT_NINTH_DIGIT =
-        Pattern.compile("(\\+?55[1-9][0-9])([89][0-9]{7})");
     private static final String GREETING_TEXT =
         "Olá! Tudo bem?\n\n"
             + "Nossas boas-vindas! 💜\n\n"
@@ -246,10 +243,11 @@ public class WhatsAppCloudApiGateway implements WhatsAppMessageGateway {
 
     private void postPayload(Map<String, Object> payload) {
         // Only the Meta recipient changes. The webhook ID still identifies the conversation.
-        var mobile = BRAZILIAN_MOBILE_WITHOUT_NINTH_DIGIT.matcher((String) payload.get("to"));
-        if (mobile.matches()) {
+        String phoneNumber = (String) payload.get("to");
+        String recipient = MetaRecipient.forPhoneNumber(phoneNumber);
+        if (!recipient.equals(phoneNumber)) {
             payload = new HashMap<>(payload);
-            payload.put("to", mobile.group(1) + "9" + mobile.group(2));
+            payload.put("to", recipient);
         }
 
         restClient.post()

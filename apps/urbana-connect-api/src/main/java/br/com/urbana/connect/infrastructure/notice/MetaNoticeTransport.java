@@ -6,6 +6,7 @@ import br.com.urbana.connect.domain.notice.model.NoticeDeliveryMode;
 import br.com.urbana.connect.domain.notice.model.NoticeDeliveryReceipt;
 import br.com.urbana.connect.domain.notice.model.OutboundNotice;
 import br.com.urbana.connect.domain.notice.port.out.NoticeTransport;
+import br.com.urbana.connect.infrastructure.whatsapp.MetaRecipient;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
@@ -264,7 +265,7 @@ public final class MetaNoticeTransport implements NoticeTransport {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("messaging_product", "whatsapp");
         payload.put("recipient_type", "individual");
-        payload.put("to", notice.phoneNumber());
+        payload.put("to", MetaRecipient.forPhoneNumber(notice.phoneNumber()));
         return payload;
     }
 

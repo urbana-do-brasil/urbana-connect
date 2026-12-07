@@ -93,6 +93,17 @@ class MetaNoticeTransportTest {
     }
 
     @Test
+    void sendsFreeTextNoticeToTheCompleteBrazilianMobileNumber() {
+        OutboundNotice notice = new OutboundNotice(NoticeKind.PAYMENT_APPROVED, "558391234567",
+                NoticeDeliveryMode.FREE_TEXT, BODY, null, null, List.of());
+
+        NoticeDeliveryReceipt receipt = transport("v25.0", Duration.ofSeconds(2)).send(notice);
+
+        assertThat(receipt.outcome()).isEqualTo(NoticeDeliveryOutcome.ACCEPTED);
+        assertThat(read(fake.body).path("to").asText()).isEqualTo("5583991234567");
+    }
+
+    @Test
     void anApprovedTemplateUsesOnlyTheConfiguredBodyWithOrderedParameters() {
         approvePaymentTemplate(noticeProperties);
 
