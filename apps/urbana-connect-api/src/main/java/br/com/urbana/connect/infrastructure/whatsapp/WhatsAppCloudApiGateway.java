@@ -18,6 +18,7 @@ import org.springframework.web.client.RestClientException;
 import java.math.BigDecimal;
 import java.text.NumberFormat;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -241,6 +242,14 @@ public class WhatsAppCloudApiGateway implements WhatsAppMessageGateway {
     }
 
     private void postPayload(Map<String, Object> payload) {
+        // Only the Meta recipient changes. The webhook ID still identifies the conversation.
+        String phoneNumber = (String) payload.get("to");
+        String recipient = MetaRecipient.forPhoneNumber(phoneNumber);
+        if (!recipient.equals(phoneNumber)) {
+            payload = new HashMap<>(payload);
+            payload.put("to", recipient);
+        }
+
         restClient.post()
                 .uri("/v18.0/{phoneNumberId}/messages", phoneNumberId)
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)

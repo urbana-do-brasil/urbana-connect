@@ -11,6 +11,8 @@ import br.com.urbana.connect.domain.servicecatalog.model.ServiceCatalogItem;
 import br.com.urbana.connect.domain.servicecatalog.model.ServiceType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -33,11 +35,34 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 class WhatsAppCloudApiGatewayTest {
+
+    @ParameterizedTest
+    @CsvSource({
+        "558391234567, 5583991234567",
+        "+558381234567, +5583981234567",
+        "5583991234567, 5583991234567",
+        "558331234567, 558331234567",
+        "447911123456, 447911123456"
+    })
+    void sendsTextToTheExpectedCloudApiRecipient(String conversationPhoneNumber, String recipient) {
+        RestClient.Builder builder = RestClient.builder().baseUrl("https://graph.facebook.com");
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        WhatsAppCloudApiGateway gateway = new WhatsAppCloudApiGateway(builder.build(), "phone-number-id", "access-token");
+        server.expect(requestTo("https://graph.facebook.com/v18.0/phone-number-id/messages"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(jsonPath("$.to").value(recipient))
+                .andRespond(withSuccess());
+
+        gateway.sendTextMessage(conversationPhoneNumber, "Mensagem de teste");
+
+        server.verify();
+    }
 
     @ExtendWith(OutputCaptureExtension.class)
     @Test
@@ -370,10 +395,11 @@ class WhatsAppCloudApiGatewayTest {
                 mock(ConversationContentGateway.class));
         server.expect(requestTo("https://graph.facebook.com/v18.0/phone-number-id/messages"))
                 .andExpect(method(HttpMethod.POST))
+                .andExpect(jsonPath("$.to").value("5583991234567"))
                 .andExpect(content().string(containsString("Código: 123456")))
                 .andRespond(withSuccess());
 
-        gateway.sendPrivateTextMessage("+5583999999999", "Código: 123456");
+        gateway.sendPrivateTextMessage("558391234567", "Código: 123456");
 
         server.verify();
         verifyNoInteractions(conversations, messages);
@@ -396,9 +422,9 @@ class WhatsAppCloudApiGatewayTest {
         );
 
         when(conversationContentGateway.findActiveValue(ConversationContentKey.GREETING_TEXT)).thenReturn(Optional.of("Oi, sou a Urba"));
-        when(conversationGateway.findLatestByPhoneNumber("+5583999999999")).thenReturn(Optional.of(new Conversation(
+        when(conversationGateway.findLatestByPhoneNumber("558391234567")).thenReturn(Optional.of(new Conversation(
             "conversation-1",
-            "+5583999999999",
+            "558391234567",
             br.com.urbana.connect.domain.conversation.model.ConversationStatus.ACTIVE,
             ConversationStep.GREETING,
             null,
@@ -411,10 +437,11 @@ class WhatsAppCloudApiGatewayTest {
 
         server.expect(requestTo("https://graph.facebook.com/v18.0/phone-number-id/messages"))
             .andExpect(method(HttpMethod.POST))
+            .andExpect(jsonPath("$.to").value("5583991234567"))
             .andExpect(content().string(containsString("Oi, sou a Urba")))
             .andRespond(withSuccess());
 
-        gateway.sendGreeting("+5583999999999");
+        gateway.sendGreeting("558391234567");
 
         verify(conversationMessageGateway).save(any(ConversationMessage.class));
         server.verify();
