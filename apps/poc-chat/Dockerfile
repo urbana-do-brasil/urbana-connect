@@ -21,7 +21,9 @@ COPY docker-entrypoint.d/10-poc-token.sh /docker-entrypoint.d/10-poc-token.sh
 # rendered by the dedicated script with an explicit variable allowlist so
 # Nginx variables such as $http_authorization are never expanded by envsubst.
 RUN rm -f /etc/nginx/templates/default.conf.template /etc/nginx/conf.d/default.conf \
-    && chmod 0555 /docker-entrypoint.d/10-poc-token.sh
+    && chmod 0644 /etc/nginx/nginx.conf /etc/nginx/poc-default.conf.template \
+    && chmod 0555 /docker-entrypoint.d/10-poc-token.sh \
+    && chown -R 101:101 /etc/nginx/conf.d /var/cache/nginx
 
 USER 101:101
 

@@ -41,13 +41,21 @@ jobs:
           tags: ghcr.io/urbana-do-brasil/urbana-connect:hml-${{ github.sha }}
           build-args: APP_SOURCE_REVISION=${{ github.sha }}
           labels: org.opencontainers.image.source=https://github.com/urbana-do-brasil/urbana-connect
+      - name: Publicar imagem do painel
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: ./apps/poc-chat
+          file: ./apps/poc-chat/Dockerfile
+          push: true
+          tags: ghcr.io/urbana-do-brasil/urbana-connect-painel:hml-${{ github.sha }}
+          labels: org.opencontainers.image.source=https://github.com/urbana-do-brasil/urbana-connect
 
   deploy:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/hml'
     permissions:
       contents: read
       packages: read
-    uses: urbana-do-brasil/urbana-connect-infra/.github/workflows/deploy-hml.yml@46d4e9584aad7533c22f1e8ec2a2de7285e36d5d
+    uses: urbana-do-brasil/urbana-connect-infra/.github/workflows/deploy-hml.yml@34febcc054372883c1abd2af6adee2022afd5b2d
     with:
       action: ${{ inputs.action }}
       revision: ${{ inputs.revision }}
