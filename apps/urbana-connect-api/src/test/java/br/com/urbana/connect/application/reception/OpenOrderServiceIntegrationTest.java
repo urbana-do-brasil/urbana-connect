@@ -50,6 +50,7 @@ import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
 import br.com.urbana.connect.domain.reception.model.ReceptionMessage;
 import br.com.urbana.connect.domain.reception.model.ReceptionMessageDirection;
 import br.com.urbana.connect.domain.reception.model.ReceptionMessageSender;
+import br.com.urbana.connect.domain.reception.model.TermsStatus;
 import br.com.urbana.connect.domain.reception.model.ReceptionMessageType;
 import br.com.urbana.connect.domain.reception.model.TermsConsentAudit;
 import br.com.urbana.connect.domain.reception.model.TermsConsentStatus;
@@ -137,6 +138,19 @@ class OpenOrderServiceIntegrationTest {
         service.setPixCheckoutService(pixCheckout);
         webhook = new AsaasWebhookService(events, unitCharges, conversations, policy, notices, clock,
                 jointCharges, asaas);
+    }
+
+    @Test
+    void bindsTheConversationToTheItemUnitWhenTheItemIsAdded() {
+        String unitId = unit("message-sala", "sala");
+
+        service.addItem(CONTACT, "DECOR_INTERIORES", "Decor Interiores", "sala",
+                "message-sala", unitId, NOW);
+
+        ReceptionConversation conversation = conversations.findByContactId(CONTACT).orElseThrow();
+        assertThat(conversation.contractingUnitId()).isEqualTo(unitId);
+        assertThat(conversation.environmentLabel()).isEqualTo("sala");
+        assertThat(conversation.termsStatus()).isEqualTo(TermsStatus.NOT_PRESENTED);
     }
 
     @Test

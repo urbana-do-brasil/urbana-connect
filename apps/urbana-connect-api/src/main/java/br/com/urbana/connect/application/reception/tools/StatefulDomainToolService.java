@@ -426,8 +426,17 @@ public final class StatefulDomainToolService implements DomainToolService {
         if (ENVIRONMENT.equals(type) && saved.confidence() == FactConfidence.CONFIRMED
                 && !isNotInformedValue(saved.value())) {
             ReceptionConversation conversation = conversation(contactId);
-            String unitId = contractingUnitId(conversation.id(), sourceMessageId, value);
-            conversations.save(conversation.bindContractingUnit(unitId, value, sourceMessageId, now));
+            String unitId = conversation.contractingUnitId();
+            String unitSource = conversation.environmentSourceMessageId();
+            boolean sameEnvironment = unitId != null && unitSource != null
+                    && conversation.environmentLabel() != null
+                    && normalizeEnvironment(conversation.environmentLabel())
+                            .equals(normalizeEnvironment(saved.value()));
+            if (!sameEnvironment) {
+                unitId = contractingUnitId(conversation.id(), sourceMessageId, saved.value());
+                unitSource = sourceMessageId;
+            }
+            conversations.save(conversation.bindContractingUnit(unitId, saved.value(), unitSource, now));
         }
         return Map.of("status", "RECORDED", "factType", saved.type(), "value", saved.value(),
                 "confidence", saved.confidence().name());
@@ -1109,6 +1118,10 @@ public final class StatefulDomainToolService implements DomainToolService {
                     "SEM_INFORMACAO" -> true;
             default -> false;
         };
+    }
+
+    private static String normalizeEnvironment(String value) {
+        return value == null ? "" : value.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
     }
 
     private String canonicalService(String value) {
