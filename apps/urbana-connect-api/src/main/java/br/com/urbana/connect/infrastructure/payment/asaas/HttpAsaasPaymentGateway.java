@@ -10,18 +10,14 @@ import br.com.urbana.connect.domain.payment.model.HostedCardCheckoutRequest;
 import br.com.urbana.connect.domain.payment.model.PaymentProviderUnavailableException;
 import br.com.urbana.connect.domain.payment.model.PixChargeRequest;
 import br.com.urbana.connect.domain.payment.port.out.AsaasPaymentGateway;
+import br.com.urbana.connect.infrastructure.http.EgressProxy;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import org.springframework.http.MediaType;
-import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
 import java.math.BigDecimal;
-import java.net.InetSocketAddress;
-import java.net.ProxySelector;
-import java.net.URI;
-import java.net.http.HttpClient;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -47,7 +43,7 @@ public final class HttpAsaasPaymentGateway implements AsaasPaymentGateway {
 
     public HttpAsaasPaymentGateway(RestClient.Builder builder, String baseUrl, String apiKey,
                                    String userAgent, Duration timeout, String proxyUrl) {
-        this(builder.clone().requestFactory(requestFactory(timeout, proxyUrl)), baseUrl, apiKey, userAgent);
+        this(builder.clone().requestFactory(EgressProxy.requestFactory(timeout, proxyUrl, "Asaas")), baseUrl, apiKey, userAgent);
     }
 
     HttpAsaasPaymentGateway(RestClient.Builder builder, String baseUrl, String apiKey, String userAgent) {
@@ -64,35 +60,6 @@ public final class HttpAsaasPaymentGateway implements AsaasPaymentGateway {
                         ? "urbana-connect/1.0" : userAgent)
                 .defaultHeader("Accept", MediaType.APPLICATION_JSON_VALUE)
                 .build();
-    }
-
-    private static JdkClientHttpRequestFactory requestFactory(Duration timeout, String proxyUrl) {
-        if (timeout == null || timeout.isZero() || timeout.isNegative()) {
-            throw new IllegalArgumentException("Asaas timeout must be positive");
-        }
-        HttpClient.Builder httpClient = HttpClient.newBuilder().connectTimeout(timeout);
-        if (proxyUrl != null && !proxyUrl.isBlank()) {
-            httpClient.proxy(ProxySelector.of(proxyAddress(proxyUrl)));
-        }
-        JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(httpClient.build());
-        factory.setReadTimeout(timeout);
-        return factory;
-    }
-
-    private static InetSocketAddress proxyAddress(String value) {
-        URI uri;
-        try {
-            uri = URI.create(value);
-        } catch (IllegalArgumentException invalid) {
-            throw new IllegalArgumentException("Asaas proxy URL must be http://host:port");
-        }
-        if (!"http".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null
-                || uri.getPort() < 1 || uri.getPort() > 65535 || uri.getUserInfo() != null
-                || (!uri.getPath().isEmpty() && !"/".equals(uri.getPath()))
-                || uri.getQuery() != null || uri.getFragment() != null) {
-            throw new IllegalArgumentException("Asaas proxy URL must be http://host:port");
-        }
-        return InetSocketAddress.createUnresolved(uri.getHost(), uri.getPort());
     }
 
     @Override

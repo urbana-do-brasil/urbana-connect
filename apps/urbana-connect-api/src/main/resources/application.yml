@@ -50,6 +50,10 @@ whatsapp:
   api:
     access-token: ${WHATSAPP_ACCESS_TOKEN:}
     phone-number-id: ${WHATSAPP_PHONE_NUMBER_ID:}
+    # Optional forward proxy for the Graph API. The POC host has no direct
+    # internet access, so the API reaches graph.facebook.com through egress.
+    proxy-url: ${WHATSAPP_PROXY_URL:}
+    timeout: ${WHATSAPP_TIMEOUT:15s}
   webhook:
     verify-token: ${WHATSAPP_VERIFY_TOKEN:}
     # Meta App Secret used only for X-Hub-Signature-256. This is not the GET
