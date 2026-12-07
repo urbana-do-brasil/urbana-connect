@@ -47,7 +47,7 @@ jobs:
     permissions:
       contents: read
       packages: read
-    uses: urbana-do-brasil/urbana-connect-infra/.github/workflows/deploy-hml.yml@7a5298b0e28dd515ae0d18b5fbbc23bcd43b1bea
+    uses: urbana-do-brasil/urbana-connect-infra/.github/workflows/deploy-hml.yml@46d4e95
     with:
       action: ${{ inputs.action }}
       revision: ${{ inputs.revision }}
