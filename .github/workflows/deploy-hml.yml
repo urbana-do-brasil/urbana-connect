@@ -1,104 +1,57 @@
-name: Deploy para homolog
+name: Homologação na VPS
 
 on:
   push:
-    branches:
-      - hml
+    branches: [hml]
   workflow_dispatch:
     inputs:
-      image_tag:
-        description: "Tag da imagem no GHCR. Quando vazio, usa hml-<sha>."
-        required: false
+      action:
+        description: Verificar acesso ou aplicar na VPS
+        type: choice
+        required: true
+        options: [check, apply]
+      revision:
+        description: SHA completo já integrado em hml
+        required: true
         type: string
 
-permissions:
-  contents: read
-  packages: write
-
-concurrency:
-  group: deploy-hml
-  cancel-in-progress: true
-
 jobs:
-  deploy_hml:
-    name: Build, Push e Deploy em homolog
+  publish:
+    if: github.event_name == 'push'
+    name: Publicar imagem de homologação
     runs-on: ubuntu-latest
-    environment: homolog
-    env:
-      IMAGE_NAME: ghcr.io/urbana-do-brasil/urbana-connect
-      KUSTOMIZE_DIR: infra/kubernetes/app/overlays/hml
-
+    permissions:
+      contents: read
+      packages: write
     steps:
-      - name: Checkout do código
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
-          ref: ${{ github.ref }}
-
-      - name: Definir tag da imagem
-        run: |
-          IMAGE_TAG="${{ inputs.image_tag }}"
-          if [ -z "$IMAGE_TAG" ]; then
-            IMAGE_TAG="hml-${GITHUB_SHA}"
-          fi
-
-          echo "IMAGE_TAG=$IMAGE_TAG" >> "$GITHUB_ENV"
-          echo "IMAGE_REF=${IMAGE_NAME}:$IMAGE_TAG" >> "$GITHUB_ENV"
-
-      - name: Validar kubeconfig de homolog
-        run: |
-          if [ -z "${{ secrets.KUBE_CONFIG_HML }}" ]; then
-            echo "Secret KUBE_CONFIG_HML ausente."
-            echo "Configure o kubeconfig da homolog antes de usar a pipeline de CD."
-            exit 1
-          fi
-
-      - name: Configurar Docker Buildx
-        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f  # v3
-
-      - name: Login no GHCR
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9  # v3
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build e push da imagem
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8  # v6
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: ./apps/urbana-connect-api
-          file: ./apps/urbana-connect-api/Dockerfile
+          file: ./apps/urbana-connect-api/Dockerfile.poc.runtime-jar
           push: true
-          tags: ${{ env.IMAGE_REF }}
+          tags: ghcr.io/urbana-do-brasil/urbana-connect:hml-${{ github.sha }}
+          build-args: APP_SOURCE_REVISION=${{ github.sha }}
+          labels: org.opencontainers.image.source=https://github.com/urbana-do-brasil/urbana-connect
 
-      - name: Configurar kubectl
-        uses: azure/setup-kubectl@776406bce94f63e41d621b960d78ee25c8b76ede  # v4
-        with:
-          version: latest
-
-      - name: Carregar kubeconfig da homolog
-        run: |
-          mkdir -p "$HOME/.kube"
-          printf '%s' "${{ secrets.KUBE_CONFIG_HML }}" > "$HOME/.kube/config"
-          chmod 600 "$HOME/.kube/config"
-
-      - name: Validar pré-requisitos do cluster
-        run: |
-          kubectl get namespace urbana-connect-hml >/dev/null
-          kubectl get secret container-registry-credentials -n urbana-connect-hml >/dev/null
-          kubectl get secret urbana-connect-mongodb-uri -n urbana-connect-hml >/dev/null
-          kubectl get secret urbana-connect-whatsapp -n urbana-connect-hml >/dev/null
-          kubectl get secret urbana-connect-ai -n urbana-connect-hml >/dev/null
-          kubectl get secret urbana-connect-smtp -n urbana-connect-hml >/dev/null
-
-      - name: Atualizar tag da overlay de homolog
-        run: |
-          sed -Ei "s|(newTag:) .*|\\1 ${IMAGE_TAG}|" "${KUSTOMIZE_DIR}/kustomization.yaml"
-
-      - name: Renderizar manifests da app
-        run: kubectl kustomize "${KUSTOMIZE_DIR}" >/tmp/urbana-connect-hml.yaml
-
-      - name: Aplicar manifests da app em homolog
-        run: kubectl apply -k "${KUSTOMIZE_DIR}"
-
-      - name: Aguardar rollout da app
-        run: kubectl rollout status deployment/urbana-connect -n urbana-connect-hml --timeout=300s
+  deploy:
+    if: github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: read
+      packages: read
+    uses: urbana-do-brasil/urbana-connect-infra/.github/workflows/deploy-hml.yml@d3145a93168fb47ef5a93cab289239a7ad3a328a
+    with:
+      action: ${{ inputs.action }}
+      revision: ${{ inputs.revision }}
+    secrets:
+      ssh_host: ${{ secrets.HML_VPS_SSH_HOST }}
+      ssh_known_host: ${{ secrets.HML_VPS_SSH_KNOWN_HOST }}
+      ssh_key: ${{ secrets.HML_VPS_SSH_KEY }}
