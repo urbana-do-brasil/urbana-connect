@@ -11,7 +11,10 @@ import br.com.urbana.connect.domain.minorsconsent.model.MinorConsentStatus;
 import br.com.urbana.connect.domain.minorsconsent.model.MinorConsentTerms;
 import br.com.urbana.connect.domain.minorsconsent.port.out.MinorConsentAcceptanceGateway;
 import br.com.urbana.connect.domain.minorsconsent.port.out.MinorConsentRequestGateway;
+import br.com.urbana.connect.domain.reception.model.ContractingOrder;
+import br.com.urbana.connect.domain.reception.model.ContractingOrderItem;
 import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
+import br.com.urbana.connect.domain.reception.port.out.ContractingOrderGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 import org.springframework.dao.DuplicateKeyException;
 
@@ -34,6 +37,7 @@ public class MinorConsentService {
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final ReceptionConversationGateway conversations;
+    private final ContractingOrderGateway orders;
     private final MinorConsentRequestGateway requests;
     private final MinorConsentAcceptanceGateway acceptances;
     private final BriefingRetentionGateway retentions;
@@ -48,6 +52,7 @@ public class MinorConsentService {
     }
 
     public MinorConsentService(ReceptionConversationGateway conversations,
+                               ContractingOrderGateway orders,
                                MinorConsentRequestGateway requests,
                                MinorConsentAcceptanceGateway acceptances,
                                BriefingRetentionGateway retentions,
@@ -55,6 +60,7 @@ public class MinorConsentService {
                                MinorConsentProperties properties,
                                Clock clock, String codeSecret) {
         this.conversations = Objects.requireNonNull(conversations, "conversations");
+        this.orders = Objects.requireNonNull(orders, "orders");
         this.requests = Objects.requireNonNull(requests, "requests");
         this.acceptances = Objects.requireNonNull(acceptances, "acceptances");
         this.retentions = Objects.requireNonNull(retentions, "retentions");
@@ -78,12 +84,15 @@ public class MinorConsentService {
         ReceptionConversation conversation = conversations.findByContactId(contactId)
                 .filter(found -> conversationId.equals(found.id()))
                 .orElseThrow(MinorConsentException::notFound);
-        String unitId = requireConversationContext(conversation);
-        return operations.run(ExclusiveOperation.minorConsentKey(unitId), () -> openForUnit(conversation, unitId, orderRevision));
+        ConsentUnit unit = orders.findByConversationId(conversationId)
+                .map(order -> orderUnit(conversation, order, orderRevision))
+                .orElseGet(() -> conversationUnit(conversation));
+        return operations.run(ExclusiveOperation.minorConsentKey(unit.id()),
+                () -> openForUnit(conversation, unit, orderRevision));
     }
 
-    private OpenResult openForUnit(ReceptionConversation conversation, String unitId, long orderRevision) {
-        ensureNotPurged(unitId);
+    private OpenResult openForUnit(ReceptionConversation conversation, ConsentUnit unit, long orderRevision) {
+        ensureNotPurged(unit.id());
 
         Instant now = clock.instant();
         MinorConsentTerms current = terms.current();
@@ -92,19 +101,19 @@ public class MinorConsentService {
         Instant expiresAt = now.plus(properties.getTokenTtl());
 
         Optional<MinorConsentRequest> existing = requests
-                .findByContractingUnitIdAndOrderRevision(unitId, orderRevision);
+                .findByContractingUnitIdAndOrderRevision(unit.id(), orderRevision);
         MinorConsentRequest request;
         if (existing.isPresent()) {
             request = reissue(existing.orElseThrow(), tokenHash, current, now, expiresAt);
         } else {
             MinorConsentRequest created = MinorConsentRequest.open(UUID.randomUUID().toString(),
-                    tokenHash, conversation.id(), conversation.contactId(), unitId, conversation.selectedService(),
-                    conversation.environmentLabel(), orderRevision, current, now, expiresAt);
+                    tokenHash, conversation.id(), conversation.contactId(), unit.id(), unit.serviceType(),
+                    unit.environmentLabel(), orderRevision, current, now, expiresAt);
             try {
                 request = requests.create(created);
             } catch (DuplicateKeyException race) {
                 MinorConsentRequest raced = requests
-                        .findByContractingUnitIdAndOrderRevision(unitId, orderRevision)
+                        .findByContractingUnitIdAndOrderRevision(unit.id(), orderRevision)
                         .orElseThrow(() -> race);
                 request = reissue(raced, tokenHash, current, now, expiresAt);
             }
@@ -125,6 +134,7 @@ public class MinorConsentService {
         if (status != MinorConsentStatus.PENDING) {
             throw MinorConsentException.unavailable();
         }
+        requireCurrentOrder(request);
         if (!terms.current().hash().equals(request.terms().hash())) {
             throw MinorConsentException.unavailable();
         }
@@ -165,6 +175,7 @@ public class MinorConsentService {
         if (status != MinorConsentStatus.PENDING) {
             throw MinorConsentException.unavailable();
         }
+        requireCurrentOrder(request);
         if (!request.terms().version().equals(command.termsVersion())
                 || !request.terms().hash().equals(command.termsHash())) {
             throw MinorConsentException.termsStale();
@@ -255,15 +266,42 @@ public class MinorConsentService {
         }
     }
 
-    private static String requireConversationContext(ReceptionConversation conversation) {
+    private void requireCurrentOrder(MinorConsentRequest request) {
+        orders.findByConversationId(request.conversationId()).ifPresent(order -> {
+            if (order.revision() != request.orderRevision()
+                    || order.items().stream().noneMatch(item -> item.contractingUnitId().equals(request.contractingUnitId()))) {
+                throw MinorConsentException.staleRevision();
+            }
+        });
+    }
+
+    private static ConsentUnit orderUnit(ReceptionConversation conversation, ContractingOrder order,
+                                         long orderRevision) {
+        if (order.revision() != orderRevision) {
+            throw MinorConsentException.staleRevision();
+        }
+        ContractingOrderItem item = order.items().size() == 1
+                ? order.items().getFirst()
+                : order.items().stream()
+                        .filter(candidate -> candidate.contractingUnitId().equals(conversation.contractingUnitId()))
+                        .findFirst()
+                        .orElseThrow(() -> MinorConsentException.invalid(
+                                "identifique o ambiente do pedido antes de abrir o consentimento"));
+        return new ConsentUnit(item.contractingUnitId(), item.serviceType(), item.environmentLabel());
+    }
+
+    private static ConsentUnit conversationUnit(ReceptionConversation conversation) {
         if (conversation.contractingUnitId() == null || conversation.contractingUnitId().isBlank()
                 || conversation.selectedService() == null || conversation.selectedService().isBlank()
                 || conversation.environmentLabel() == null || conversation.environmentLabel().isBlank()) {
             throw MinorConsentException.invalid(
                     "a conversa precisa de unidade, serviço e ambiente antes do consentimento");
         }
-        return conversation.contractingUnitId();
+        return new ConsentUnit(conversation.contractingUnitId(), conversation.selectedService(),
+                conversation.environmentLabel());
     }
+
+    private record ConsentUnit(String id, String serviceType, String environmentLabel) { }
 
     private static String newToken() {
         byte[] bytes = new byte[32];

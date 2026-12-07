@@ -47,11 +47,16 @@ A emissão interna recebe:
 }
 ```
 
-O endpoint confere se a conversa pertence ao contato, se ela já tem unidade,
-serviço e ambiente, e recusa a emissão quando a unidade está expurgada. O
-`orderRevision` é a revisão do pedido usada pelo checkout; ele não é inferido
-da versão da conversa, porque a apresentação e o aceite dos termos gerais
-avançam essa versão depois do consentimento.
+O endpoint confere se a conversa pertence ao contato e recusa a emissão
+quando a unidade está expurgada. Em um pedido com um item, o próprio pedido
+identifica a unidade, o serviço e o ambiente. Com vários itens, a unidade
+precisa estar identificada na conversa. Para conversas sem pedido, esses
+dados vêm da conversa.
+
+Quando há pedido, `orderRevision` deve corresponder à revisão armazenada. Se
+a revisão mudar, um link pendente deixa de abrir o formulário e de receber
+aceite. Os registros de aceite anteriores continuam vinculados à revisão em
+que foram feitos.
 
 O aceite recebe os dados do responsável e da criança, a declaração marcada e
 `termsVersion`/`termsHash`. Hash divergente, CPF inválido, criança com 18 anos
