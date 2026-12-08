@@ -22,6 +22,7 @@ the internal API.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import tempfile
@@ -87,6 +88,19 @@ def _role(message: Mapping[str, Any]) -> str:
     return "assistant"
 
 
+def _message_id(message: Mapping[str, Any], resume_id: str) -> str:
+    source_id = _text(message, "sourceMessageId")
+    if source_id:
+        return source_id
+    sequence = message.get("sequence")
+    if isinstance(sequence, int):
+        return "resume:" + resume_id + ":" + str(sequence)
+    content = message.get("content")
+    digest = hashlib.sha256(
+        (content if isinstance(content, str) else "").encode("utf-8")).hexdigest()[:16]
+    return "resume:" + resume_id + ":sha256:" + digest
+
+
 def _messages(payload: Mapping[str, Any]) -> list[Mapping[str, Any]] | None:
     raw = payload.get("messages")
     if not isinstance(raw, list) or len(raw) > _MAX_MESSAGES:
@@ -126,8 +140,8 @@ async def context_sync(adapter: Any, request: web.Request) -> web.Response:
         content = message.get("content")
         if not isinstance(content, str) or not content.strip():
             continue
-        message_id = _text(message, "sourceMessageId")
-        if message_id and await asyncio.to_thread(
+        message_id = _message_id(message, resume_id)
+        if await asyncio.to_thread(
                 store.messages.has_platform_message_id, session_id, message_id):
             continue
         row = NewMessage(role=_role(message), content=content, timestamp=time.time(),

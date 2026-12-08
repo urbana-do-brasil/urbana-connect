@@ -26,8 +26,8 @@ sobre a imagem base fixada:
 2. Aplique `resume_endpoints.patch` com `patch -p1` (ou reaplique as duas rotas e
    os dois handlers).
 3. Gere o novo `api_server.py.patched` e o novo patch.
-4. Rode o teste de contrato: criar sessão, `context-sync`, ler
-   `/api/sessions/{id}/messages`, `resume-decide` e conferir `WAIT`.
+4. Rode `python3 -m unittest gateway.test_resume_capability` (o Dockerfile já
+   executa no build) e repita o teste integrado na HML.
 
 A imagem exige que os arquivos sejam legíveis pelo usuário `hermes` (uid 10000);
 o Dockerfile usa `--chmod=0644`.
