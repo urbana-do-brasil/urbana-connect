@@ -126,6 +126,7 @@ class NoticePreferenceServiceTest {
         NoticePreference inherited = service.find(CONTACT, "unit-quarto").orElseThrow();
         assertThat(inherited.choiceEventId()).isEqualTo("event-yes");
         assertThat(inherited.offerMessageId()).isEqualTo("outbound-terms");
+        assertThat(inherited.termsPresentationId()).isNull();
         assertThat(inherited.status()).isEqualTo(NoticePreferenceStatus.GRANTED);
     }
 

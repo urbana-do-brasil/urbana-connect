@@ -172,7 +172,7 @@ public final class NoticePreferenceService {
             }
             preferences.offerIfAbsent(NoticePreference.offered(source.contactId(),
                     item.contractingUnitId(), source.conversationId(),
-                    source.termsPresentationId(), source.offerMessageId(), source.offeredAt()));
+                    item.termsPresentationId(), source.offerMessageId(), source.offeredAt()));
             recordChoice(source.contactId(), item.contractingUnitId(), decision, messageId,
                     eventId, exactText, now);
         }
