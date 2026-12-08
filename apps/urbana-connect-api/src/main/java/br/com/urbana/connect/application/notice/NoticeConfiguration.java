@@ -7,6 +7,7 @@ import br.com.urbana.connect.domain.notice.port.out.NoticePreferenceGateway;
 import br.com.urbana.connect.domain.notice.port.out.NoticeTransport;
 import br.com.urbana.connect.domain.notice.port.out.OperationalNoticeGateway;
 import br.com.urbana.connect.domain.reception.port.out.ChannelAddressGateway;
+import br.com.urbana.connect.domain.reception.port.out.ContractingOrderGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionTranscriptGateway;
 import br.com.urbana.connect.domain.reception.port.out.TermsConsentAuditGateway;
@@ -85,8 +86,9 @@ public class NoticeConfiguration {
 
     @Bean
     public NoticePreferenceService noticePreferenceService(NoticePreferenceGateway preferences,
-                                                           ReceptionConversationGateway conversations) {
-        return new NoticePreferenceService(preferences, conversations);
+                                                           ReceptionConversationGateway conversations,
+                                                           ContractingOrderGateway orders) {
+        return new NoticePreferenceService(preferences, conversations, orders);
     }
 
     @Bean
