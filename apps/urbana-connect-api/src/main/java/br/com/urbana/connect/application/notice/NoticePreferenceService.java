@@ -3,7 +3,10 @@ package br.com.urbana.connect.application.notice;
 import br.com.urbana.connect.domain.notice.model.NoticePreference;
 import br.com.urbana.connect.domain.notice.model.NoticePreferenceStatus;
 import br.com.urbana.connect.domain.notice.port.out.NoticePreferenceGateway;
+import br.com.urbana.connect.domain.reception.model.ContractingOrder;
+import br.com.urbana.connect.domain.reception.model.ContractingOrderItem;
 import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
+import br.com.urbana.connect.domain.reception.port.out.ContractingOrderGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 
 import java.time.Instant;
@@ -17,6 +20,12 @@ import java.util.Set;
  * from the terms: accepting terms never calls this service, and an absent or
  * withdrawn choice is never treated as permission. Only an unambiguous reply
  * or dedicated button id can change the decision.
+ *
+ * <p>A joint order presents the offer once for the whole purchase. When the
+ * customer answers it, the same decision is recorded for every unit that
+ * already existed when the offer was presented, so one consent covers the
+ * order without silently extending it to units added later or to another
+ * purchase.
  */
 public final class NoticePreferenceService {
     public static final String OFFER_TEXT =
@@ -35,11 +44,19 @@ public final class NoticePreferenceService {
 
     private final NoticePreferenceGateway preferences;
     private final ReceptionConversationGateway conversations;
+    private final ContractingOrderGateway orders;
 
     public NoticePreferenceService(NoticePreferenceGateway preferences,
                                    ReceptionConversationGateway conversations) {
+        this(preferences, conversations, null);
+    }
+
+    public NoticePreferenceService(NoticePreferenceGateway preferences,
+                                   ReceptionConversationGateway conversations,
+                                   ContractingOrderGateway orders) {
         this.preferences = Objects.requireNonNull(preferences, "preferences");
         this.conversations = Objects.requireNonNull(conversations, "conversations");
+        this.orders = orders;
     }
 
     /**
@@ -124,9 +141,41 @@ public final class NoticePreferenceService {
         if (conversation == null || conversation.contractingUnitId() == null) {
             return false;
         }
-        recordChoice(contactId, conversation.contractingUnitId(), decision.orElseThrow(),
-                messageId, eventId, text == null ? replyId : text, now);
+        String exactText = text == null ? replyId : text;
+        NoticePreference recorded = recordChoice(contactId, conversation.contractingUnitId(),
+                decision.orElseThrow(), messageId, eventId, exactText, now);
+        recordForEveryUnitOfTheOrder(recorded, decision.orElseThrow(), messageId, eventId,
+                exactText, now);
         return true;
+    }
+
+    /**
+     * The offer is presented once per purchase. Units that already existed when
+     * it was presented inherit the customer's answer; units added after the
+     * offer, and any other purchase, keep their own missing permission until a
+     * new offer is shown.
+     */
+    private void recordForEveryUnitOfTheOrder(NoticePreference source,
+                                              NoticePreferenceStatus decision, String messageId,
+                                              String eventId, String exactText, Instant now) {
+        if (orders == null) {
+            return;
+        }
+        ContractingOrder order = orders.findByConversationId(source.conversationId()).orElse(null);
+        if (order == null) {
+            return;
+        }
+        for (ContractingOrderItem item : order.items()) {
+            if (item.contractingUnitId().equals(source.contractingUnitId())
+                    || item.addedAt().isAfter(source.offeredAt())) {
+                continue;
+            }
+            preferences.offerIfAbsent(NoticePreference.offered(source.contactId(),
+                    item.contractingUnitId(), source.conversationId(),
+                    item.termsPresentationId(), source.offerMessageId(), source.offeredAt()));
+            recordChoice(source.contactId(), item.contractingUnitId(), decision, messageId,
+                    eventId, exactText, now);
+        }
     }
 
     public static boolean isNoticeReply(String replyId, String text) {
