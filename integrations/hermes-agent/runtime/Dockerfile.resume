@@ -1,0 +1,10 @@
+# Hermes runtime with the PEE-103 resume capability.
+# The patched api_server.py is vendored from the pinned base image; keep
+# resume_endpoints.patch as the reviewable delta for the next upstream bump.
+FROM nousresearch/hermes-agent@sha256:0baca7f8fc79c3cac0b06d3537e8d2e98b5ee1283f2d7d73a763d42cabfa579b
+
+COPY --chmod=0644 api_server.py.patched /opt/hermes/gateway/platforms/api_server.py
+COPY --chmod=0644 resume_capability.py /opt/hermes/gateway/resume_capability.py
+COPY --chmod=0644 test_resume_capability.py /opt/hermes/gateway/test_resume_capability.py
+
+RUN cd /opt/hermes && python3 -m unittest gateway.test_resume_capability -v
