@@ -2,10 +2,13 @@ package br.com.urbana.connect.application.notice;
 
 import br.com.urbana.connect.domain.notice.model.NoticePreference;
 import br.com.urbana.connect.domain.notice.model.NoticePreferenceStatus;
+import br.com.urbana.connect.domain.reception.model.ContractingOrder;
 import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
+import br.com.urbana.connect.domain.reception.port.out.ContractingOrderGateway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -102,6 +105,68 @@ class NoticePreferenceServiceTest {
 
         assertThat(service.isGranted(CONTACT, UNIT)).isTrue();
         assertThat(service.isGranted(CONTACT, "unit-quarto")).isFalse();
+    }
+
+    @Test
+    void oneAnswerCoversEveryUnitThatExistedWhenTheJointOfferWasPresented() {
+        NoticeTestSupport.InMemoryOrders orders = new NoticeTestSupport.InMemoryOrders();
+        service = new NoticePreferenceService(preferences, conversations, orders);
+        orders.put(ContractingOrder.open("order-conv", "conv", CONTACT, NOW.minusSeconds(120))
+                .addItem("item-1", "DECOR_INTERIORES", "Decor Interiores", "Sala", "msg-1", UNIT,
+                        new BigDecimal("400.00"), NOW.minusSeconds(100))
+                .addItem("item-2", "DECOR_INTERIORES", "Decor Interiores", "Quarto", "msg-2",
+                        "unit-quarto", new BigDecimal("400.00"), NOW.minusSeconds(90)));
+        service.offer(CONTACT, UNIT, "conv", "terms-1", "outbound-terms", NOW);
+
+        assertThat(service.handleReply(CONTACT, null, "AVISOS SIM", "message-yes",
+                "event-yes", NOW.plusSeconds(1))).isTrue();
+
+        assertThat(service.isGranted(CONTACT, UNIT)).isTrue();
+        assertThat(service.isGranted(CONTACT, "unit-quarto")).isTrue();
+        NoticePreference inherited = service.find(CONTACT, "unit-quarto").orElseThrow();
+        assertThat(inherited.choiceEventId()).isEqualTo("event-yes");
+        assertThat(inherited.offerMessageId()).isEqualTo("outbound-terms");
+        assertThat(inherited.status()).isEqualTo(NoticePreferenceStatus.GRANTED);
+    }
+
+    @Test
+    void aUnitAddedAfterTheOfferDoesNotInheritTheAnswer() {
+        NoticeTestSupport.InMemoryOrders orders = new NoticeTestSupport.InMemoryOrders();
+        service = new NoticePreferenceService(preferences, conversations, orders);
+        orders.put(ContractingOrder.open("order-conv", "conv", CONTACT, NOW.minusSeconds(120))
+                .addItem("item-1", "DECOR_INTERIORES", "Decor Interiores", "Sala", "msg-1", UNIT,
+                        new BigDecimal("400.00"), NOW.minusSeconds(100)));
+        service.offer(CONTACT, UNIT, "conv", "terms-1", "outbound-terms", NOW);
+        orders.put(orders.findByConversationId("conv").orElseThrow()
+                .addItem("item-2", "DECOR_INTERIORES", "Decor Interiores", "Quarto", "msg-2",
+                        "unit-quarto", new BigDecimal("400.00"), NOW.plusSeconds(1)));
+
+        service.handleReply(CONTACT, null, "AVISOS SIM", "message-yes",
+                "event-yes", NOW.plusSeconds(2));
+
+        assertThat(service.isGranted(CONTACT, UNIT)).isTrue();
+        assertThat(service.isGranted(CONTACT, "unit-quarto")).isFalse();
+    }
+
+    @Test
+    void withdrawalAlsoCoversTheWholeJointOrder() {
+        NoticeTestSupport.InMemoryOrders orders = new NoticeTestSupport.InMemoryOrders();
+        service = new NoticePreferenceService(preferences, conversations, orders);
+        orders.put(ContractingOrder.open("order-conv", "conv", CONTACT, NOW.minusSeconds(120))
+                .addItem("item-1", "DECOR_INTERIORES", "Decor Interiores", "Sala", "msg-1", UNIT,
+                        new BigDecimal("400.00"), NOW.minusSeconds(100))
+                .addItem("item-2", "DECOR_INTERIORES", "Decor Interiores", "Quarto", "msg-2",
+                        "unit-quarto", new BigDecimal("400.00"), NOW.minusSeconds(90)));
+        service.offer(CONTACT, UNIT, "conv", "terms-1", "outbound-terms", NOW);
+        service.handleReply(CONTACT, null, "AVISOS SIM", "message-yes", "event-yes",
+                NOW.plusSeconds(1));
+
+        service.handleReply(CONTACT, null, "AVISOS NÃO", "message-no", "event-no",
+                NOW.plusSeconds(2));
+
+        assertThat(service.isGranted(CONTACT, UNIT)).isFalse();
+        assertThat(service.isGranted(CONTACT, "unit-quarto")).isFalse();
+        assertThat(service.find(CONTACT, "unit-quarto").orElseThrow().isWithdrawn()).isTrue();
     }
 
     @Test

@@ -11,9 +11,11 @@ import br.com.urbana.connect.domain.notice.port.out.BriefingLocatorVault;
 import br.com.urbana.connect.domain.notice.port.out.NoticePreferenceGateway;
 import br.com.urbana.connect.domain.notice.port.out.NoticeTransport;
 import br.com.urbana.connect.domain.notice.port.out.OperationalNoticeGateway;
+import br.com.urbana.connect.domain.reception.model.ContractingOrder;
 import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
 import br.com.urbana.connect.domain.reception.model.ReceptionMessage;
 import br.com.urbana.connect.domain.reception.port.out.ChannelAddressGateway;
+import br.com.urbana.connect.domain.reception.port.out.ContractingOrderGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionTranscriptGateway;
 
@@ -375,6 +377,39 @@ final class NoticeTestSupport {
 
         void put(ReceptionConversation conversation) {
             values.put(conversation.id(), conversation);
+        }
+    }
+
+    static final class InMemoryOrders implements ContractingOrderGateway {
+        private final Map<String, ContractingOrder> values = new LinkedHashMap<>();
+
+        @Override
+        public Optional<ContractingOrder> findById(String id) {
+            return Optional.ofNullable(values.get(id));
+        }
+
+        @Override
+        public Optional<ContractingOrder> findByConversationId(String conversationId) {
+            return values.values().stream()
+                    .filter(value -> value.conversationId().equals(conversationId))
+                    .findFirst();
+        }
+
+        @Override
+        public Optional<ContractingOrder> findByContactId(String contactId) {
+            return values.values().stream()
+                    .filter(value -> value.contactId().equals(contactId))
+                    .findFirst();
+        }
+
+        @Override
+        public ContractingOrder save(ContractingOrder order) {
+            values.put(order.id(), order);
+            return order;
+        }
+
+        void put(ContractingOrder order) {
+            values.put(order.id(), order);
         }
     }
 
