@@ -1,0 +1,32 @@
+--- a/gateway/platforms/api_server.py
++++ b/gateway/platforms/api_server.py
+@@ -1564,6 +1564,10 @@
+             ("POST", "/api/sessions/{session_id}/chat", self._handle_session_chat),
+             ("POST", "/api/sessions/{session_id}/chat/stream", self._handle_session_chat_stream),
+             ("POST", "/api/sessions/{session_id}/model", self._handle_session_model_lock),
++            ("POST", "/api/internal/v1/sessions/{session_id}/context-sync",
++             self._handle_resume_context_sync),
++            ("POST", "/api/internal/v1/sessions/{session_id}/resume-decide",
++             self._handle_resume_decide),
+             ("POST", "/v1/chat/completions", self._handle_chat_completions),
+             ("POST", "/v1/responses", self._handle_responses),
+             ("GET", "/v1/responses/{response_id}", self._handle_get_response),
+@@ -2708,6 +2712,18 @@
+         return web.json_response({"object": "hermes.session.deleted", "id": session_id, "deleted": bool(deleted)})
+ 
+     @_require_auth
++    async def _handle_resume_context_sync(self, request: web.Request) -> web.Response:
++        """PEE-103 internal context synchronization, output free."""
++        from gateway.resume_capability import context_sync
++        return await context_sync(self, request)
++
++    @_require_auth
++    async def _handle_resume_decide(self, request: web.Request) -> web.Response:
++        """PEE-103 internal resume decision."""
++        from gateway.resume_capability import resume_decide
++        return await resume_decide(self, request)
++
++    @_require_auth
+     async def _handle_session_messages(self, request: web.Request) -> web.Response:
+         """GET /api/sessions/{session_id}/messages."""
+         session_id = request.match_info["session_id"]
