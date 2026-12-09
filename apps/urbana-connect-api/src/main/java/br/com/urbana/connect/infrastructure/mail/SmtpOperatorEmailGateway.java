@@ -18,7 +18,7 @@ public final class SmtpOperatorEmailGateway implements OperatorEmailGateway {
 
     public SmtpOperatorEmailGateway(JavaMailSender mailSender,
                                     @Value("${operator.panel.notifications.recipient:}") String recipient,
-                                    @Value("${spring.mail.username:}") String sender) {
+                                    @Value("${operator.panel.notifications.sender:${spring.mail.username:}}") String sender) {
         this.mailSender = mailSender;
         this.recipient = recipient == null ? "" : recipient.trim();
         this.sender = sender == null ? "" : sender.trim();
