@@ -16,41 +16,26 @@ env:
 jobs:
   check:
     if: github.event_name == 'pull_request'
-    name: Testar o build do Hermes no PR
+    name: Testar os builds do Hermes no PR
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - &checkout_candidate
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           persist-credentials: false
-      - name: Compilar e testar a extensão
-        run: docker build -f integrations/hermes-agent/runtime/Dockerfile.resume integrations/hermes-agent/runtime
-
-  build:
-    if: github.event_name == 'push'
-    name: Construir e testar as duas imagens do Hermes
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-      packages: write
-    outputs:
-      candidate: ${{ steps.publish.outputs.candidate }}
-      reserve: ${{ steps.publish.outputs.reserve }}
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-        with:
-          persist-credentials: false
-      - name: Obter a revisão já validada no QA do Asaas
+      - &checkout_reserve
+        name: Obter a revisão já validada no QA do Asaas
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           ref: ${{ env.HERMES_RESERVE_REVISION }}
           path: .hermes-reserve
           sparse-checkout: integrations/hermes-agent/runtime
           persist-credentials: false
-      - name: Construir a candidata e a reserva
+      - &build_images
+        name: Construir a candidata e a reserva
         shell: bash
         run: |
           set -euo pipefail
@@ -65,6 +50,22 @@ jobs:
             --label "org.opencontainers.image.source=$source_url" \
             --label "org.opencontainers.image.revision=$HERMES_RESERVE_REVISION" \
             --tag "$HERMES_PACKAGE:reserve-for-$GITHUB_SHA" "$reserve_runtime"
+
+  build:
+    if: github.event_name == 'push'
+    name: Construir e publicar as duas imagens do Hermes
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      candidate: ${{ steps.publish.outputs.candidate }}
+      reserve: ${{ steps.publish.outputs.reserve }}
+    steps:
+      - *checkout_candidate
+      - *checkout_reserve
+      - *build_images
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
@@ -95,16 +96,28 @@ jobs:
     timeout-minutes: 15
     permissions:
       packages: read
+    env:
+      HERMES_CANDIDATE: ${{ needs.build.outputs.candidate }}
+      HERMES_RESERVE: ${{ needs.build.outputs.reserve }}
     steps:
+      - name: Verificar que o pacote exige autenticação
+        shell: bash
+        run: |
+          set -euo pipefail
+          if result="$(docker buildx imagetools inspect "$HERMES_CANDIDATE" 2>&1)"; then
+            echo "::error::O pacote Hermes permite acesso anônimo."
+            exit 1
+          fi
+          if ! grep -Eiq 'denied|unauthorized|forbidden|authentication required' <<< "$result"; then
+            printf '%s\n' "$result" >&2
+            exit 1
+          fi
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Baixar e registrar as imagens
-        env:
-          HERMES_CANDIDATE: ${{ needs.build.outputs.candidate }}
-          HERMES_RESERVE: ${{ needs.build.outputs.reserve }}
         shell: bash
         run: |
           set -euo pipefail

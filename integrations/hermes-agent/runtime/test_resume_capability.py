@@ -1,9 +1,11 @@
 import json
+import secrets
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
+from aiohttp import ClientSession, ClientTimeout
 from aiohttp.test_utils import make_mocked_request
 
 import gateway.resume_capability as resume
@@ -114,3 +116,30 @@ class ResumeCapabilityTest(unittest.IsolatedAsyncioTestCase):
             FakeAdapter(FakeStore(), {"contractVersion": 1, "resumeId": "unknown",
                                       "idempotencyKey": "decide", "contextReceipt": {}}), post())
         self.assertEqual(response.status, 400)
+
+
+class ResumeRoutesTest(unittest.IsolatedAsyncioTestCase):
+    async def test_runtime_exposes_both_resume_routes(self):
+        from gateway.config import PlatformConfig
+        from gateway.platforms.api_server import APIServerAdapter
+
+        key = secrets.token_hex(32)
+        port = 18642
+        home = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(mock.patch.dict("os.environ", {"HERMES_HOME": home}))
+        adapter = APIServerAdapter(PlatformConfig(extra={
+            "host": "127.0.0.1", "port": port, "key": key,
+        }))
+        self.addAsyncCleanup(adapter.disconnect)
+        self.assertTrue(await adapter.connect())
+        base = f"http://127.0.0.1:{port}/api/internal/v1/sessions/probe"
+        async with ClientSession(timeout=ClientTimeout(total=5)) as session:
+            for route in ("context-sync", "resume-decide"):
+                with self.subTest(route=route):
+                    async with session.post(f"{base}/{route}", json={}) as response:
+                        self.assertEqual(response.status, 401)
+                    async with session.post(
+                        f"{base}/{route}", json={},
+                        headers={"Authorization": f"Bearer {key}"},
+                    ) as response:
+                        self.assertEqual(response.status, 400)
