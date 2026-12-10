@@ -14,11 +14,8 @@ public final class MongoHumanHandoffNotificationGateway implements HumanHandoffN
 
     @Override
     public boolean notifyIfAbsent(HumanHandoffNotification notification) {
-        if (repository.findById(notification.notificationId()).isPresent()) {
-            return false;
-        }
         try {
-            repository.save(toDocument(notification));
+            repository.insert(toDocument(notification));
             return true;
         } catch (DuplicateKeyException duplicate) {
             return false;
