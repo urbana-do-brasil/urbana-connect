@@ -30,10 +30,14 @@ if ! command -v envsubst >/dev/null 2>&1; then
 fi
 
 umask 077
-envsubst '${HERMES_POC_API_TOKEN}' < "$template" > "$output"
-chmod 0444 "$output"
+rendered=$(mktemp "${output}.XXXXXX")
+trap 'rm -f "$rendered"' EXIT
+envsubst '${HERMES_POC_API_TOKEN}' < "$template" > "$rendered"
 
-if grep -Fq '${HERMES_POC_API_TOKEN}' "$output"; then
+if grep -Fq '${HERMES_POC_API_TOKEN}' "$rendered"; then
     echo "Nginx POC template was not fully rendered" >&2
     exit 1
 fi
+
+chmod 0444 "$rendered"
+mv -f "$rendered" "$output"
