@@ -41,13 +41,14 @@ class MongoReceptionBoundaryGatewayTest {
         HumanHandoffNotification notification = HumanHandoffNotification.create("handoff-key-1",
                 "conversation-1", "turn-1", "cliente pediu uma pessoa", "DECOR_PINTURA",
                 "ICP", "NOT_STARTED", List.of("OCCUPATION"), List.of("PRONOUN_PREFERENCE"), NOW);
-        when(repository.findById(notification.notificationId())).thenReturn(Optional.empty());
-        when(repository.save(any(HumanHandoffNotificationDocument.class)))
+        when(repository.insert(any(HumanHandoffNotificationDocument.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0))
                 .thenThrow(new DuplicateKeyException("duplicate"));
         MongoHumanHandoffNotificationGateway gateway = new MongoHumanHandoffNotificationGateway(repository);
 
+        assertThat(gateway.notifyIfAbsent(notification)).isTrue();
         assertThat(gateway.notifyIfAbsent(notification)).isFalse();
-        verify(repository).save(any(HumanHandoffNotificationDocument.class));
+        verify(repository, times(2)).insert(any(HumanHandoffNotificationDocument.class));
     }
 
     private static IcpObservationEventDocument document(IcpObservationEvent event) {
