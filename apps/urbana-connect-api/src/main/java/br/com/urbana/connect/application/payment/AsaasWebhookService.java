@@ -17,6 +17,7 @@ import br.com.urbana.connect.domain.payment.port.out.BriefingReleaseNoticeGatewa
 import br.com.urbana.connect.domain.payment.port.out.JointChargeGateway;
 import br.com.urbana.connect.domain.payment.port.out.PaymentChargeGateway;
 import br.com.urbana.connect.domain.payment.port.out.PaymentEventGateway;
+import br.com.urbana.connect.domain.reception.model.ContractingOrder;
 import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 import br.com.urbana.connect.domain.reception.port.out.ContractingOrderGateway;
@@ -404,13 +405,24 @@ public class AsaasWebhookService {
     }
 
     private Result release(PaymentCharge charge, String providerStatus, Instant now) {
-        if (orders != null && orders.findByConversationId(charge.conversationId())
-                .filter(order -> order.items().size() != 1 || order.items().stream().noneMatch(item ->
+        if (orders != null) {
+            ContractingOrder order = orderOwningUnit(charge.contractingUnitId(), charge.conversationId());
+            boolean matches = order != null && order.items().size() == 1
+                    && order.items().stream().anyMatch(item ->
                         item.accepted() && item.contractingUnitId().equals(charge.contractingUnitId())
-                                && item.termsPresentationId().equals(charge.termsPresentationId())))
-                .isPresent()) {
-            charges.save(charge.markReview("ORDER_SCOPE_CHANGED", providerStatus, now));
-            return Result.REVIEW_REQUIRED;
+                                && item.termsPresentationId().equals(charge.termsPresentationId()));
+            if (order != null && !matches) {
+                charges.save(charge.markReview("ORDER_SCOPE_CHANGED", providerStatus, now));
+                return Result.REVIEW_REQUIRED;
+            }
+            if (order == null && orders.findByConversationId(charge.conversationId())
+                    .filter(found -> found.items().size() != 1 || found.items().stream().noneMatch(item ->
+                            item.accepted() && item.contractingUnitId().equals(charge.contractingUnitId())
+                                    && item.termsPresentationId().equals(charge.termsPresentationId())))
+                    .isPresent()) {
+                charges.save(charge.markReview("ORDER_SCOPE_CHANGED", providerStatus, now));
+                return Result.REVIEW_REQUIRED;
+            }
         }
         if (!charges.markReleased(charge.id(), providerStatus, now)) {
             return charges.findById(charge.id())
@@ -478,15 +490,18 @@ public class AsaasWebhookService {
     }
 
     private Result releaseJoint(JointCharge charge, BigDecimal amount, String status, Instant now) {
-        if (orders != null && orders.findByConversationId(charge.conversationId())
-                .filter(order -> order.items().size() != charge.items().size()
-                        || order.items().stream().anyMatch(item -> !item.accepted()
-                                || charge.itemByContractingUnitId(item.contractingUnitId())
-                                .filter(paid -> paid.termsPresentationId().equals(item.termsPresentationId()))
-                                .isEmpty()))
-                .isPresent()) {
-            jointCharges.save(charge.markReview("ORDER_SCOPE_CHANGED", status, now));
-            return Result.REVIEW_REQUIRED;
+        if (orders != null) {
+            ContractingOrder order = orderOwningJoint(charge);
+            if (order != null && !jointMatchesOrder(charge, order)) {
+                jointCharges.save(charge.markReview("ORDER_SCOPE_CHANGED", status, now));
+                return Result.REVIEW_REQUIRED;
+            }
+            if (order == null && orders.findByConversationId(charge.conversationId())
+                    .filter(found -> !jointMatchesOrder(charge, found))
+                    .isPresent()) {
+                jointCharges.save(charge.markReview("ORDER_SCOPE_CHANGED", status, now));
+                return Result.REVIEW_REQUIRED;
+            }
         }
         if (!jointCharges.markReleased(charge.id(), status, now)) {
             return jointCharges.findById(charge.id())
@@ -496,6 +511,40 @@ public class AsaasWebhookService {
 
         reconcileReleasedJoint(charge, now);
         return Result.RELEASED;
+    }
+
+    private ContractingOrder orderOwningUnit(String contractingUnitId, String conversationId) {
+        Optional<ContractingOrder> found = orders.findByContractingUnitId(contractingUnitId);
+        if (found.isPresent()) {
+            return found.orElseThrow();
+        }
+        return orders.findByConversationId(conversationId)
+                .filter(order -> order.items().stream().anyMatch(item ->
+                        item.contractingUnitId().equals(contractingUnitId)))
+                .orElse(null);
+    }
+
+    private ContractingOrder orderOwningJoint(JointCharge charge) {
+        for (JointChargeItem item : charge.items()) {
+            Optional<ContractingOrder> found = orders.findByContractingUnitId(item.contractingUnitId());
+            if (found.isPresent()) {
+                return found.orElseThrow();
+            }
+        }
+        return orders.findByConversationId(charge.conversationId())
+                .filter(order -> jointMatchesOrder(charge, order)
+                        || charge.items().stream().anyMatch(item -> order.items().stream()
+                                .anyMatch(candidate -> candidate.contractingUnitId()
+                                        .equals(item.contractingUnitId()))))
+                .orElse(null);
+    }
+
+    private static boolean jointMatchesOrder(JointCharge charge, ContractingOrder order) {
+        return order.items().size() == charge.items().size()
+                && order.items().stream().noneMatch(item -> !item.accepted()
+                        || charge.itemByContractingUnitId(item.contractingUnitId())
+                            .filter(paid -> paid.termsPresentationId().equals(item.termsPresentationId()))
+                            .isEmpty());
     }
 
     private Result recordBlockedJointCapture(JointCharge charge, BigDecimal amount, String status, Instant now) {

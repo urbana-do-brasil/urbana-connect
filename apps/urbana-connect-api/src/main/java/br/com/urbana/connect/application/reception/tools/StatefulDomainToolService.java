@@ -692,13 +692,19 @@ public final class StatefulDomainToolService implements DomainToolService {
         ReceptionConversation conversation = conversation(contactId);
         String unitId = OpenOrderService.contractingUnitId(conversation.id(), sourceMessageId,
                 environment);
+        String orderIntent = optionalStringArg(args, "orderIntent");
         OpenOrderService.OrderView order = orderService().addItem(contactId,
                 service.serviceType(), service.name(), environment, sourceMessageId, unitId,
-                context.now());
+                orderIntent, context.now());
         Map<String, Object> payload = orderPayload("ITEM_ADDED", order);
-        payload.put(CUSTOMER_MESSAGE, "Adicionei o item ao pedido. Este é o resumo atualizado:\n"
-                + order.summary()
-                + "\nSe quiser mudar algo, me diga o número do item.");
+        payload.put("newPurchase", order.newPurchase());
+        payload.put(CUSTOMER_MESSAGE, order.newPurchase()
+                ? "Criei um novo pedido para esta contratação. O pedido anterior segue como estava, "
+                    + "sem alterações. Este é o novo resumo:\n" + order.summary()
+                    + "\nSe quiser mudar algo, me diga o número do item."
+                : "Adicionei o item ao pedido. Este é o resumo atualizado:\n"
+                    + order.summary()
+                    + "\nSe quiser mudar algo, me diga o número do item.");
         return payload;
     }
 

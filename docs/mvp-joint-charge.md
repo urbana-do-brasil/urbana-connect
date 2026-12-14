@@ -142,13 +142,23 @@ durante atendimento humano sem mensagem de saída.
 ## Disponibilidade conversacional e dependências
 
 O caminho conversacional multiambiente do #69 está implementado sobre o
-backend do T02. A conversa mantém **um único pedido em aberto durável** por
-conversa, com lista numerada de serviço, ambiente, preço e total. As ferramentas
-expostas ao Hermes são `get_open_order`, `add_order_item`,
-`change_order_item`, `remove_order_item` e `prepare_order_payment`; a coleta de
-perfil, termos, dados fiscais e handoff continua nas ferramentas existentes.
+backend do T02. A conversa mantém **um pedido em aberto durável por vez** e pode
+conservar compras anteriores já pagas, com lista numerada de serviço, ambiente,
+preço e total em cada pedido. As ferramentas expostas ao Hermes são
+`get_open_order`, `add_order_item`, `change_order_item`, `remove_order_item` e
+`prepare_order_payment`; a coleta de perfil, termos, dados fiscais e handoff
+continua nas ferramentas existentes.
 
 Regras implementadas:
+
+- depois de um pedido pago, um novo `add_order_item` abre um pedido próprio na
+  mesma conversa, sem alterar valores, unidades, cobranças, fichas, termos ou
+  agenda do pedido anterior; o pedido novo exige resumo, aceites, avisos e
+  cobrança próprios;
+- `add_order_item` aceita `orderIntent` opcional (`ADD_TO_OPEN_ORDER` ou
+  `NEW_CONTRACT`). Com um pedido em aberto ainda não pago, a intenção ambígua
+  deve ser esclarecida antes da chamada; `NEW_CONTRACT` não abre uma segunda
+  cobrança enquanto o pedido atual estiver em aberto;
 
 - adicionar, alterar ou remover item grava uma nova revisão do resumo e
   **invalida todos os aceites anteriores**; o histórico de revisões e a

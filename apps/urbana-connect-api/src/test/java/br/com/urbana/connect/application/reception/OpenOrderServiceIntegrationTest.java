@@ -706,6 +706,226 @@ class OpenOrderServiceIntegrationTest {
         assertThat(original.status()).isEqualTo(PaymentChargeStatus.AWAITING_PAYMENT);
     }
 
+    @Test
+    void recurringPurchaseAfterPaidSingleUnitOpensNewOrderAndPreservesThePreviousOne() {
+        service.addItem(CONTACT, "DECOR_INTERIORES", "Decor Interiores", "sala",
+                "message-sala-r1", unit("message-sala-r1", "sala"), NOW);
+        service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(1));
+        acceptPresentedItem("presentation-sala-r1", NOW.plusSeconds(2));
+        var firstPayment = service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(3)).payment();
+        assertThat(firstPayment.mode()).isEqualTo("SINGLE_UNIT");
+        assertThat(receivePixCapture("evt-first-r1", firstPayment.providerChargeId(),
+                firstPayment.chargeId(), firstPayment.amount()))
+                .isEqualTo(AsaasWebhookService.Result.RELEASED);
+        ContractingOrder firstOrder = orders.findByConversationId(CONVERSATION).orElseThrow();
+        PaymentCharge firstCharge = unitCharges.findById(firstPayment.chargeId()).orElseThrow();
+        assertThat(firstCharge.status()).isEqualTo(PaymentChargeStatus.RELEASED);
+        assertThat(conversations.findByContactId(CONTACT).orElseThrow().paymentStatus())
+                .isEqualTo(PaymentStatus.CONFIRMED);
+
+        OpenOrderService.OrderView second = service.addItem(CONTACT, "DECOR_PINTURA",
+                "Decor Pintura", "quarto", "message-quarto-r1", unit("message-quarto-r1", "quarto"),
+                NOW.plusSeconds(10));
+
+        assertThat(second.newPurchase()).isTrue();
+        assertThat(second.items()).singleElement()
+                .satisfies(item -> assertThat(item.serviceName()).isEqualTo("Decor Pintura"));
+        assertThat(second.summary()).contains("1. Decor Pintura — quarto — R$ 250,00");
+        assertThat(orders.findAllByConversationId(CONVERSATION)).hasSize(2);
+        assertThat(orders.findById(firstOrder.id()).orElseThrow()).isEqualTo(firstOrder);
+        ReceptionConversation reset = conversations.findByContactId(CONTACT).orElseThrow();
+        assertThat(reset.paymentStatus()).isEqualTo(PaymentStatus.NOT_STARTED);
+        assertThat(reset.termsStatus()).isEqualTo(TermsStatus.NOT_PRESENTED);
+        assertThat(reset.contractingUnitId()).isEqualTo(unit("message-quarto-r1", "quarto"));
+        assertThat(unitCharges.findById(firstPayment.chargeId()).orElseThrow().status())
+                .isEqualTo(PaymentChargeStatus.RELEASED);
+        assertThat(unitCharges.findById(firstPayment.chargeId()).orElseThrow().current()).isTrue();
+        assertThat(asaas.pixRequests).hasSize(1);
+        assertThat(asaas.canceledProviderIds).isEmpty();
+
+        assertThat(service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(12)))
+                .satisfies(outcome -> {
+                    assertThat(outcome.status()).isEqualTo("ACCEPTANCE_REQUIRED");
+                    assertThat(outcome.itemNumber()).isEqualTo(1);
+                });
+        acceptPresentedItem("presentation-quarto-r1", NOW.plusSeconds(13));
+        var secondPayment = service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(14)).payment();
+        assertThat(secondPayment.mode()).isEqualTo("SINGLE_UNIT");
+        assertThat(secondPayment.amount()).isEqualByComparingTo("250.00");
+        assertThat(secondPayment.providerChargeId()).isNotEqualTo(firstPayment.providerChargeId());
+        assertThat(asaas.pixRequests).hasSize(2);
+        assertThat(asaas.canceledProviderIds).isEmpty();
+        assertThat(unitCharges.findById(secondPayment.chargeId()).orElseThrow().status())
+                .isEqualTo(PaymentChargeStatus.AWAITING_PAYMENT);
+        assertThat(unitCharges.findById(firstPayment.chargeId()).orElseThrow().status())
+                .isEqualTo(PaymentChargeStatus.RELEASED);
+        assertThat(orders.findAllByConversationId(CONVERSATION)).hasSize(2);
+        assertThat(orders.findById(firstOrder.id()).orElseThrow()).isEqualTo(firstOrder);
+
+        AsaasWebhookService.Result duplicateOld = webhook.process(new AsaasWebhookEvent("evt-first-r1",
+                "PAYMENT_RECEIVED", new AsaasWebhookEvent.Payment(firstPayment.providerChargeId(),
+                "cus_test", firstPayment.amount(), "PIX", "RECEIVED", firstPayment.chargeId(), false)),
+                "payload-duplicate-old");
+        assertThat(duplicateOld).isEqualTo(AsaasWebhookService.Result.ALREADY_RELEASED);
+        assertThat(unitCharges.findById(secondPayment.chargeId()).orElseThrow().status())
+                .isEqualTo(PaymentChargeStatus.AWAITING_PAYMENT);
+        assertThat(asaas.pixRequests).hasSize(2);
+
+        assertThat(receivePixCapture("evt-second-r1", secondPayment.providerChargeId(),
+                secondPayment.chargeId(), secondPayment.amount()))
+                .isEqualTo(AsaasWebhookService.Result.RELEASED);
+        assertThat(unitCharges.findById(firstPayment.chargeId()).orElseThrow().status())
+                .isEqualTo(PaymentChargeStatus.RELEASED);
+        assertThat(unitCharges.findById(secondPayment.chargeId()).orElseThrow().status())
+                .isEqualTo(PaymentChargeStatus.RELEASED);
+        assertThat(conversations.findByContactId(CONTACT).orElseThrow().paymentStatus())
+                .isEqualTo(PaymentStatus.CONFIRMED);
+        assertThat(orders.findById(firstOrder.id()).orElseThrow()).isEqualTo(firstOrder);
+        assertThat(asaas.canceledProviderIds).isEmpty();
+    }
+
+    @Test
+    void recurringPurchaseAfterPaidJointOrderCreatesItsOwnJointChargeWithoutTouchingTheFirst() {
+        acceptTwoItems();
+        var firstPayment = service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(6)).payment();
+        assertThat(firstPayment.mode()).isEqualTo("JOINT");
+        assertThat(receivePixCapture("evt-first-joint", firstPayment.providerChargeId(),
+                firstPayment.chargeId(), firstPayment.amount()))
+                .isEqualTo(AsaasWebhookService.Result.RELEASED);
+        JointCharge firstJoint = jointCharges.findById(firstPayment.chargeId()).orElseThrow();
+        ContractingOrder firstOrder = orders.findByConversationId(CONVERSATION).orElseThrow();
+        assertThat(firstJoint.status()).isEqualTo(JointChargeStatus.RELEASED);
+
+        OpenOrderService.OrderView newOrder = service.addItem(CONTACT, "DECOR_INTERIORES",
+                "Decor Interiores", "varanda", "message-varanda-r2",
+                unit("message-varanda-r2", "varanda"), NOW.plusSeconds(10));
+        assertThat(newOrder.newPurchase()).isTrue();
+        OpenOrderService.OrderView secondItem = service.addItem(CONTACT, "DECOR_REFORMA",
+                "Decor Reforma", "cozinha", "message-cozinha-r2",
+                unit("message-cozinha-r2", "cozinha"), NOW.plusSeconds(11));
+        assertThat(secondItem.newPurchase()).isFalse();
+        assertThat(secondItem.items()).hasSize(2);
+        assertThat(orders.findAllByConversationId(CONVERSATION)).hasSize(2);
+        assertThat(orders.findById(firstOrder.id()).orElseThrow()).isEqualTo(firstOrder);
+        assertThat(jointCharges.findById(firstJoint.id()).orElseThrow().status())
+                .isEqualTo(JointChargeStatus.RELEASED);
+        assertThat(asaas.pixRequests).hasSize(1);
+        assertThat(asaas.canceledProviderIds).isEmpty();
+
+        assertThat(service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(12)).itemNumber())
+                .isEqualTo(1);
+        acceptPresentedItem("presentation-varanda-r2", "varanda", NOW.plusSeconds(13));
+        assertThat(service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(14)).itemNumber())
+                .isEqualTo(2);
+        acceptPresentedItem("presentation-cozinha-r2", "cozinha", NOW.plusSeconds(15));
+        var secondPayment = service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(16)).payment();
+
+        assertThat(secondPayment.mode()).isEqualTo("JOINT");
+        assertThat(secondPayment.amount()).isEqualByComparingTo("850.00");
+        assertThat(secondPayment.providerChargeId()).isNotEqualTo(firstPayment.providerChargeId());
+        assertThat(asaas.pixRequests).hasSize(2);
+        assertThat(asaas.canceledProviderIds).isEmpty();
+        assertThat(jointCharges.findById(firstJoint.id()).orElseThrow().status())
+                .isEqualTo(JointChargeStatus.RELEASED);
+        assertThat(jointCharges.findById(secondPayment.chargeId()).orElseThrow().status())
+                .isEqualTo(JointChargeStatus.AWAITING_PAYMENT);
+        assertThat(jointCharges.findCurrentByContactId(CONTACT).orElseThrow().id())
+                .isEqualTo(secondPayment.chargeId());
+
+        assertThat(webhook.process(new AsaasWebhookEvent("evt-first-joint", "PAYMENT_RECEIVED",
+                new AsaasWebhookEvent.Payment(firstPayment.providerChargeId(), "cus_test",
+                        firstPayment.amount(), "PIX", "RECEIVED", firstPayment.chargeId(), false)),
+                "payload-duplicate-joint"))
+                .isEqualTo(AsaasWebhookService.Result.ALREADY_RELEASED);
+        assertThat(asaas.pixRequests).hasSize(2);
+        assertThat(jointCharges.findById(secondPayment.chargeId()).orElseThrow().status())
+                .isEqualTo(JointChargeStatus.AWAITING_PAYMENT);
+
+        assertThat(receivePixCapture("evt-second-joint", secondPayment.providerChargeId(),
+                secondPayment.chargeId(), secondPayment.amount()))
+                .isEqualTo(AsaasWebhookService.Result.RELEASED);
+        assertThat(jointCharges.findById(firstJoint.id()).orElseThrow().status())
+                .isEqualTo(JointChargeStatus.RELEASED);
+        assertThat(jointCharges.findById(secondPayment.chargeId()).orElseThrow().status())
+                .isEqualTo(JointChargeStatus.RELEASED);
+        assertThat(orders.findById(firstOrder.id()).orElseThrow()).isEqualTo(firstOrder);
+        assertThat(asaas.canceledProviderIds).isEmpty();
+    }
+
+    @Test
+    void pendingOrderRepeatedPaymentDoesNotDuplicateChargeAndSeparateContractAsksForClarification() {
+        service.addItem(CONTACT, "DECOR_INTERIORES", "Decor Interiores", "sala",
+                "message-sala-pending", unit("message-sala-pending", "sala"), NOW);
+        service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(1));
+        acceptPresentedItem("presentation-sala-pending", NOW.plusSeconds(2));
+        var first = service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(3)).payment();
+        var repeated = service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(4)).payment();
+
+        assertThat(repeated.providerChargeId()).isEqualTo(first.providerChargeId());
+        assertThat(asaas.pixRequests).hasSize(1);
+
+        assertThatThrownBy(() -> service.addItem(CONTACT, "DECOR_PINTURA", "Decor Pintura",
+                "quarto", "message-quarto-pending", unit("message-quarto-pending", "quarto"),
+                "NEW_CONTRACT", NOW.plusSeconds(5)))
+                .isInstanceOf(OrderToolException.class)
+                .satisfies(error -> {
+                    OrderToolException rejection = (OrderToolException) error;
+                    assertThat(rejection.code()).isEqualTo("OPEN_ORDER_EXISTS");
+                    assertThat(rejection.customerMessage()).contains("pedido em aberto",
+                            "não gerar outra cobrança");
+                });
+        assertThat(orders.findAllByConversationId(CONVERSATION)).hasSize(1);
+        assertThat(orders.findByConversationId(CONVERSATION).orElseThrow().items()).hasSize(1);
+        assertThat(asaas.pixRequests).hasSize(1);
+        assertThat(asaas.canceledProviderIds).isEmpty();
+    }
+
+    @Test
+    void paidOrderExplainsWhyItCannotChangeAndDoesNotCreateAnotherCharge() {
+        service.addItem(CONTACT, "DECOR_INTERIORES", "Decor Interiores", "sala",
+                "message-sala-paid", unit("message-sala-paid", "sala"), NOW);
+        service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(1));
+        acceptPresentedItem("presentation-sala-paid", NOW.plusSeconds(2));
+        var payment = service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(3)).payment();
+        assertThat(receivePixCapture("evt-paid-guard", payment.providerChargeId(),
+                payment.chargeId(), payment.amount()))
+                .isEqualTo(AsaasWebhookService.Result.RELEASED);
+
+        java.util.List<OrderToolException> rejections = java.util.List.of(
+                rejection(() -> service.changeItem(CONTACT, 1, null, null, "varanda",
+                        "message-varanda-paid", unit("message-varanda-paid", "varanda"),
+                        NOW.plusSeconds(4))),
+                rejection(() -> service.removeItem(CONTACT, 1, NOW.plusSeconds(5))),
+                rejection(() -> service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(6))),
+                rejection(() -> service.addItem(CONTACT, "DECOR_PINTURA", "Decor Pintura",
+                        "quarto", "message-quarto-paid", unit("message-quarto-paid", "quarto"),
+                        "ADD_TO_OPEN_ORDER", NOW.plusSeconds(7))));
+
+        assertThat(rejections).allSatisfy(error -> {
+            assertThat(error.code()).isEqualTo("ORDER_ALREADY_PAID");
+            assertThat(error.customerMessage()).containsAnyOf("já foi pago", "já foi confirmado")
+                    .contains("contratar outro ambiente")
+                    .doesNotContainIgnoringCase("pague novamente");
+        });
+        assertThat(orders.findAllByConversationId(CONVERSATION)).hasSize(1);
+        assertThat(orders.findByConversationId(CONVERSATION).orElseThrow().items()).hasSize(1);
+        assertThat(asaas.pixRequests).hasSize(1);
+        assertThat(asaas.canceledProviderIds).isEmpty();
+    }
+
+    private static OrderToolException rejection(org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {
+        Throwable thrown = org.assertj.core.api.Assertions.catchThrowable(call);
+        assertThat(thrown).isInstanceOf(OrderToolException.class);
+        return (OrderToolException) thrown;
+    }
+
+    private AsaasWebhookService.Result receivePixCapture(String eventId, String providerId,
+                                                         String reference, BigDecimal amount) {
+        return webhook.process(new AsaasWebhookEvent(eventId, "PAYMENT_RECEIVED",
+                new AsaasWebhookEvent.Payment(providerId, "cus_test", amount, "PIX", "RECEIVED",
+                        reference, false)), "payload-" + eventId);
+    }
+
     private static ToolExecutionContext context(String sourceMessageId) {
         return new ToolExecutionContext(new ActiveTurnLease("session-1", "turn-1", CONTACT,
                 sourceMessageId, ActiveTurnLeaseStatus.RUNNING, NOW, NOW.plusSeconds(30), null, 0,
@@ -806,13 +1026,29 @@ class OpenOrderServiceIntegrationTest {
         @Override
         public Optional<ContractingOrder> findByConversationId(String conversationId) {
             return byId.values().stream()
-                    .filter(order -> order.conversationId().equals(conversationId)).findFirst();
+                    .filter(order -> order.conversationId().equals(conversationId))
+                    .reduce((first, last) -> last);
         }
 
         @Override
         public Optional<ContractingOrder> findByContactId(String contactId) {
             return byId.values().stream()
-                    .filter(order -> order.contactId().equals(contactId)).findFirst();
+                    .filter(order -> order.contactId().equals(contactId))
+                    .reduce((first, last) -> last);
+        }
+
+        @Override
+        public List<ContractingOrder> findAllByConversationId(String conversationId) {
+            return byId.values().stream()
+                    .filter(order -> order.conversationId().equals(conversationId)).toList();
+        }
+
+        @Override
+        public Optional<ContractingOrder> findByContractingUnitId(String contractingUnitId) {
+            return byId.values().stream()
+                    .filter(order -> order.items().stream()
+                            .anyMatch(item -> item.contractingUnitId().equals(contractingUnitId)))
+                    .findFirst();
         }
 
         @Override
@@ -1011,7 +1247,7 @@ class OpenOrderServiceIntegrationTest {
         public Optional<JointCharge> findCurrentByContactId(String contactId) {
             return byId.values().stream()
                     .filter(charge -> charge.current() && charge.contactId().equals(contactId))
-                    .findFirst();
+                    .reduce((first, last) -> last);
         }
 
         @Override
@@ -1030,8 +1266,12 @@ class OpenOrderServiceIntegrationTest {
 
         @Override
         public List<JointCharge> findByContactId(String contactId) {
-            return byId.values().stream()
-                    .filter(charge -> charge.contactId().equals(contactId)).toList();
+            List<JointCharge> result = new ArrayList<>();
+            byId.values().stream()
+                    .filter(charge -> charge.contactId().equals(contactId))
+                    .forEach(result::add);
+            java.util.Collections.reverse(result);
+            return result;
         }
 
         @Override

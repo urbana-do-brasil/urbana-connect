@@ -2,15 +2,22 @@ package br.com.urbana.connect.domain.reception.port.out;
 
 import br.com.urbana.connect.domain.reception.model.ContractingOrder;
 
+import java.util.List;
 import java.util.Optional;
 
-/** Durable open order owned by one conversation. */
+/** Durable orders owned by one conversation; the latest one is the current order. */
 public interface ContractingOrderGateway {
     Optional<ContractingOrder> findById(String id);
 
     Optional<ContractingOrder> findByConversationId(String conversationId);
 
     Optional<ContractingOrder> findByContactId(String contactId);
+
+    /** Every purchase of the conversation, oldest first, including paid orders. */
+    List<ContractingOrder> findAllByConversationId(String conversationId);
+
+    /** Resolves the order that owns an item, including orders already paid. */
+    Optional<ContractingOrder> findByContractingUnitId(String contractingUnitId);
 
     ContractingOrder save(ContractingOrder order);
 

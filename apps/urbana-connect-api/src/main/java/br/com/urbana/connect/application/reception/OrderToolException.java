@@ -69,6 +69,24 @@ public final class OrderToolException extends IllegalArgumentException {
                 "Para continuar, você prefere pagar via PIX ou cartão de crédito?");
     }
 
+    public static OrderToolException orderAlreadyPaidChangeUnavailable() {
+        return new OrderToolException("ORDER_ALREADY_PAID", "ASK_FOR_NEW_PURCHASE", List.of(),
+                "Este pedido já foi pago e não pode ser alterado. Se quiser contratar outro ambiente, "
+                        + "diga qual serviço e ambiente para abrir uma nova contratação.");
+    }
+
+    public static OrderToolException orderAlreadyPaid() {
+        return new OrderToolException("ORDER_ALREADY_PAID", "ASK_FOR_NEW_PURCHASE", List.of(),
+                "O pagamento deste pedido já foi confirmado e o briefing está liberado. "
+                        + "Se quiser contratar outro ambiente, diga qual serviço e ambiente para abrir uma nova contratação.");
+    }
+
+    public static OrderToolException openOrderExists() {
+        return new OrderToolException("OPEN_ORDER_EXISTS", "ASK_FOR_CLARIFICATION", List.of(),
+                "Você tem um pedido em aberto. Para não gerar outra cobrança, posso incluir este item "
+                        + "nesse pedido ou você pode concluir o pedido atual antes de abrir outro.");
+    }
+
     private static String require(String value, String fallback) {
         return value == null || value.isBlank() ? fallback : value;
     }

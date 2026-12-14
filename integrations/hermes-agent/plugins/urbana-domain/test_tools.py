@@ -102,6 +102,9 @@ class PluginToolsTest(unittest.TestCase):
         pay = next(item["schema"] for item in registered if item["name"] == "prepare_order_payment")
 
         self.assertEqual(add["parameters"]["required"], ["serviceType", "environment"])
+        self.assertEqual(add["parameters"]["properties"]["orderIntent"]["enum"],
+                         ["ADD_TO_OPEN_ORDER", "NEW_CONTRACT"])
+        self.assertIn("ambígua", add["description"].lower())
         self.assertEqual(change["parameters"]["required"], ["itemNumber"])
         self.assertEqual(remove["parameters"]["required"], ["itemNumber"])
         self.assertEqual(pay["parameters"]["properties"]["method"]["enum"], ["PIX", "CARD"])
@@ -129,6 +132,33 @@ class PluginToolsTest(unittest.TestCase):
                                {"task_id": "session-1"}, None)
 
         self.assertFalse(json.loads(result)["ok"])
+
+    def test_add_order_item_forwards_valid_order_intent_and_rejects_unknown_value(self):
+        requests = []
+
+        def opener(req, timeout):
+            requests.append(json.loads(req.data.decode("utf-8")))
+            return FakeResponse({"ok": True, "result": {"status": "ITEM_ADDED", "newPurchase": True}})
+
+        result = dispatch_tool("add_order_item", {
+            "serviceType": "Decor Pintura",
+            "environment": "quarto",
+            "orderIntent": "NEW_CONTRACT",
+        }, {"task_id": "session-1"}, PluginClient("http://internal", "token", opener))
+
+        self.assertEqual(json.loads(result)["ok"], True)
+        self.assertEqual(requests[0]["arguments"], {
+            "serviceType": "Decor Pintura",
+            "environment": "quarto",
+            "orderIntent": "NEW_CONTRACT",
+        })
+
+        invalid = dispatch_tool("add_order_item", {
+            "serviceType": "Decor Pintura",
+            "environment": "quarto",
+            "orderIntent": "OTHER",
+        }, {"task_id": "session-1"}, None)
+        self.assertFalse(json.loads(invalid)["ok"])
 
     def test_fiscal_schema_opens_private_form_without_model_fields(self):
         registered = []

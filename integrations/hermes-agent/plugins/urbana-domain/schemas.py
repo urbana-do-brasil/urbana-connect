@@ -111,11 +111,17 @@ class GetOpenOrderInput:
 class AddOrderItemInput:
     service_type: str
     environment: str
+    order_intent: str | None = None
 
     @classmethod
     def from_payload(cls, payload: Mapping[str, Any]) -> "AddOrderItemInput":
         _reject_identifiers(payload)
-        return cls(_string(payload, "serviceType"), _string(payload, "environment"))
+        intent = _optional_string(payload, "orderIntent")
+        if intent is not None:
+            intent = intent.upper()
+            if intent not in {"ADD_TO_OPEN_ORDER", "NEW_CONTRACT"}:
+                raise ValueError("orderIntent must be ADD_TO_OPEN_ORDER or NEW_CONTRACT")
+        return cls(_string(payload, "serviceType"), _string(payload, "environment"), intent)
 
 
 @dataclass(frozen=True)

@@ -7,6 +7,7 @@ import br.com.urbana.connect.application.reception.TermsAcceptanceUseCase;
 import br.com.urbana.connect.domain.payment.model.AsaasHostedCheckout;
 import br.com.urbana.connect.domain.payment.model.AsaasPixCharge;
 import br.com.urbana.connect.domain.payment.model.HostedCardCheckoutRequest;
+import br.com.urbana.connect.domain.payment.model.JointCharge;
 import br.com.urbana.connect.domain.payment.model.PaymentCharge;
 import br.com.urbana.connect.domain.payment.model.PaymentChargeStatus;
 import br.com.urbana.connect.domain.payment.model.PaymentMethod;
@@ -36,8 +37,11 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Base64;
 import java.util.HexFormat;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -152,14 +156,16 @@ public class PixCheckoutService {
         var unitHistory = charges.findByConversationId(conversation.id());
         CheckoutReconciliation.requireResolved(unitHistory, jointCharges == null
                 ? List.of() : jointCharges.findByContactId(conversation.contactId()));
+        Set<String> orderUnits = orderUnitIds(conversation);
         if (unitHistory.stream().anyMatch(charge -> charge.current()
+                && belongsToOrder(charge.contractingUnitId(), orderUnits)
                 && !charge.contractingUnitId().equals(conversation.contractingUnitId()))) {
             throw new IllegalStateException("another unit already has a charge for this order");
         }
         if (fiscalData != null) {
             fiscalData.requireReady(conversation);
         }
-        if (jointCharges != null && jointCharges.findCurrentByContactId(conversation.contactId()).isPresent()) {
+        if (jointCharges != null && currentJointForOrder(conversation, orderUnits) != null) {
             throw new IllegalStateException("a joint charge already exists for this contact");
         }
 
@@ -241,6 +247,44 @@ public class PixCheckoutService {
         } catch (IllegalStateException stale) {
             LOGGER.debug("unit_checkout_projection_already_changed charge={}", chargeId);
         }
+    }
+
+    /** Null means the order gateway is not wired in a legacy/unit-test setup. */
+    private Set<String> orderUnitIds(ReceptionConversation conversation) {
+        if (orders == null) {
+            return null;
+        }
+        return orders.findByConversationId(conversation.id())
+                .map(order -> {
+                    Set<String> units = new LinkedHashSet<>();
+                    order.items().forEach(item -> units.add(item.contractingUnitId()));
+                    return units;
+                })
+                .orElse(Set.of());
+    }
+
+    private static boolean belongsToOrder(String unitId, Set<String> orderUnits) {
+        return orderUnits == null || orderUnits.contains(unitId);
+    }
+
+    private static boolean overlaps(JointCharge charge, Set<String> orderUnits) {
+        return charge.items().stream().anyMatch(item -> orderUnits == null
+                || orderUnits.contains(item.contractingUnitId()));
+    }
+
+    private JointCharge currentJointForOrder(ReceptionConversation conversation, Set<String> orderUnits) {
+        Optional<JointCharge> newest = jointCharges.findCurrentByContactId(conversation.contactId())
+                .filter(charge -> orderUnits == null || overlaps(charge, orderUnits));
+        if (newest.isPresent()) {
+            return newest.orElseThrow();
+        }
+        if (orderUnits == null) {
+            return null;
+        }
+        return jointCharges.findByContactId(conversation.contactId()).stream()
+                .filter(JointCharge::current)
+                .filter(charge -> overlaps(charge, orderUnits))
+                .findFirst().orElse(null);
     }
 
     private void requireCurrentOrder(ReceptionConversation conversation, CurrentTerms terms, BigDecimal amount) {

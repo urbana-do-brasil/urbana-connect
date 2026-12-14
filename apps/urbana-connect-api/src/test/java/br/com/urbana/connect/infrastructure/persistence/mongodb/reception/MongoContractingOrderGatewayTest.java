@@ -59,7 +59,8 @@ class MongoContractingOrderGatewayTest {
         document.setVersion(0);
         document.setCreatedAt(NOW);
         document.setUpdatedAt(NOW);
-        when(repository.findByConversationId("conversation-1")).thenReturn(Optional.of(document));
+        when(repository.findFirstByConversationIdOrderByCreatedAtDescIdDesc("conversation-1"))
+                .thenReturn(Optional.of(document));
 
         ContractingOrder order = new MongoContractingOrderGateway(repository, null)
                 .findByConversationId("conversation-1").orElseThrow();

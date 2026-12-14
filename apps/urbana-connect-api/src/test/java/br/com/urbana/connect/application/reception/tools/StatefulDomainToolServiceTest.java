@@ -1357,6 +1357,40 @@ class StatefulDomainToolServiceTest {
     }
 
     @Test
+    void passesOrderIntentAndAnnouncesANewPurchaseWithoutChangingThePreviousOrder() {
+        MemoryConversation conversations = new MemoryConversation();
+        MemoryTranscript transcript = new MemoryTranscript();
+        conversations.value = ReceptionConversation.start("conversation-1", "contact-1", NOW);
+        transcript.messages.put("message-new-purchase",
+                message("message-new-purchase", "Quero contratar Decor Pintura para o quarto."));
+        OpenOrderService orders = mock(OpenOrderService.class);
+        OpenOrderService.OrderView newOrder = new OpenOrderService.OrderView(
+                List.of(new OpenOrderService.OrderView.Item(1, "item-new", "DECOR_PINTURA",
+                        "Decor Pintura", "quarto", new BigDecimal("250.00"), false, null, null)),
+                new BigDecimal("250.00"), "1. Decor Pintura — quarto — R$ 250,00", false, 1, 1L,
+                List.of(), true);
+        when(orders.addItem(eq("contact-1"), eq("DECOR_PINTURA"), eq("Decor Pintura"), eq("quarto"),
+                eq("message-new-purchase"), any(String.class), eq("NEW_CONTRACT"), any(Instant.class)))
+                .thenReturn(newOrder);
+        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+                conversations, new MemoryFacts(), transcript);
+        tools.setOpenOrderService(orders);
+
+        Map<String, Object> result = tools.execute(DomainToolName.ADD_ORDER_ITEM, "contact-1",
+                Map.of("serviceType", "Decor Pintura", "environment", "quarto",
+                        "orderIntent", "NEW_CONTRACT"), context("message-new-purchase"));
+
+        assertThat(result).containsEntry("status", "ITEM_ADDED")
+                .containsEntry("newPurchase", true);
+        assertThat((String) result.get("customerMessage"))
+                .contains("novo pedido", "pedido anterior segue como estava");
+        assertThat(result.get("summary").toString()).contains("Decor Pintura — quarto — R$ 250,00");
+        verify(orders).addItem(eq("contact-1"), eq("DECOR_PINTURA"), eq("Decor Pintura"),
+                eq("quarto"), eq("message-new-purchase"), any(String.class), eq("NEW_CONTRACT"),
+                any(Instant.class));
+    }
+
+    @Test
     void requiresAnItemNumberAndAnExplicitChangeToChangeAnOrderItem() {
         MemoryConversation conversations = new MemoryConversation();
         conversations.value = ReceptionConversation.start("conversation-1", "contact-1", NOW);

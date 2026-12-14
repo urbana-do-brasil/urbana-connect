@@ -30,12 +30,27 @@ public class MongoContractingOrderGateway implements ContractingOrderGateway {
 
     @Override
     public Optional<ContractingOrder> findByConversationId(String conversationId) {
-        return repository.findByConversationId(conversationId).map(this::toDomain);
+        return repository.findFirstByConversationIdOrderByCreatedAtDescIdDesc(conversationId)
+                .map(this::toDomain);
     }
 
     @Override
     public Optional<ContractingOrder> findByContactId(String contactId) {
-        return repository.findByContactId(contactId).map(this::toDomain);
+        return repository.findFirstByContactIdOrderByCreatedAtDescIdDesc(contactId)
+                .map(this::toDomain);
+    }
+
+    @Override
+    public List<ContractingOrder> findAllByConversationId(String conversationId) {
+        return repository.findByConversationIdOrderByCreatedAtAscIdAsc(conversationId).stream()
+                .map(this::toDomain).toList();
+    }
+
+    @Override
+    public Optional<ContractingOrder> findByContractingUnitId(String contractingUnitId) {
+        return repository.findByContractingUnitId(contractingUnitId).stream()
+                .map(this::toDomain)
+                .reduce((first, last) -> last);
     }
 
     @Override
