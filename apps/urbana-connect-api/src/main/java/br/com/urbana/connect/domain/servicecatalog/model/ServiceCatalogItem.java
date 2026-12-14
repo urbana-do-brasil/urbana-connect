@@ -1,6 +1,7 @@
 package br.com.urbana.connect.domain.servicecatalog.model;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
@@ -30,22 +31,25 @@ public record ServiceCatalogItem(
             "2 rodadas de alterações ou ajustes");
 
     private static final List<String> COMMON_PROCESS = List.of(
-            "briefing",
+            "triagem e recomendação do serviço",
+            "resumo e aceite dos termos item a item",
+            "dados fiscais do pedido",
             "pagamento integral antecipado",
-            "validação humana do comprovante",
-            "medidas, fotos e vídeos",
-            "validação dos dados pela arquiteta",
-            "agendamento pelo link de disponibilidade da arquiteta",
-            "Google Meet",
-            "produção",
-            "7 dias úteis a partir do início da produção",
+            "liberação da ficha do ambiente (briefing) somente após a confirmação do pagamento integral",
+            "preenchimento e envio da ficha privada do ambiente com os materiais obrigatórios do serviço",
+            "vídeo é opcional no primeiro envio; a arquiteta pode pedir na revisão",
+            "revisão e validação dos materiais pela arquiteta",
+            "correção apenas dos itens devolvidos pela arquiteta, quando houver",
+            "agendamento pelo link de disponibilidade somente após a aprovação da ficha; o link não confirma reserva até a escolha no Google Agenda",
+            "reunião online pelo Google Meet",
+            "produção de 7 dias úteis a partir do início da produção",
             "pausa do prazo enquanto o cliente estiver pendente de feedback ou aprovação",
             "aprovação final explícita",
             "entrega por e-mail do Manual do Espaço em PDF e do Tour Virtual",
             "suporte de 3 meses pelo WhatsApp");
 
     private static final List<String> COMMON_RESPONSIBILITIES = List.of(
-            "Urba: triagem, termos, pagamento, briefing e orientações gerais.",
+            "Urba: triagem, termos, pagamento, ficha do ambiente (briefing) e orientações gerais.",
             "Arquiteta: validação, reunião, produção, opções, ajustes, Manual, Tour e exceções.",
             "Cliente: aceite, pagamento, briefing, medidas, fotos, vídeos, materiais, profissionais e execução.");
 
@@ -139,7 +143,7 @@ public record ServiceCatalogItem(
                         ServiceType.DECOR_FACHADA,
                         "Decor Fachada",
                         "🏡",
-                        "Fachada, muro ou parede externa; pode considerar revestimentos, portão, iluminação e paisagismo conforme decisão da arquiteta.",
+                        "Fachada, muro ou parede externa; pode considerar revestimentos, portão, iluminação e paisagismo conforme decisão da arquiteta. O valor é por ambiente contratado e não confirma automaticamente o total para parede e muro: quando os dois fizerem parte da mesma frente, a arquiteta avalia se entram como um conjunto ou se exigem contratações separadas. Exemplo: parede e muro da mesma frente podem ser avaliados juntos ou ter um segundo ambiente confirmado só depois dessa avaliação; o total só é fechado após essa definição.",
                         new BigDecimal("350.00"),
                         AreaRule.UNLIMITED_BY_CATALOG,
                         "decor-fachada"),
@@ -147,7 +151,7 @@ public record ServiceCatalogItem(
                         ServiceType.DECOR_REFORMA,
                         "Decor Reforma",
                         "🧱",
-                        "Consultoria online para reforma de ambiente interno. Atende até 20 m² por ambiente contratado; mudanças técnicas dependem de avaliação da arquiteta e cada ambiente recebe sua própria solução.",
+                        "Consultoria online para reforma de ambiente interno. Atende até 20 m² por ambiente contratado; mudanças técnicas dependem de avaliação da arquiteta e cada ambiente recebe sua própria solução. Inclui as soluções e o Manual do Espaço, mas não garante projeto executivo de marcenaria nem desenho técnico detalhado para fabricar os armários; se esse detalhamento for necessário, ele é contratado à parte com profissional habilitado.",
                         new BigDecimal("450.00"),
                         AreaRule.UP_TO_20_SQM_PER_ENVIRONMENT,
                         "decor-reforma"));
@@ -176,11 +180,33 @@ public record ServiceCatalogItem(
                 areaRule,
                 scope,
                 COMMON_DELIVERABLES,
-                COMMON_PROCESS,
+                processFor(type),
                 COMMON_RESPONSIBILITIES,
                 exclusionsFor(type),
                 "Suporte de 3 meses após a entrega pelo WhatsApp para dúvidas sobre o Manual e cores, sem visita e sem gestão de obra.",
                 true);
+    }
+
+    private static List<String> processFor(ServiceType type) {
+        List<String> values = new ArrayList<>(COMMON_PROCESS);
+        values.add(5, materialsFor(type));
+        return List.copyOf(values);
+    }
+
+    private static String materialsFor(ServiceType type) {
+        return switch (type) {
+            case DECOR_INTERIORES -> "materiais obrigatórios no primeiro envio: fotos e um desenho simples, "
+                    + "que pode ser feito à mão, com as medidas do espaço em vista superior; se quiser "
+                    + "aproveitar móveis existentes, inclua também medidas e fotos desses móveis";
+            case DECOR_PINTURA -> "materiais obrigatórios no primeiro envio: fotos e um desenho simples, "
+                    + "que pode ser feito à mão, com as medidas do espaço em vista superior";
+            case DECOR_FACHADA -> "materiais obrigatórios no primeiro envio: fotos e um desenho simples, "
+                    + "que pode ser feito à mão, com as medidas da fachada ou do muro externo em vista frontal";
+            case DECOR_REFORMA -> "materiais obrigatórios no primeiro envio: fotos e um desenho simples, "
+                    + "que pode ser feito à mão, com as medidas do espaço, as tomadas e a localização dos "
+                    + "interruptores; se quiser aproveitar móveis existentes, inclua também medidas e fotos desses móveis";
+            default -> COMMON_PROCESS.getFirst();
+        };
     }
 
     private static List<String> exclusionsFor(ServiceType type) {
@@ -188,7 +214,7 @@ public record ServiceCatalogItem(
             return List.of(
                     "A Urbana presta consultoria online e não executa a obra.",
                     "A Urbana não compra materiais nem contrata profissionais.",
-                    "Demandas estruturais, elétricas, hidráulicas, de gás, ART/RRT, projeto legal ou aprovações dependem de avaliação da arquiteta.",
+                    "Demandas estruturais, elétricas, hidráulicas, de gás, ART/RRT (responsabilidade técnica de engenharia ou arquitetura), projeto legal ou aprovações dependem de avaliação da arquiteta.",
                     "O suporte não inclui visita, gestão de obra ou garantia do resultado.");
         }
         return COMMON_EXCLUSIONS;
