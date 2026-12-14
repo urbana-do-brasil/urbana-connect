@@ -4,6 +4,7 @@ import br.com.urbana.connect.application.conversation.InboundWhatsAppMessage;
 import br.com.urbana.connect.domain.conversation.port.out.WhatsAppMessageGateway;
 import br.com.urbana.connect.domain.reception.model.AgentNextAction;
 import br.com.urbana.connect.domain.reception.model.AgentOutput;
+import br.com.urbana.connect.domain.reception.model.HandoffConfirmation;
 import br.com.urbana.connect.domain.reception.model.ReceptionMessageType;
 import br.com.urbana.connect.domain.reception.port.out.ChannelAddressGateway;
 import org.junit.jupiter.api.BeforeEach;
@@ -14,9 +15,13 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.Instant;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -102,6 +107,59 @@ class HermesWebhookMessageHandlerTest {
                 "5511777777777", "mensagem ambígua", "", "", "text", "wamid-3"), RECEIVED_AT);
 
         verify(whatsapp, never()).sendTextMessage(any(), any());
+    }
+
+    @Test
+    void sendsTheHandoffConfirmationOnceAndMarksTheSeparateDeliveryState() {
+        InboundWhatsAppMessage message = new InboundWhatsAppMessage(
+                "5511999999999", "quero falar com a arquiteta", "", "", "text", "wamid-handoff");
+        HandoffConfirmation confirmation = confirmation("handoff-a");
+        when(orchestrator.process(any())).thenReturn(
+                receipt("wamid-handoff", "correlation-handoff",
+                        ReceptionOrchestrator.TurnStatus.BLOCKED_BY_HUMAN, null),
+                receipt("wamid-handoff", "correlation-handoff",
+                        ReceptionOrchestrator.TurnStatus.DUPLICATE, null));
+        when(orchestrator.pendingHandoffConfirmation(any()))
+                .thenReturn(Optional.of(confirmation), Optional.empty());
+
+        handler.handle(message, RECEIVED_AT);
+        handler.handle(message, RECEIVED_AT);
+
+        verify(whatsapp).sendTextMessage("5511999999999", confirmation.text());
+        verify(orchestrator).markHandoffConfirmationSent(confirmation);
+        verify(orchestrator, never()).markHandoffConfirmationFailed(any(), any());
+    }
+
+    @Test
+    void aFailedHandoffConfirmationCanBeRetriedWithoutDuplicatingTheSuccessfulSend() {
+        InboundWhatsAppMessage message = new InboundWhatsAppMessage(
+                "5511999999999", "quero falar com a arquiteta", "", "", "text", "wamid-fail");
+        HandoffConfirmation confirmation = confirmation("handoff-b");
+        when(orchestrator.process(any())).thenReturn(
+                receipt("wamid-fail", "correlation-fail",
+                        ReceptionOrchestrator.TurnStatus.BLOCKED_BY_HUMAN, null),
+                receipt("wamid-fail", "correlation-fail",
+                        ReceptionOrchestrator.TurnStatus.DUPLICATE, null));
+        when(orchestrator.pendingHandoffConfirmation(anyString()))
+                .thenReturn(Optional.of(confirmation));
+        doThrow(new IllegalStateException("provider unavailable"))
+                .doNothing()
+                .when(whatsapp).sendTextMessage("5511999999999", confirmation.text());
+
+        assertThatThrownBy(() -> handler.handle(message, RECEIVED_AT))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("provider");
+        handler.handle(message, RECEIVED_AT);
+
+        verify(orchestrator).markHandoffConfirmationFailed(any(HandoffConfirmation.class), any(RuntimeException.class));
+        verify(orchestrator).markHandoffConfirmationSent(confirmation);
+    }
+
+    private static HandoffConfirmation confirmation(String handoffId) {
+        return HandoffConfirmation.pending("confirmation-" + handoffId, handoffId,
+                "conversation-1", "wa:5511999999999",
+                "Encaminhei sua conversa para a arquiteta. Ela continua o atendimento por aqui, "
+                        + "neste mesmo WhatsApp. O pedido segue como estava e nenhuma nova cobrança foi feita.",
+                RECEIVED_AT);
     }
 
     private static ReceptionOrchestrator.TurnReceipt receipt(

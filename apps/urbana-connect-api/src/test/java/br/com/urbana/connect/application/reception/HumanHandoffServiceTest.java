@@ -192,7 +192,7 @@ class HumanHandoffServiceTest {
         verify(transcript, times(2)).appendIfAbsent(messages.capture());
         assertThat(messages.getAllValues()).filteredOn(message -> message.senderType() == ReceptionMessageSender.URBA)
                 .singleElement().extracting(ReceptionMessage::text)
-                .isEqualTo("Vou encaminhar sua conversa para a arquiteta, que continuará com você por aqui.");
+                .isEqualTo(StatefulDomainToolService.HUMAN_HANDOFF_ACK);
         assertThat(messages.getAllValues()).noneMatch(message -> "Vou transferir você agora.".equals(message.text()));
         ArgumentCaptor<ReceptionTurn> saved = ArgumentCaptor.forClass(ReceptionTurn.class);
         verify(turns, times(2)).save(saved.capture());

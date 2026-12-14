@@ -51,9 +51,34 @@ public final class HermesWebhookMessageHandler {
         if (receipt.status() != ReceptionOrchestrator.TurnStatus.COMPLETED || receipt.output() == null) {
             LOGGER.info("Resposta WhatsApp não publicada: status={} eventId={} error={}",
                     receipt.status(), receipt.eventId(), receipt.error());
+            if (receipt.output() == null) {
+                deliverHandoffConfirmation(message, event.contactId());
+            }
             return;
         }
 
         whatsapp.sendTextMessage(message.phoneNumber(), receipt.output().message());
+    }
+
+    /**
+     * Sends the deterministic handoff confirmation once. The transcript record
+     * is written by the backend when the queue accepts the conversation; only
+     * a successful channel send marks this separate delivery as complete, so a
+     * provider failure can be retried without duplicating the message.
+     */
+    private void deliverHandoffConfirmation(InboundWhatsAppMessage message, String contactId) {
+        java.util.Optional<br.com.urbana.connect.domain.reception.model.HandoffConfirmation> pending =
+                orchestrator.pendingHandoffConfirmation(contactId);
+        if (pending.isEmpty()) {
+            return;
+        }
+        br.com.urbana.connect.domain.reception.model.HandoffConfirmation confirmation = pending.orElseThrow();
+        try {
+            whatsapp.sendTextMessage(message.phoneNumber(), confirmation.text());
+            orchestrator.markHandoffConfirmationSent(confirmation);
+        } catch (RuntimeException failure) {
+            orchestrator.markHandoffConfirmationFailed(confirmation, failure);
+            throw failure;
+        }
     }
 }

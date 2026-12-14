@@ -69,7 +69,11 @@ public final class StatefulDomainToolService implements DomainToolService {
     private static final List<String> FISCAL_FIELDS = List.of("personType", "name", "taxId",
             "email", "postalCode", "street", "number", "district", "city", "state");
     public static final String HUMAN_HANDOFF_ACK =
-            "Vou encaminhar sua conversa para a arquiteta, que continuará com você por aqui.";
+            "Encaminhei sua conversa para a arquiteta. Ela continua o atendimento por aqui, neste mesmo WhatsApp. "
+                    + "O pedido segue como estava e nenhuma nova cobrança foi feita.";
+    public static final String PAYMENT_PROOF_HANDOFF_ACK =
+            "Recebi o comprovante. Encaminhei sua conversa para a arquiteta, que vai conferir o pagamento "
+                    + "por aqui, neste mesmo WhatsApp. O pedido segue como estava e nenhuma nova cobrança foi feita.";
     private final CommercialPolicyService policy;
     private final ReceptionConversationGateway conversations;
     private final CustomerFactGateway facts;
