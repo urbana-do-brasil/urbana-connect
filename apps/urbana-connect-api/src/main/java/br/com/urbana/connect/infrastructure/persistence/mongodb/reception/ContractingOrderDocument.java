@@ -14,7 +14,7 @@ import java.util.List;
 public class ContractingOrderDocument {
     @Id
     private String id;
-    @Indexed(unique = true)
+    @Indexed
     private String conversationId;
     @Indexed
     private String contactId;

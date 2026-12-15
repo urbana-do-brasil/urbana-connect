@@ -37,24 +37,26 @@ public final class PrivatePixCheckout {
 
     public FiscalFormService.Receipt submit(String token, String code, FiscalDataInput input) {
         FiscalFormRequest request = forms.verify(token, code);
-        if (request.orderRevision() == null) {
+        if (!request.hasOrderScope()) {
             return forms.submit(token, code, input);
         }
+        requireCompleteOrderLink(request);
         if (request.used()) {
             throw new IllegalStateException("fiscal form link already used");
         }
         return operations.run(ExclusiveOperation.paymentKey(request.contactId()), () -> {
-            orderService().prepareFiscalCheckout(
-                    request.contactId(), request.conversationId(), request.orderRevision(), clock.instant());
+            orderService().prepareFiscalCheckout(request.contactId(), request.conversationId(),
+                    request.orderId(), request.orderRevision(), clock.instant());
             return forms.submit(token, code, input);
         });
     }
 
     public PixDetails pix(String token, String code) {
         FiscalFormRequest request = forms.verify(token, code);
-        if (request.orderRevision() == null || !request.used()) {
+        if (!request.hasOrderScope() || !request.used()) {
             throw new IllegalStateException("fiscal data must be submitted before requesting Pix");
         }
+        requireCompleteOrderLink(request);
         return operations.run(ExclusiveOperation.paymentKey(request.contactId()), () -> {
             OpenOrderService order = requireCurrentOrder(request);
             Instant now = clock.instant();
@@ -77,10 +79,19 @@ public final class PrivatePixCheckout {
         });
     }
 
+    private static void requireCompleteOrderLink(FiscalFormRequest request) {
+        if (request.orderId() == null || request.orderId().isBlank() || request.orderRevision() == null) {
+            throw new IllegalStateException("fiscal form link is ambiguous");
+        }
+    }
+
     private OpenOrderService requireCurrentOrder(FiscalFormRequest request) {
         OpenOrderService order = orderService();
         OpenOrderService.OrderView current = order.get(request.contactId());
-        if (current.revision() != request.orderRevision() || !current.allAccepted()) {
+        if (current.orderId() == null
+                || !current.orderId().equals(request.orderId())
+                || current.revision() != request.orderRevision()
+                || !current.allAccepted()) {
             throw new IllegalStateException("order changed after the checkout link was issued");
         }
         return order;

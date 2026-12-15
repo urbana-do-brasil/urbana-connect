@@ -12,11 +12,17 @@ public record FiscalFormRequest(
         Instant expiresAt,
         Instant usedAt,
         Instant createdAt,
-        Long orderRevision) {
+        Long orderRevision,
+        String orderId) {
 
     public FiscalFormRequest(String id, String tokenHash, String contactId, String conversationId,
                              Instant expiresAt, Instant usedAt, Instant createdAt) {
-        this(id, tokenHash, contactId, conversationId, expiresAt, usedAt, createdAt, null);
+        this(id, tokenHash, contactId, conversationId, expiresAt, usedAt, createdAt, null, null);
+    }
+
+    public FiscalFormRequest(String id, String tokenHash, String contactId, String conversationId,
+                             Instant expiresAt, Instant usedAt, Instant createdAt, Long orderRevision) {
+        this(id, tokenHash, contactId, conversationId, expiresAt, usedAt, createdAt, orderRevision, null);
     }
 
     public FiscalFormRequest {
@@ -36,12 +42,16 @@ public record FiscalFormRequest(
         return usedAt != null;
     }
 
+    public boolean hasOrderScope() {
+        return orderRevision != null || orderId != null;
+    }
+
     public FiscalFormRequest markUsed(Instant now) {
         if (used()) {
             return this;
         }
         return new FiscalFormRequest(id, tokenHash, contactId, conversationId, expiresAt,
-                Objects.requireNonNull(now, "now"), createdAt, orderRevision);
+                Objects.requireNonNull(now, "now"), createdAt, orderRevision, orderId);
     }
 
     private static String require(String value, String field) {

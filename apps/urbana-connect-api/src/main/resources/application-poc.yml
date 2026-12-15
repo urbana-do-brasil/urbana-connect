@@ -4,7 +4,8 @@ spring:
   data:
     mongodb:
       uri: ${MONGODB_URI:mongodb://localhost:27017/urbana-connect-poc?replicaSet=rs0&retryWrites=true&retryReads=true&w=majority}
-      auto-index-creation: true
+      # Index provisioning runs after the startup migrations in MongoIndexConfiguration.
+      auto-index-creation: false
 
 server:
   port: ${SERVER_PORT:8081}

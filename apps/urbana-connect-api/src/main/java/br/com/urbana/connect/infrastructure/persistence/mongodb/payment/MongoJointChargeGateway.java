@@ -38,7 +38,16 @@ public final class MongoJointChargeGateway implements JointChargeGateway {
 
     @Override
     public Optional<JointCharge> findCurrentByContactId(String contactId) {
-        return repository.findFirstByContactIdAndCurrentTrue(contactId).map(this::toDomain);
+        // A contact can have one released current charge from an earlier
+        // purchase and a newer current charge from a recurring purchase.
+        List<JointChargeDocument> current = repository.findByContactIdOrderByCreatedAtDesc(contactId)
+                .stream().filter(JointChargeDocument::isCurrent).toList();
+        return current.stream()
+                .filter(charge -> charge.getStatus() != JointChargeStatus.RELEASED
+                        && charge.getStatus() != JointChargeStatus.SUPERSEDED)
+                .findFirst()
+                .or(() -> current.stream().findFirst())
+                .map(this::toDomain);
     }
 
     @Override

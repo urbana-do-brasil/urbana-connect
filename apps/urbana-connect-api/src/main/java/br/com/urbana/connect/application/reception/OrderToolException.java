@@ -8,6 +8,8 @@ import java.util.List;
  * technical details never reach Hermes or the customer.
  */
 public final class OrderToolException extends IllegalArgumentException {
+    private static final String CLARIFY = "ASK_FOR_CLARIFICATION";
+
     private final String code;
     private final String nextAction;
     private final List<String> missingFields;
@@ -17,7 +19,7 @@ public final class OrderToolException extends IllegalArgumentException {
                               String customerMessage) {
         super(customerMessage);
         this.code = require(code, "ORDER_REJECTED");
-        this.nextAction = require(nextAction, "ASK_FOR_CLARIFICATION");
+        this.nextAction = require(nextAction, CLARIFY);
         this.missingFields = missingFields == null ? List.of() : List.copyOf(missingFields);
         this.customerMessage = require(customerMessage,
                 "Preciso confirmar uma informação do pedido antes de continuar.");
@@ -58,7 +60,7 @@ public final class OrderToolException extends IllegalArgumentException {
     }
 
     public static OrderToolException changeAmbiguous() {
-        return new OrderToolException("ORDER_CHANGE_AMBIGUOUS", "ASK_FOR_CLARIFICATION",
+        return new OrderToolException("ORDER_CHANGE_AMBIGUOUS", CLARIFY,
                 List.of("itemNumber", "serviceType", "environment"),
                 "O que você quer alterar nesse item: o serviço, o ambiente ou os dois?");
     }
@@ -67,6 +69,24 @@ public final class OrderToolException extends IllegalArgumentException {
         return new OrderToolException("PAYMENT_METHOD_INVALID", "ASK_FOR_PAYMENT_METHOD",
                 missing ? List.of("method") : List.of(),
                 "Para continuar, você prefere pagar via PIX ou cartão de crédito?");
+    }
+
+    public static OrderToolException orderAlreadyPaidChangeUnavailable() {
+        return new OrderToolException("ORDER_ALREADY_PAID", "ASK_FOR_NEW_PURCHASE", List.of(),
+                "Este pedido já foi pago e não pode ser alterado. Se quiser contratar outro ambiente, "
+                        + "diga qual serviço e ambiente para abrir uma nova contratação.");
+    }
+
+    public static OrderToolException orderAlreadyPaid() {
+        return new OrderToolException("ORDER_ALREADY_PAID", "ASK_FOR_NEW_PURCHASE", List.of(),
+                "O pagamento deste pedido já foi confirmado e o briefing está liberado. "
+                        + "Se quiser contratar outro ambiente, diga qual serviço e ambiente para abrir uma nova contratação.");
+    }
+
+    public static OrderToolException openOrderExists() {
+        return new OrderToolException("OPEN_ORDER_EXISTS", CLARIFY, List.of(),
+                "Você tem um pedido em aberto. Para não gerar outra cobrança, posso incluir este item "
+                        + "nesse pedido ou você pode concluir o pedido atual antes de abrir outro.");
     }
 
     private static String require(String value, String fallback) {

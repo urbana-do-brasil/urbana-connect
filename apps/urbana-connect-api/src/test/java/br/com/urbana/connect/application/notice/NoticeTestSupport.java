@@ -392,13 +392,27 @@ final class NoticeTestSupport {
         public Optional<ContractingOrder> findByConversationId(String conversationId) {
             return values.values().stream()
                     .filter(value -> value.conversationId().equals(conversationId))
-                    .findFirst();
+                    .reduce((first, last) -> last);
         }
 
         @Override
         public Optional<ContractingOrder> findByContactId(String contactId) {
             return values.values().stream()
                     .filter(value -> value.contactId().equals(contactId))
+                    .reduce((first, last) -> last);
+        }
+
+        @Override
+        public List<ContractingOrder> findAllByConversationId(String conversationId) {
+            return values.values().stream()
+                    .filter(value -> value.conversationId().equals(conversationId)).toList();
+        }
+
+        @Override
+        public Optional<ContractingOrder> findByContractingUnitId(String contractingUnitId) {
+            return values.values().stream()
+                    .filter(value -> value.items().stream()
+                            .anyMatch(item -> item.contractingUnitId().equals(contractingUnitId)))
                     .findFirst();
         }
 

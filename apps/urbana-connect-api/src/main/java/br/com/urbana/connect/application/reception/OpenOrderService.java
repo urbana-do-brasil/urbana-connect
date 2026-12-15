@@ -10,6 +10,7 @@ import br.com.urbana.connect.domain.payment.model.PaymentProviderUnavailableExce
 import br.com.urbana.connect.domain.reception.model.ContractingOrder;
 import br.com.urbana.connect.domain.reception.model.ContractingOrderItem;
 import br.com.urbana.connect.domain.reception.model.ContractingOrderRevision;
+import br.com.urbana.connect.domain.reception.model.PaymentStatus;
 import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
 import br.com.urbana.connect.domain.reception.model.TermsConsentAudit;
 import br.com.urbana.connect.domain.reception.model.TermsStatus;
@@ -40,6 +41,8 @@ import java.util.UUID;
  * the backend, and each item keeps its own acceptance evidence.
  */
 public final class OpenOrderService {
+    private static final String ORDER_PREFIX = "order-";
+
     private final CommercialPolicyService policy;
     private final ContractingOrderGateway orders;
     private final ReceptionConversationGateway conversations;
@@ -81,7 +84,7 @@ public final class OpenOrderService {
     public OrderView get(String contactId) {
         ReceptionConversation conversation = requireConversation(contactId);
         ContractingOrder order = orders.findByConversationId(conversation.id())
-                .orElseGet(() -> ContractingOrder.open("order-" + conversation.id(),
+                .orElseGet(() -> ContractingOrder.open(ORDER_PREFIX + conversation.id(),
                         conversation.id(), contactId, clock.instant()));
         return view(reconcile(order, conversation, clock.instant()));
     }
@@ -89,32 +92,87 @@ public final class OpenOrderService {
     public OrderView addItem(String contactId, String serviceType, String serviceName,
                              String environmentLabel, String environmentSourceMessageId,
                              String contractingUnitId, Instant now) {
-        return operations.run(ExclusiveOperation.paymentKey(contactId), () -> addItemLocked(contactId, serviceType, serviceName,
-                environmentLabel, environmentSourceMessageId, contractingUnitId, now));
+        return addItem(contactId, new ItemRequest(serviceType, serviceName, environmentLabel,
+                environmentSourceMessageId, contractingUnitId), null, now);
     }
 
-    private OrderView addItemLocked(String contactId, String serviceType, String serviceName,
-                                    String environmentLabel, String environmentSourceMessageId,
-                                    String contractingUnitId, Instant now) {
+    public record ItemRequest(String serviceType, String serviceName, String environmentLabel,
+                              String environmentSourceMessageId, String contractingUnitId) { }
+
+    public OrderView addItem(String contactId, ItemRequest item, String orderIntent, Instant now) {
+        return operations.run(ExclusiveOperation.paymentKey(contactId),
+                () -> addItemLocked(contactId, item, orderIntent, now));
+    }
+
+    private OrderView addItemLocked(String contactId, ItemRequest item, String orderIntent, Instant now) {
         ReceptionConversation conversation = requireConversation(contactId);
-        OrderDraft draft = requireOrderForMutation(conversation, now);
-        ContractingOrder order = draft.order();
+        Optional<ContractingOrder> existing = orders.findByConversationId(conversation.id());
+        String intent = normalizeIntent(orderIntent);
+        boolean addToOpen = "ADD_TO_OPEN_ORDER".equals(intent);
+        boolean newContract = "NEW_CONTRACT".equals(intent);
+        boolean hasItems = existing.filter(order -> !order.empty()).isPresent();
+        boolean closed = hasItems && isOrderClosed(conversation, existing.orElseThrow());
+        boolean startNew = false;
+        ContractingOrder order;
+        if (closed) {
+            if (addToOpen) {
+                throw OrderToolException.orderAlreadyPaidChangeUnavailable();
+            }
+            order = ContractingOrder.open(nextOrderId(conversation), conversation.id(), contactId, now);
+            startNew = true;
+        } else {
+            if (hasItems && newContract) {
+                throw OrderToolException.openOrderExists();
+            }
+            order = existing.orElseGet(() -> ContractingOrder.open(
+                    ORDER_PREFIX + conversation.id(), conversation.id(), contactId, now));
+        }
         try {
-            order = order.addItem(UUID.randomUUID().toString(), serviceType, serviceName,
-                    environmentLabel, environmentSourceMessageId, contractingUnitId,
-                    price(serviceType), now);
+            order = order.addItem(UUID.randomUUID().toString(), item.serviceType(), item.serviceName(),
+                    item.environmentLabel(), item.environmentSourceMessageId(), item.contractingUnitId(),
+                    price(item.serviceType()), now);
         } catch (IllegalArgumentException rejection) {
             throw new OrderToolException("ORDER_ITEM_ALREADY_EXISTS", "ASK_FOR_CLARIFICATION",
                     List.of("environment"),
                     "Esse ambiente já está na lista. Você quer alterar o item existente ou adicionar outro ambiente?");
         }
-        closePaymentForRevision(conversation, now);
-        ContractingOrder saved = draft.persisted()
+        if (!startNew) {
+            closePaymentForRevision(conversation, existing.orElse(null), now);
+        }
+        boolean persisted = existing.isPresent() && !startNew;
+        ContractingOrder saved = persisted
                 ? orders.saveExpected(order, order.version() - 1)
                 : orders.save(order);
-        resetConversationForItem(conversation, contractingUnitId, environmentLabel,
-                environmentSourceMessageId, serviceType, now);
-        return view(saved);
+        resetConversationForItem(conversation, item.contractingUnitId(), item.environmentLabel(),
+                item.environmentSourceMessageId(), item.serviceType(), now);
+        return view(saved, startNew);
+    }
+
+    private static String normalizeIntent(String orderIntent) {
+        if (orderIntent == null || orderIntent.isBlank()) {
+            return null;
+        }
+        String normalized = orderIntent.trim().toUpperCase(Locale.ROOT);
+        if (!"ADD_TO_OPEN_ORDER".equals(normalized) && !"NEW_CONTRACT".equals(normalized)) {
+            throw new OrderToolException("ORDER_INTENT_INVALID", "ASK_FOR_CLARIFICATION", List.of(),
+                    "Você quer incluir este serviço no pedido em aberto ou abrir uma nova contratação?");
+        }
+        return normalized;
+    }
+
+    private String nextOrderId(ReceptionConversation conversation) {
+        int next = orders.findAllByConversationId(conversation.id()).size() + 1;
+        return ORDER_PREFIX + conversation.id() + "-" + next;
+    }
+
+    private boolean isOrderClosed(ReceptionConversation conversation, ContractingOrder order) {
+        if (order == null || order.empty()) {
+            return false;
+        }
+        if (payments != null) {
+            return payments.isOrderClosed(conversation, order);
+        }
+        return conversation.paymentStatus() == PaymentStatus.CONFIRMED;
     }
 
     public OrderView changeItem(String contactId, int itemNumber, String serviceType,
@@ -130,6 +188,7 @@ public final class OpenOrderService {
                                       String environmentSourceMessageId, String contractingUnitId, Instant now) {
         ReceptionConversation conversation = requireConversation(contactId);
         ContractingOrder order = requireOrderForMutation(conversation, now).order();
+        requireEditable(conversation, order);
         if (itemNumber < 1 || itemNumber > order.items().size()) {
             throw OrderToolException.itemNotFound(itemNumber);
         }
@@ -149,7 +208,7 @@ public final class OpenOrderService {
                     List.of("itemNumber"),
                     "Não consegui aplicar essa alteração. Pode confirmar o número do item e o ambiente?");
         }
-        closePaymentForRevision(conversation, now);
+        closePaymentForRevision(conversation, orders.findById(order.id()).orElse(null), now);
         ContractingOrder saved = orders.saveExpected(order, order.version() - 1);
         resetConversationForItem(conversation, nextUnit, nextEnvironment, nextSource,
                 nextServiceType, now);
@@ -163,11 +222,13 @@ public final class OpenOrderService {
     private OrderView removeItemLocked(String contactId, int itemNumber, Instant now) {
         ReceptionConversation conversation = requireConversation(contactId);
         ContractingOrder order = requireOrderForMutation(conversation, now).order();
+        requireEditable(conversation, order);
         if (itemNumber < 1 || itemNumber > order.items().size()) {
             throw OrderToolException.itemNotFound(itemNumber);
         }
+        ContractingOrder beforeRemoval = order;
         order = order.removeItem(itemNumber, now);
-        closePaymentForRevision(conversation, now);
+        closePaymentForRevision(conversation, beforeRemoval, now);
         ContractingOrder saved = orders.saveExpected(order, order.version() - 1);
         resetConversation(conversation, now);
         return view(saved);
@@ -177,11 +238,15 @@ public final class OpenOrderService {
         return operations.run(ExclusiveOperation.paymentKey(contactId), () -> preparePaymentLocked(contactId, method, now));
     }
 
-    public void prepareFiscalCheckout(String contactId, String conversationId, long revision, Instant now) {
+    public void prepareFiscalCheckout(String contactId, String conversationId, String orderId,
+                                      long revision, Instant now) {
         ReceptionConversation conversation = requireConversation(contactId);
         ContractingOrder order = orders.findByConversationId(conversation.id())
                 .orElseThrow(() -> new IllegalStateException("order checkout is unavailable"));
-        if (!conversation.id().equals(conversationId) || order.revision() != revision) {
+        if (orderId == null || orderId.isBlank()
+                || !conversation.id().equals(conversationId)
+                || !order.id().equals(orderId)
+                || order.revision() != revision) {
             throw new IllegalStateException("order changed after the checkout link was issued");
         }
         order = reconcile(order, conversation, now);
@@ -202,6 +267,9 @@ public final class OpenOrderService {
         ContractingOrder order = requireOrderForMutation(conversation, now).order();
         if (order.empty()) {
             throw OrderToolException.emptyOrder();
+        }
+        if (isOrderClosed(conversation, order)) {
+            throw OrderToolException.orderAlreadyPaid();
         }
         PaymentMethod paymentMethod = paymentMethod(method);
         ContractingOrder repriced = refreshPrices(order, conversation, now);
@@ -305,7 +373,7 @@ public final class OpenOrderService {
         if (refreshed == order) {
             return order;
         }
-        closePaymentForRevision(conversation, now);
+        closePaymentForRevision(conversation, order, now);
         return orders.saveExpected(refreshed, order.version());
     }
 
@@ -318,20 +386,26 @@ public final class OpenOrderService {
         if (refreshed == order) {
             return order;
         }
-        closePaymentForRevision(conversation, now);
+        closePaymentForRevision(conversation, order, now);
         return orders.saveExpected(refreshed, order.version());
     }
 
-    private void closePaymentForRevision(ReceptionConversation conversation, Instant now) {
+    private void closePaymentForRevision(ReceptionConversation conversation, ContractingOrder order, Instant now) {
         if (payments != null) {
-            payments.closeForOrderRevision(conversation, now);
+            payments.closeForOrderRevision(conversation, order, now);
+        }
+    }
+
+    private void requireEditable(ReceptionConversation conversation, ContractingOrder order) {
+        if (isOrderClosed(conversation, order)) {
+            throw OrderToolException.orderAlreadyPaidChangeUnavailable();
         }
     }
 
     private OrderDraft requireOrderForMutation(ReceptionConversation conversation, Instant now) {
         Optional<ContractingOrder> existing = orders.findByConversationId(conversation.id());
         ContractingOrder order = existing.orElseGet(() -> ContractingOrder.open(
-                "order-" + conversation.id(), conversation.id(), conversation.contactId(), now));
+                ORDER_PREFIX + conversation.id(), conversation.id(), conversation.contactId(), now));
         return new OrderDraft(order, existing.isPresent());
     }
 
@@ -386,6 +460,10 @@ public final class OpenOrderService {
     }
 
     private OrderView view(ContractingOrder order) {
+        return view(order, false);
+    }
+
+    private OrderView view(ContractingOrder order, boolean newPurchase) {
         List<OrderView.Item> items = new ArrayList<>();
         for (int index = 0; index < order.items().size(); index++) {
             ContractingOrderItem item = order.items().get(index);
@@ -399,7 +477,7 @@ public final class OpenOrderService {
         Integer nextAcceptance = items.stream().filter(item -> !item.accepted())
                 .map(OrderView.Item::number).findFirst().orElse(null);
         return new OrderView(items, order.total(), order.summary(), !items.isEmpty() && nextAcceptance == null,
-                nextAcceptance, order.revision(), history);
+                nextAcceptance, order.revision(), history, newPurchase, order.id());
     }
 
     private static OrderView.Revision revision(ContractingOrderRevision revision) {
@@ -427,7 +505,21 @@ public final class OpenOrderService {
             boolean allAccepted,
             Integer nextAcceptanceItemNumber,
             long revision,
-            List<Revision> history) {
+            List<Revision> history,
+            boolean newPurchase,
+            String orderId) {
+        public OrderView(List<Item> items, BigDecimal total, String summary, boolean allAccepted,
+                         Integer nextAcceptanceItemNumber, long revision, List<Revision> history) {
+            this(items, total, summary, allAccepted, nextAcceptanceItemNumber, revision, history, false, null);
+        }
+
+        public OrderView(List<Item> items, BigDecimal total, String summary, boolean allAccepted,
+                         Integer nextAcceptanceItemNumber, long revision, List<Revision> history,
+                         boolean newPurchase) {
+            this(items, total, summary, allAccepted, nextAcceptanceItemNumber, revision, history,
+                    newPurchase, null);
+        }
+
         public record Item(int number, String itemId, String serviceType, String serviceName,
                            String environmentLabel, BigDecimal amount, boolean accepted,
                            String termsPresentationId, Instant acceptedAt) { }

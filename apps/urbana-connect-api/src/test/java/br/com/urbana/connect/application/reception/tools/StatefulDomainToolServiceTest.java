@@ -1357,6 +1357,73 @@ class StatefulDomainToolServiceTest {
     }
 
     @Test
+    void passesOrderIntentAndAnnouncesANewPurchaseWithoutChangingThePreviousOrder() {
+        MemoryConversation conversations = new MemoryConversation();
+        MemoryTranscript transcript = new MemoryTranscript();
+        conversations.value = ReceptionConversation.start("conversation-1", "contact-1", NOW);
+        transcript.messages.put("message-new-purchase",
+                message("message-new-purchase", "Quero contratar Decor Pintura para o quarto."));
+        OpenOrderService orders = mock(OpenOrderService.class);
+        OpenOrderService.OrderView newOrder = new OpenOrderService.OrderView(
+                List.of(new OpenOrderService.OrderView.Item(1, "item-new", "DECOR_PINTURA",
+                        "Decor Pintura", "quarto", new BigDecimal("250.00"), false, null, null)),
+                new BigDecimal("250.00"), "1. Decor Pintura — quarto — R$ 250,00", false, 1, 1L,
+                List.of(), true);
+        var item = new OpenOrderService.ItemRequest("DECOR_PINTURA", "Decor Pintura", "quarto",
+                "message-new-purchase", OpenOrderService.contractingUnitId("conversation-1",
+                        "message-new-purchase", "quarto"));
+        when(orders.addItem(eq("contact-1"), eq(item), eq("NEW_CONTRACT"), any(Instant.class)))
+                .thenReturn(newOrder);
+        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+                conversations, new MemoryFacts(), transcript);
+        tools.setOpenOrderService(orders);
+
+        Map<String, Object> result = tools.execute(DomainToolName.ADD_ORDER_ITEM, "contact-1",
+                Map.of("serviceType", "Decor Pintura", "environment", "quarto",
+                        "orderIntent", "NEW_CONTRACT"), context("message-new-purchase"));
+
+        assertThat(result).containsEntry("status", "ITEM_ADDED")
+                .containsEntry("newPurchase", true);
+        assertThat((String) result.get("customerMessage"))
+                .contains("novo pedido", "pedido anterior segue como estava");
+        assertThat(result.get("summary").toString()).contains("Decor Pintura — quarto — R$ 250,00");
+        verify(orders).addItem(eq("contact-1"), eq(item), eq("NEW_CONTRACT"), any(Instant.class));
+    }
+
+    @Test
+    void completeReplyToTheOrderIntentQuestionWorksInASecondTurn() {
+        MemoryConversation conversations = new MemoryConversation();
+        MemoryTranscript transcript = new MemoryTranscript();
+        conversations.value = ReceptionConversation.start("conversation-1", "contact-1", NOW);
+        transcript.messages.put("message-first-turn",
+                message("message-first-turn", "Decor Pintura para o quarto."));
+        transcript.messages.put("message-second-turn",
+                message("message-second-turn",
+                        "Incluir Decor Pintura para o quarto no pedido em aberto."));
+        OpenOrderService orders = mock(OpenOrderService.class);
+        OpenOrderService.OrderView order = new OpenOrderService.OrderView(
+                List.of(new OpenOrderService.OrderView.Item(1, "item-1", "DECOR_PINTURA",
+                        "Decor Pintura", "quarto", new BigDecimal("250.00"), false, null, null)),
+                new BigDecimal("250.00"), "1. Decor Pintura — quarto — R$ 250,00", false, 1, 1L,
+                List.of(), false, "order-1");
+        var item = new OpenOrderService.ItemRequest("DECOR_PINTURA", "Decor Pintura", "quarto",
+                "message-second-turn", OpenOrderService.contractingUnitId("conversation-1",
+                        "message-second-turn", "quarto"));
+        when(orders.addItem(eq("contact-1"), eq(item), eq("ADD_TO_OPEN_ORDER"), any(Instant.class)))
+                .thenReturn(order);
+        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+                conversations, new MemoryFacts(), transcript);
+        tools.setOpenOrderService(orders);
+
+        Map<String, Object> result = tools.execute(DomainToolName.ADD_ORDER_ITEM, "contact-1",
+                Map.of("serviceType", "Decor Pintura", "environment", "quarto",
+                        "orderIntent", "ADD_TO_OPEN_ORDER"), context("message-second-turn"));
+
+        assertThat(result).containsEntry("status", "ITEM_ADDED");
+        verify(orders).addItem(eq("contact-1"), eq(item), eq("ADD_TO_OPEN_ORDER"), any(Instant.class));
+    }
+
+    @Test
     void requiresAnItemNumberAndAnExplicitChangeToChangeAnOrderItem() {
         MemoryConversation conversations = new MemoryConversation();
         conversations.value = ReceptionConversation.start("conversation-1", "contact-1", NOW);

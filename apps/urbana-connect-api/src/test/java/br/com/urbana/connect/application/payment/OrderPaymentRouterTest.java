@@ -29,6 +29,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -81,6 +82,29 @@ class OrderPaymentRouterTest {
     }
 
     @Test
+    void releasedUnitClosesOnlyItsOwnOrderEvenBeforeConversationProjection() {
+        var conversation = conversation();
+        var empty = ContractingOrder.open("order-2", CONVERSATION, CONTACT, NOW);
+        var next = empty.addItem("item-quarto", "DECOR_PINTURA", "Decor Pintura", "quarto",
+                "message-quarto", UNIT_QUARTO, QUARTO_AMOUNT, NOW);
+        when(charges.findByConversationId(CONVERSATION))
+                .thenReturn(List.of(awaitingUnitCharge().release("CONFIRMED", NOW)));
+
+        assertThat(router.isOrderClosed(conversation, singleItemOrder(true))).isTrue();
+        assertThat(router.isOrderClosed(conversation, empty)).isFalse();
+        assertThat(router.isOrderClosed(conversation, next)).isFalse();
+        router.closeForOrderRevision(conversation, next, NOW);
+        verifyNoInteractions(asaas);
+    }
+
+    @Test
+    void releasedJointChargeClosesItsOrderEvenBeforeConversationProjection() {
+        when(jointCharges.findByContactId(CONTACT)).thenReturn(List.of(awaitingJointCharge().release(NOW)));
+
+        assertThat(router.isOrderClosed(conversation(), twoItemOrder())).isTrue();
+    }
+
+    @Test
     void rejectsAnEmptyOrder() {
         ContractingOrder empty = ContractingOrder.open("order-1", CONVERSATION, CONTACT, NOW);
 
@@ -117,7 +141,7 @@ class OrderPaymentRouterTest {
 
     @Test
     void rejectsAReleasedJointChargeOnTheSingleUnitRoute() {
-        when(jointCharges.findCurrentByContactId(CONTACT))
+        when(jointCharges.findCurrentForOrder(eq(CONTACT), anySet()))
                 .thenReturn(Optional.of(awaitingJointCharge().release(NOW)));
 
         assertThatThrownBy(() -> router.createOrResume(conversation(), singleItemOrder(true), "PIX", NOW))
@@ -130,7 +154,7 @@ class OrderPaymentRouterTest {
 
     @Test
     void rejectsAReplacementWhenThePreviousJointChargeRequiresHumanReview() {
-        when(jointCharges.findCurrentByContactId(CONTACT))
+        when(jointCharges.findCurrentForOrder(eq(CONTACT), anySet()))
                 .thenReturn(Optional.of(pendingJointCharge()));
 
         assertThatThrownBy(() -> router.createOrResume(conversation(), singleItemOrder(true), "PIX", NOW))
@@ -142,7 +166,7 @@ class OrderPaymentRouterTest {
 
     @Test
     void rejectsAReplacementWhenTheProviderCannotDeactivateTheJointCharge() {
-        when(jointCharges.findCurrentByContactId(CONTACT))
+        when(jointCharges.findCurrentForOrder(eq(CONTACT), anySet()))
                 .thenReturn(Optional.of(awaitingJointCharge()));
         when(asaas.supportsCancellation()).thenReturn(false);
 
@@ -259,7 +283,7 @@ class OrderPaymentRouterTest {
 
     @Test
     void rejectsAReleasedJointChargeOnTheJointRoute() {
-        when(jointCharges.findCurrentByContactId(CONTACT))
+        when(jointCharges.findCurrentForOrder(eq(CONTACT), anySet()))
                 .thenReturn(Optional.of(awaitingJointCharge().release(NOW)));
 
         assertThatThrownBy(() -> router.createOrResume(conversation(), twoItemOrder(), "PIX", NOW))
