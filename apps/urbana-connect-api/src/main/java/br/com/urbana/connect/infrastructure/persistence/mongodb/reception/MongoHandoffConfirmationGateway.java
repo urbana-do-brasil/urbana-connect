@@ -25,7 +25,7 @@ public final class MongoHandoffConfirmationGateway implements HandoffConfirmatio
             return existing.orElseThrow();
         }
         try {
-            return toDomain(repository.save(toDocument(confirmation)));
+            return toDomain(repository.insert(toDocument(confirmation)));
         } catch (DuplicateKeyException race) {
             return findById(confirmation.id()).orElseThrow(() -> race);
         }

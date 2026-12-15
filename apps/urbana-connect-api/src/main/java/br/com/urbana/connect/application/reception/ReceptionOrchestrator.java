@@ -281,10 +281,10 @@ public final class ReceptionOrchestrator {
             return;
         }
         String id = StatefulDomainToolService.handoffAckEventId(conversation);
-        handoffConfirmations.findById(id).orElseGet(() -> handoffConfirmations.createIfAbsent(
+        handoffConfirmations.createIfAbsent(
                 HandoffConfirmation.pending(id, StatefulDomainToolService.handoffId(conversation),
                         conversation.id(), conversation.contactId(),
-                        handoffConfirmationText(conversation.handoffReason()), clock.instant())));
+                        handoffConfirmationText(conversation.handoffReason()), clock.instant()));
     }
 
     public void markHandoffConfirmationSent(HandoffConfirmation confirmation) {

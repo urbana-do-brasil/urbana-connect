@@ -22,13 +22,13 @@ public record HandoffConfirmation(
         Instant lastAttemptAt) {
 
     public HandoffConfirmation {
-        id = require(id, "id");
-        handoffId = require(handoffId, "handoffId");
-        conversationId = require(conversationId, "conversationId");
-        contactId = require(contactId, "contactId");
-        text = require(text, "text");
-        createdAt = Objects.requireNonNull(createdAt, "createdAt");
-        updatedAt = Objects.requireNonNull(updatedAt, "updatedAt");
+        require(id, "id");
+        require(handoffId, "handoffId");
+        require(conversationId, "conversationId");
+        require(contactId, "contactId");
+        require(text, "text");
+        Objects.requireNonNull(createdAt, "createdAt");
+        Objects.requireNonNull(updatedAt, "updatedAt");
         if (attempts < 0) {
             throw new IllegalArgumentException("attempts must not be negative");
         }
@@ -57,10 +57,9 @@ public record HandoffConfirmation(
                 createdAt, now, sentAt, attempts + 1, now);
     }
 
-    private static String require(String value, String field) {
+    private static void require(String value, String field) {
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException(field + " must not be blank");
         }
-        return value;
     }
 }
