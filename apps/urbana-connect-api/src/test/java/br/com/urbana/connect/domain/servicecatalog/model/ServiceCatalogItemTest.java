@@ -108,6 +108,30 @@ class ServiceCatalogItemTest {
     }
 
     @Test
+    void legacyDecorAliasIsRejectedOutsideTheCanonicalCatalog() {
+        assertThatThrownBy(() -> ServiceCatalogItem.materialsFor(ServiceType.DECOR))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("legacy");
+        assertThat(ServiceCatalogItem.canonicalCatalog())
+                .extracting(ServiceCatalogItem::type)
+                .doesNotContain(ServiceType.DECOR);
+    }
+
+    @Test
+    void processPlacesMaterialsDirectlyBetweenReleaseAndFormDelivery() {
+        for (ServiceCatalogItem item : ServiceCatalogItem.canonicalCatalog()) {
+            int release = item.process().indexOf(
+                    "liberação da ficha do ambiente (briefing) somente após a confirmação do pagamento integral");
+            int delivery = item.process().indexOf(
+                    "preenchimento e envio da ficha privada do ambiente com os materiais obrigatórios do serviço");
+            assertThat(release).isGreaterThanOrEqualTo(0);
+            assertThat(delivery).isEqualTo(release + 2);
+            assertThat(item.process().get(release + 1))
+                    .isEqualTo(ServiceCatalogItem.materialsFor(item.type()));
+        }
+    }
+
+    @Test
     void canonicalFactsMatchCommercialMatrixAndAreaRules() {
         var byType = ServiceCatalogItem.canonicalCatalog().stream()
                 .collect(java.util.stream.Collectors.toMap(ServiceCatalogItem::type, item -> item));

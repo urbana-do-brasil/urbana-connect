@@ -1,9 +1,9 @@
 package br.com.urbana.connect.domain.servicecatalog.model;
 
 import java.math.BigDecimal;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.stream.Stream;
 
 public record ServiceCatalogItem(
         ServiceType type,
@@ -30,12 +30,14 @@ public record ServiceCatalogItem(
             "3 opções de solução",
             "2 rodadas de alterações ou ajustes");
 
-    private static final List<String> COMMON_PROCESS = List.of(
+    private static final List<String> COMMON_PROCESS_BEFORE_MATERIALS = List.of(
             "triagem e recomendação do serviço",
             "resumo e aceite dos termos item a item",
             "dados fiscais do pedido",
             "pagamento integral antecipado",
-            "liberação da ficha do ambiente (briefing) somente após a confirmação do pagamento integral",
+            "liberação da ficha do ambiente (briefing) somente após a confirmação do pagamento integral");
+
+    private static final List<String> COMMON_PROCESS_AFTER_MATERIALS = List.of(
             "preenchimento e envio da ficha privada do ambiente com os materiais obrigatórios do serviço",
             "vídeo é opcional no primeiro envio; a arquiteta pode pedir na revisão",
             "revisão e validação dos materiais pela arquiteta",
@@ -188,12 +190,13 @@ public record ServiceCatalogItem(
     }
 
     private static List<String> processFor(ServiceType type) {
-        List<String> values = new ArrayList<>(COMMON_PROCESS);
-        values.add(5, materialsFor(type));
-        return List.copyOf(values);
+        return Stream.of(COMMON_PROCESS_BEFORE_MATERIALS, List.of(materialsFor(type)),
+                        COMMON_PROCESS_AFTER_MATERIALS)
+                .flatMap(List::stream)
+                .toList();
     }
 
-    private static String materialsFor(ServiceType type) {
+    static String materialsFor(ServiceType type) {
         return switch (type) {
             case DECOR_INTERIORES -> "materiais obrigatórios no primeiro envio: fotos e um desenho simples, "
                     + "que pode ser feito à mão, com as medidas do espaço em vista superior; se quiser "
@@ -205,7 +208,8 @@ public record ServiceCatalogItem(
             case DECOR_REFORMA -> "materiais obrigatórios no primeiro envio: fotos e um desenho simples, "
                     + "que pode ser feito à mão, com as medidas do espaço, as tomadas e a localização dos "
                     + "interruptores; se quiser aproveitar móveis existentes, inclua também medidas e fotos desses móveis";
-            default -> COMMON_PROCESS.getFirst();
+            case DECOR -> throw new IllegalArgumentException(
+                    "DECOR is a legacy alias and is not part of the canonical catalog");
         };
     }
 
