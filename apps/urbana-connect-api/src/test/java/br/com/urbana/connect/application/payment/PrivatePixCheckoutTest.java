@@ -43,7 +43,7 @@ class PrivatePixCheckoutTest {
 
     @Test
     void legacyLinksKeepSubmittingThroughTheStandaloneFiscalForm() {
-        when(forms.verify(TOKEN, CODE)).thenReturn(request(null, null));
+        when(forms.verify(TOKEN, CODE)).thenReturn(request(null, null, null));
         FiscalFormService.Receipt receipt = new FiscalFormService.Receipt("RECORDED", "PF", "***");
         when(forms.submit(TOKEN, CODE, input())).thenReturn(receipt);
 
@@ -52,10 +52,21 @@ class PrivatePixCheckoutTest {
     }
 
     @Test
+    void ambiguousLegacyCheckoutLinkIsRefusedBeforeSavingFiscalData() {
+        when(forms.verify(TOKEN, CODE)).thenReturn(request(null, 1L, null));
+
+        assertThatThrownBy(() -> checkout.submit(TOKEN, CODE, input()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("ambiguous");
+        verify(forms, never()).submit(anyString(), anyString(), any());
+        verifyNoInteractions(orders, charges);
+    }
+
+    @Test
     void aCheckoutFromAnEarlierOrderRevisionIsRefusedBeforeSavingFiscalData() {
-        when(forms.verify(TOKEN, CODE)).thenReturn(request(1L, null));
+        when(forms.verify(TOKEN, CODE)).thenReturn(request("order-1", 1L, null));
         doThrow(new IllegalStateException("order changed")).when(orders)
-                .prepareFiscalCheckout("poc:contact", "conversation", 1L, NOW);
+                .prepareFiscalCheckout("poc:contact", "conversation", "order-1", 1L, NOW);
 
         assertThatThrownBy(() -> checkout.submit(TOKEN, CODE, input()))
                 .isInstanceOf(IllegalStateException.class);
@@ -64,16 +75,28 @@ class PrivatePixCheckoutTest {
 
     @Test
     void anUnsubmittedCheckoutCannotCreatePix() {
-        when(forms.verify(TOKEN, CODE)).thenReturn(request(1L, null));
+        when(forms.verify(TOKEN, CODE)).thenReturn(request("order-1", 1L, null));
 
         assertThatThrownBy(() -> checkout.pix(TOKEN, CODE)).isInstanceOf(IllegalStateException.class);
         verifyNoInteractions(orders, charges);
     }
 
     @Test
+    void aUsedLinkFromAPaidOrderCannotCreatePixForTheNextOrderAtTheSameRevision() {
+        when(forms.verify(TOKEN, CODE)).thenReturn(request("order-paid", 1L, NOW));
+        when(orders.get("poc:contact")).thenReturn(view("order-next", 1L));
+
+        assertThatThrownBy(() -> checkout.pix(TOKEN, CODE))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("order changed");
+        verify(orders, never()).preparePayment(anyString(), anyString(), any());
+        verifyNoInteractions(charges, jointCharges);
+    }
+
+    @Test
     void aPaymentUnderReviewCannotExposePixAgain() {
-        when(forms.verify(TOKEN, CODE)).thenReturn(request(1L, NOW));
-        when(orders.get("poc:contact")).thenReturn(view(1L));
+        when(forms.verify(TOKEN, CODE)).thenReturn(request("order-1", 1L, NOW));
+        when(orders.get("poc:contact")).thenReturn(view("order-1", 1L));
         var result = payment("PAYMENT_REVIEW", true);
         when(orders.preparePayment("poc:contact", "PIX", NOW)).thenReturn(outcome(result));
 
@@ -83,8 +106,8 @@ class PrivatePixCheckoutTest {
 
     @Test
     void aJointChargeCanReuseItsOwnQrImageWhenNoUnitChargeExists() {
-        when(forms.verify(TOKEN, CODE)).thenReturn(request(1L, NOW));
-        when(orders.get("poc:contact")).thenReturn(view(1L));
+        when(forms.verify(TOKEN, CODE)).thenReturn(request("order-1", 1L, NOW));
+        when(orders.get("poc:contact")).thenReturn(view("order-1", 1L));
         when(orders.preparePayment("poc:contact", "PIX", NOW)).thenReturn(outcome(payment("AWAITING_PAYMENT", false)));
         when(charges.findById("charge")).thenReturn(Optional.empty());
         br.com.urbana.connect.domain.payment.model.JointCharge joint = mock(
@@ -103,15 +126,15 @@ class PrivatePixCheckoutTest {
     void pixRefusesWhenTheOrderServiceIsNotWired() {
         PrivatePixCheckout unavailable = new PrivatePixCheckout(forms, () -> null,
                 ExclusiveOperation.unguarded(), charges, jointCharges, asaas, Clock.fixed(NOW, ZoneOffset.UTC));
-        when(forms.verify(TOKEN, CODE)).thenReturn(request(1L, NOW));
+        when(forms.verify(TOKEN, CODE)).thenReturn(request("order-1", 1L, NOW));
 
         assertThatThrownBy(() -> unavailable.pix(TOKEN, CODE)).isInstanceOf(IllegalStateException.class);
     }
 
     @Test
     void aMissingQrCodeCanBeRetrievedLaterForTheSameProviderCharge() {
-        when(forms.verify(TOKEN, CODE)).thenReturn(request(1L, NOW));
-        when(orders.get("poc:contact")).thenReturn(view(1L));
+        when(forms.verify(TOKEN, CODE)).thenReturn(request("order-1", 1L, NOW));
+        when(orders.get("poc:contact")).thenReturn(view("order-1", 1L));
         when(orders.preparePayment("poc:contact", "PIX", NOW))
                 .thenReturn(outcome(payment("AWAITING_PAYMENT", false)));
         when(asaas.findPixDetails("provider")).thenReturn(AsaasPixDetails.EMPTY,
@@ -134,14 +157,14 @@ class PrivatePixCheckoutTest {
                 "Centro", "São Paulo", "SP", "Brasil");
     }
 
-    private static FiscalFormRequest request(Long revision, Instant usedAt) {
+    private static FiscalFormRequest request(String orderId, Long revision, Instant usedAt) {
         return new FiscalFormRequest("form", "hash", "poc:contact", "conversation",
-                NOW.plusSeconds(600), usedAt, NOW, revision);
+                NOW.plusSeconds(600), usedAt, NOW, revision, orderId);
     }
 
-    private static OpenOrderService.OrderView view(long revision) {
+    private static OpenOrderService.OrderView view(String orderId, long revision) {
         return new OpenOrderService.OrderView(List.of(), new BigDecimal("400"), "Sala", true, null,
-                revision, List.of());
+                revision, List.of(), false, orderId);
     }
 
     private static OrderPaymentResult payment(String status, boolean review) {
@@ -151,7 +174,7 @@ class PrivatePixCheckoutTest {
     }
 
     private static OpenOrderService.PaymentOutcome outcome(OrderPaymentResult result) {
-        return new OpenOrderService.PaymentOutcome(result.status(), view(1L), null, null, "", false,
+        return new OpenOrderService.PaymentOutcome(result.status(), view("order-1", 1L), null, null, "", false,
                 result);
     }
 }

@@ -11,6 +11,8 @@ import br.com.urbana.connect.domain.payment.model.FiscalPersonType;
 import br.com.urbana.connect.domain.payment.model.FiscalProfile;
 import br.com.urbana.connect.domain.payment.model.JointCharge;
 import br.com.urbana.connect.domain.payment.model.JointChargeStatus;
+import br.com.urbana.connect.domain.payment.model.JointChargeItem;
+import br.com.urbana.connect.domain.payment.model.JointChargeItemStatus;
 import br.com.urbana.connect.domain.payment.model.PaymentProviderUnavailableException;
 import br.com.urbana.connect.domain.payment.model.PixChargeRequest;
 import br.com.urbana.connect.domain.payment.port.out.AsaasPaymentGateway;
@@ -195,6 +197,42 @@ class JointChargeIntegrationTest {
         });
         assertThat(unitCharges.findById(awaitingUnit.id())).hasValueSatisfying(stored ->
                 assertThat(stored.released()).isTrue());
+    }
+
+    @Test
+    void aReleasedJointChargeAllowsTheNextJointPurchaseForTheSameContactWithRealIndexes() throws Exception {
+        seedConversation();
+        acceptedEvidence("terms-sala-1", "unit-sala", "DECOR_INTERIORES", "sala",
+                NOW.minusSeconds(20), NOW.minusSeconds(10));
+        acceptedEvidence("terms-quarto-1", "unit-quarto", "DECOR_PINTURA", "quarto",
+                NOW.minusSeconds(19), NOW.minusSeconds(9));
+        JsonNode created = createJoint(List.of("terms-sala-1", "terms-quarto-1"));
+        String firstId = created.get("chargeId").asText();
+        assertThat(jointCharges.markReleased(firstId, "RECEIVED", NOW)).isTrue();
+        JointCharge released = jointCharges.findById(firstId).orElseThrow();
+        List<JointChargeItem> nextItems = released.items().stream()
+                .map(item -> new JointChargeItem(item.itemId() + "-2", item.contractingUnitId(),
+                        item.conversationId(), item.serviceType(), item.serviceName(),
+                        item.environmentLabel(), item.environmentSourceMessageId(),
+                        item.termsPresentationId(), item.termsResource(), item.termsVersion(),
+                        item.acceptanceMessageId(), item.acceptanceEventId(), item.acceptanceTextExact(),
+                        item.acceptedAt(), item.amount(), item.briefingTokenHash() + "-2",
+                        JointChargeItemStatus.PENDING_CREATION, false, null, null))
+                .toList();
+        JointCharge second = new JointCharge("joint-second", released.provider(), null,
+                released.contactId(), released.conversationId(), nextItems, released.expectedAmount(),
+                released.billingType(), JointChargeStatus.PENDING_CREATION, true,
+                "asaas-joint:joint-second", "joint-second-idempotency", null, null, null, null,
+                "PENDING", null, null, false, null, null, NOW.plusSeconds(5), NOW.plusSeconds(5), null, 0);
+
+        JointCharge stored = jointCharges.create(second);
+
+        assertThat(stored.id()).isEqualTo("joint-second");
+        assertThat(jointCharges.findByContactId(CONTACT_ID)).hasSize(2);
+        assertThat(jointCharges.findById(firstId).orElseThrow().status())
+                .isEqualTo(JointChargeStatus.RELEASED);
+        assertThat(jointCharges.findCurrentByContactId(CONTACT_ID).orElseThrow().id())
+                .isEqualTo("joint-second");
     }
 
     @Test

@@ -18,7 +18,7 @@ public class JointChargeDocument {
     private String provider;
     @Indexed(unique = true, sparse = true)
     private String providerChargeId;
-    @Indexed(unique = true, partialFilter = "{ 'current': true }")
+    @Indexed(unique = true, partialFilter = "{ 'current': true, 'status': { '$in': ['PENDING_CREATION', 'AWAITING_PAYMENT', 'REVIEW_REQUIRED'] } }")
     private String contactId;
     private String conversationId;
     private List<JointChargeItemDocument> items;

@@ -5,17 +5,20 @@ import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.index.IndexInfo;
 import org.springframework.data.mongodb.core.index.IndexOperations;
 import org.springframework.data.mongodb.core.index.MongoPersistentEntityIndexResolver;
 import org.springframework.data.mongodb.core.mapping.MongoMappingContext;
-
-import java.util.List;
 
 /** Ensures Mongo indexes declared by the persistence documents exist at startup. */
 @Configuration(proxyBeanMethods = false)
 @Profile("!test")
 public class MongoIndexConfiguration {
+
+    private static final Document OPEN_JOINT_CHARGE_FILTER = Document.parse(
+            "{ 'current': true, 'status': { '$in': ['PENDING_CREATION', 'AWAITING_PAYMENT', 'REVIEW_REQUIRED'] } }");
 
     @Bean
     ApplicationRunner mongoIndexInitializer(MongoTemplate mongoTemplate, MongoMappingContext mappingContext) {
@@ -24,6 +27,7 @@ public class MongoIndexConfiguration {
 
             try {
                 migrateConversationOrdersToMultiplePurchases(mongoTemplate);
+                migrateJointChargeCurrentIndex(mongoTemplate);
                 mappingContext.getPersistentEntities().stream()
                         .filter(entity -> entity.getType().isAnnotationPresent(
                                 org.springframework.data.mongodb.core.mapping.Document.class))
@@ -41,13 +45,37 @@ public class MongoIndexConfiguration {
      * plus a new one). Remove the legacy unique conversation index before the
      * non-unique index is ensured; existing order documents stay untouched.
      */
-    private static void migrateConversationOrdersToMultiplePurchases(MongoTemplate mongoTemplate) {
+    static void migrateConversationOrdersToMultiplePurchases(MongoTemplate mongoTemplate) {
         IndexOperations orderIndexes = mongoTemplate.indexOps("reception_contracting_orders");
-        List<org.springframework.data.mongodb.core.index.IndexInfo> existing = orderIndexes.getIndexInfo();
-        for (org.springframework.data.mongodb.core.index.IndexInfo index : existing) {
-            if (index.isUnique() && new Document("conversationId", 1).equals(index.getIndexFields())) {
+        for (IndexInfo index : orderIndexes.getIndexInfo()) {
+            if (index.isUnique() && isSingleAscendingField(index, "conversationId")) {
                 orderIndexes.dropIndex(index.getName());
             }
         }
+    }
+
+    /**
+     * Only one open current joint charge may exist per contact, while released
+     * charges stay current for briefing and history lookups. Replace the old
+     * {@code current: true} unique partial index with one restricted to open
+     * statuses before the new index is ensured.
+     */
+    static void migrateJointChargeCurrentIndex(MongoTemplate mongoTemplate) {
+        IndexOperations chargeIndexes = mongoTemplate.indexOps("joint_charges");
+        for (IndexInfo index : chargeIndexes.getIndexInfo()) {
+            if (!index.isUnique() || !isSingleAscendingField(index, "contactId")) {
+                continue;
+            }
+            String existingFilter = index.getPartialFilterExpression();
+            if (existingFilter == null || !OPEN_JOINT_CHARGE_FILTER.equals(Document.parse(existingFilter))) {
+                chargeIndexes.dropIndex(index.getName());
+            }
+        }
+    }
+
+    private static boolean isSingleAscendingField(IndexInfo index, String field) {
+        return index.getIndexFields().size() == 1
+                && field.equals(index.getIndexFields().getFirst().getKey())
+                && Sort.Direction.ASC == index.getIndexFields().getFirst().getDirection();
     }
 }

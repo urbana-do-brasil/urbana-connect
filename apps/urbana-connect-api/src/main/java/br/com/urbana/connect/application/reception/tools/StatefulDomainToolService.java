@@ -512,7 +512,7 @@ public final class StatefulDomainToolService implements DomainToolService {
         OpenOrderService.OrderView order = openOrders == null ? null : openOrders.get(contactId);
         boolean checkout = order != null && !order.items().isEmpty() && order.allAccepted();
         FiscalFormService.Link link = checkout
-                ? fiscalForms.open(contactId, conversation.id(), order.revision())
+                ? fiscalForms.open(contactId, conversation.id(), order.orderId(), order.revision())
                 : fiscalForms.open(contactId, conversation.id());
         privateLinks.send(conversation, PrivateLinkDelivery.Kind.FISCAL,
                 link.pageUrl(), link.verificationCode(), link.expiresAt());

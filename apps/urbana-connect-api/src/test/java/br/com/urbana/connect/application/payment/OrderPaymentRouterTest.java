@@ -29,6 +29,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -140,7 +141,7 @@ class OrderPaymentRouterTest {
 
     @Test
     void rejectsAReleasedJointChargeOnTheSingleUnitRoute() {
-        when(jointCharges.findCurrentByContactId(CONTACT))
+        when(jointCharges.findCurrentForOrder(eq(CONTACT), anySet()))
                 .thenReturn(Optional.of(awaitingJointCharge().release(NOW)));
 
         assertThatThrownBy(() -> router.createOrResume(conversation(), singleItemOrder(true), "PIX", NOW))
@@ -153,7 +154,7 @@ class OrderPaymentRouterTest {
 
     @Test
     void rejectsAReplacementWhenThePreviousJointChargeRequiresHumanReview() {
-        when(jointCharges.findCurrentByContactId(CONTACT))
+        when(jointCharges.findCurrentForOrder(eq(CONTACT), anySet()))
                 .thenReturn(Optional.of(pendingJointCharge()));
 
         assertThatThrownBy(() -> router.createOrResume(conversation(), singleItemOrder(true), "PIX", NOW))
@@ -165,7 +166,7 @@ class OrderPaymentRouterTest {
 
     @Test
     void rejectsAReplacementWhenTheProviderCannotDeactivateTheJointCharge() {
-        when(jointCharges.findCurrentByContactId(CONTACT))
+        when(jointCharges.findCurrentForOrder(eq(CONTACT), anySet()))
                 .thenReturn(Optional.of(awaitingJointCharge()));
         when(asaas.supportsCancellation()).thenReturn(false);
 
@@ -282,7 +283,7 @@ class OrderPaymentRouterTest {
 
     @Test
     void rejectsAReleasedJointChargeOnTheJointRoute() {
-        when(jointCharges.findCurrentByContactId(CONTACT))
+        when(jointCharges.findCurrentForOrder(eq(CONTACT), anySet()))
                 .thenReturn(Optional.of(awaitingJointCharge().release(NOW)));
 
         assertThatThrownBy(() -> router.createOrResume(conversation(), twoItemOrder(), "PIX", NOW))

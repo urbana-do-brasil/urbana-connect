@@ -283,7 +283,7 @@ class OpenOrderServiceIntegrationTest {
         var forms = new FiscalFormService(formStore, fiscalData, checkoutClock, "", Duration.ofHours(1), "test-secret");
         var current = checkoutOrders.get(CONTACT);
         assertThat(current.allAccepted()).isTrue();
-        var link = forms.open(CONTACT, CONVERSATION, current.revision());
+        var link = forms.open(CONTACT, CONVERSATION, current.orderId(), current.revision());
         var savedForm = org.mockito.ArgumentCaptor.forClass(
                 br.com.urbana.connect.domain.payment.model.FiscalFormRequest.class);
         verify(formStore).save(savedForm.capture());
@@ -931,6 +931,36 @@ class OpenOrderServiceIntegrationTest {
         assertThat(orders.findByConversationId(CONVERSATION).orElseThrow().items()).hasSize(1);
         assertThat(asaas.pixRequests).hasSize(1);
         assertThat(asaas.canceledProviderIds).isEmpty();
+    }
+
+    @Test
+    void fiscalCheckoutFromAPaidOrderIsRejectedForTheNextOrderAtTheSameRevision() {
+        service.addItem(CONTACT, "DECOR_INTERIORES", "Decor Interiores", "sala",
+                "message-fiscal-old", unit("message-fiscal-old", "sala"), NOW);
+        ContractingOrder oldOrder = orders.findByConversationId(CONVERSATION).orElseThrow();
+        service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(1));
+        acceptPresentedItem("presentation-fiscal-old", NOW.plusSeconds(2));
+        var payment = service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(3)).payment();
+        assertThat(receivePixCapture("evt-fiscal-old-paid", payment.providerChargeId(),
+                payment.chargeId(), payment.amount()))
+                .isEqualTo(AsaasWebhookService.Result.RELEASED);
+
+        var next = service.addItem(CONTACT, paintingRequest("message-fiscal-next"),
+                "NEW_CONTRACT", NOW.plusSeconds(5));
+        ContractingOrder nextOrder = orders.findByConversationId(CONVERSATION).orElseThrow();
+
+        assertThat(next.newPurchase()).isTrue();
+        assertThat(next.revision()).isEqualTo(1L);
+        assertThat(oldOrder.revision()).isEqualTo(1L);
+        assertThat(nextOrder.id()).isNotEqualTo(oldOrder.id());
+        assertThatThrownBy(() -> service.prepareFiscalCheckout(CONTACT, CONVERSATION,
+                oldOrder.id(), oldOrder.revision(), NOW.plusSeconds(6)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("order changed");
+        assertThatThrownBy(() -> service.prepareFiscalCheckout(CONTACT, CONVERSATION,
+                null, next.revision(), NOW.plusSeconds(6)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("order changed");
     }
 
     private OpenOrderService.ItemRequest paintingRequest(String message) {

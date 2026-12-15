@@ -262,20 +262,10 @@ public class PixCheckoutService {
     }
 
     private boolean hasCurrentJoint(ReceptionConversation conversation, Set<String> orderUnits) {
-        var newest = jointCharges.findCurrentByContactId(conversation.contactId());
         if (orders == null) {
-            return newest.isPresent();
+            return jointCharges.findCurrentByContactId(conversation.contactId()).isPresent();
         }
-        if (newest.filter(charge -> overlaps(charge, orderUnits)).isPresent()) {
-            return true;
-        }
-        return jointCharges.findByContactId(conversation.contactId()).stream()
-                .filter(JointCharge::current)
-                .anyMatch(charge -> overlaps(charge, orderUnits));
-    }
-
-    private static boolean overlaps(JointCharge charge, Set<String> orderUnits) {
-        return charge.items().stream().anyMatch(item -> orderUnits.contains(item.contractingUnitId()));
+        return jointCharges.findCurrentForOrder(conversation.contactId(), orderUnits).isPresent();
     }
 
     private void requireCurrentOrder(ReceptionConversation conversation, CurrentTerms terms, BigDecimal amount) {

@@ -43,16 +43,35 @@ public final class FiscalFormService {
     }
 
     public Link open(String contactId, String conversationId) {
-        return open(contactId, conversationId, null);
+        return issue(contactId, conversationId, null, null);
     }
 
+    /**
+     * Retained only to reproduce and reject links issued before the order ID
+     * binding. Any request with a revision but no order ID is ambiguous and is
+     * refused when submitted or used to request Pix.
+     */
+    @Deprecated
     public Link open(String contactId, String conversationId, Long orderRevision) {
+        return issue(contactId, conversationId, null, orderRevision);
+    }
+
+    public Link open(String contactId, String conversationId, String orderId, Long orderRevision) {
+        boolean hasOrderId = orderId != null && !orderId.isBlank();
+        if (hasOrderId != (orderRevision != null)) {
+            throw new IllegalArgumentException("order id and revision must be provided together");
+        }
+        return issue(contactId, conversationId, hasOrderId ? orderId : null, orderRevision);
+    }
+
+    private Link issue(String contactId, String conversationId, String orderId, Long orderRevision) {
         require(contactId, "contactId");
         require(conversationId, "conversationId");
         Instant now = clock.instant();
         String token = token();
         FiscalFormRequest request = forms.save(new FiscalFormRequest(UUID.randomUUID().toString(),
-                sha256(token), contactId, conversationId, now.plus(ttl), null, now, orderRevision));
+                sha256(token), contactId, conversationId, now.plus(ttl), null, now,
+                orderRevision, orderId));
         return new Link(request.id(), token, BASE_PATH + "/" + token, url(token), request.expiresAt(),
                 PrivateLinkCode.issue(codeSecret, token));
     }
@@ -60,7 +79,7 @@ public final class FiscalFormService {
     public Presentation view(String token) {
         FiscalFormRequest request = authorized(token);
         return new Presentation(request.expired(clock.instant()) ? "EXPIRED"
-                : request.used() ? "USED" : "PENDING", request.expiresAt(), request.orderRevision() != null);
+                : request.used() ? "USED" : "PENDING", request.expiresAt(), request.hasOrderScope());
     }
 
     public Receipt submit(String token, String verificationCode, FiscalDataInput input) {

@@ -254,22 +254,10 @@ public class JointChargeService {
 
     private JointCharge currentJointForOrder(ReceptionConversation conversation, Set<String> orderUnits,
                                              boolean legacyUnscoped) {
-        Optional<JointCharge> newest = charges.findCurrentByContactId(conversation.contactId())
-                .filter(charge -> legacyUnscoped || overlaps(charge, orderUnits));
-        if (newest.isPresent()) {
-            return newest.orElseThrow();
-        }
         if (legacyUnscoped) {
-            return null;
+            return charges.findCurrentByContactId(conversation.contactId()).orElse(null);
         }
-        return charges.findByContactId(conversation.contactId()).stream()
-                .filter(JointCharge::current)
-                .filter(charge -> overlaps(charge, orderUnits))
-                .findFirst().orElse(null);
-    }
-
-    private static boolean overlaps(JointCharge charge, Set<String> orderUnits) {
-        return charge.items().stream().anyMatch(item -> orderUnits.contains(item.contractingUnitId()));
+        return charges.findCurrentForOrder(conversation.contactId(), orderUnits).orElse(null);
     }
 
     private void closePreviousCharge(JointCharge current, String replacementId, Instant now) {

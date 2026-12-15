@@ -38,6 +38,32 @@ class FiscalFormServiceTest {
     }
 
     @Test
+    void orderScopedLinkBindsOrderIdAndRevisionAndRejectsPartialScope() {
+        FiscalFormService.Link link = service.open("contact-1", "conversation-1", "order-1", 2L);
+
+        FiscalFormRequest saved = store.values().iterator().next();
+        assertThat(saved.orderId()).isEqualTo("order-1");
+        assertThat(saved.orderRevision()).isEqualTo(2L);
+        assertThat(service.view(link.token()).pixCheckout()).isTrue();
+        assertThatThrownBy(() -> service.open("contact-1", "conversation-1", "order-1", null))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.open("contact-1", "conversation-1", " ", 2L))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    @SuppressWarnings("deprecation")
+    void legacyRevisionOnlyLinkIsIssuedWithoutOrderIdAndRemainsAmbiguous() {
+        FiscalFormService.Link link = service.open("contact-1", "conversation-1", 2L);
+
+        FiscalFormRequest saved = store.values().iterator().next();
+        assertThat(saved.orderRevision()).isEqualTo(2L);
+        assertThat(saved.orderId()).isNull();
+        assertThat(saved.hasOrderScope()).isTrue();
+        assertThat(service.view(link.token()).pixCheckout()).isTrue();
+    }
+
+    @Test
     void rejectsThePrivatePageWithoutTheCodeDeliveredInTheConversation() {
         FiscalFormService.Link link = service.open("contact-1", "conversation-1");
         String wrong = link.verificationCode().equals("000000") ? "111111" : "000000";

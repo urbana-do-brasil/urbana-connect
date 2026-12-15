@@ -238,11 +238,15 @@ public final class OpenOrderService {
         return operations.run(ExclusiveOperation.paymentKey(contactId), () -> preparePaymentLocked(contactId, method, now));
     }
 
-    public void prepareFiscalCheckout(String contactId, String conversationId, long revision, Instant now) {
+    public void prepareFiscalCheckout(String contactId, String conversationId, String orderId,
+                                      long revision, Instant now) {
         ReceptionConversation conversation = requireConversation(contactId);
         ContractingOrder order = orders.findByConversationId(conversation.id())
                 .orElseThrow(() -> new IllegalStateException("order checkout is unavailable"));
-        if (!conversation.id().equals(conversationId) || order.revision() != revision) {
+        if (orderId == null || orderId.isBlank()
+                || !conversation.id().equals(conversationId)
+                || !order.id().equals(orderId)
+                || order.revision() != revision) {
             throw new IllegalStateException("order changed after the checkout link was issued");
         }
         order = reconcile(order, conversation, now);
@@ -473,7 +477,7 @@ public final class OpenOrderService {
         Integer nextAcceptance = items.stream().filter(item -> !item.accepted())
                 .map(OrderView.Item::number).findFirst().orElse(null);
         return new OrderView(items, order.total(), order.summary(), !items.isEmpty() && nextAcceptance == null,
-                nextAcceptance, order.revision(), history, newPurchase);
+                nextAcceptance, order.revision(), history, newPurchase, order.id());
     }
 
     private static OrderView.Revision revision(ContractingOrderRevision revision) {
@@ -502,10 +506,18 @@ public final class OpenOrderService {
             Integer nextAcceptanceItemNumber,
             long revision,
             List<Revision> history,
-            boolean newPurchase) {
+            boolean newPurchase,
+            String orderId) {
         public OrderView(List<Item> items, BigDecimal total, String summary, boolean allAccepted,
                          Integer nextAcceptanceItemNumber, long revision, List<Revision> history) {
-            this(items, total, summary, allAccepted, nextAcceptanceItemNumber, revision, history, false);
+            this(items, total, summary, allAccepted, nextAcceptanceItemNumber, revision, history, false, null);
+        }
+
+        public OrderView(List<Item> items, BigDecimal total, String summary, boolean allAccepted,
+                         Integer nextAcceptanceItemNumber, long revision, List<Revision> history,
+                         boolean newPurchase) {
+            this(items, total, summary, allAccepted, nextAcceptanceItemNumber, revision, history,
+                    newPurchase, null);
         }
 
         public record Item(int number, String itemId, String serviceType, String serviceName,

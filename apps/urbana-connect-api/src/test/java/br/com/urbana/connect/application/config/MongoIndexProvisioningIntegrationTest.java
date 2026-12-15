@@ -5,6 +5,11 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.index.Index;
+import org.springframework.data.mongodb.core.index.IndexInfo;
+import org.springframework.data.mongodb.core.index.PartialIndexFilter;
+import org.springframework.data.mongodb.core.mapping.MongoMappingContext;
+import org.springframework.data.domain.Sort;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.MongoDBContainer;
@@ -31,6 +36,9 @@ class MongoIndexProvisioningIntegrationTest {
     @Autowired
     private MongoTemplate mongoTemplate;
 
+    @Autowired
+    private MongoMappingContext mappingContext;
+
     @Test
     void provisionsReceptionMessageIdentityIndexesWhenAutoCreationIsDisabled() {
         List<Document> indexes = mongoTemplate.getCollection("reception_messages")
@@ -56,6 +64,8 @@ class MongoIndexProvisioningIntegrationTest {
         Document currentContactIndex = indexWithKey(indexes, "contactId");
         assertThat(currentContactIndex).isNotNull();
         assertThat(currentContactIndex.getBoolean("unique", false)).isTrue();
+        assertThat(currentContactIndex.get("partialFilterExpression", Document.class))
+                .isEqualTo(Document.parse("{ 'current': true, 'status': { '$in': ['PENDING_CREATION', 'AWAITING_PAYMENT', 'REVIEW_REQUIRED'] } }"));
 
         Document providerChargeIndex = indexWithKey(indexes, "providerChargeId");
         assertThat(providerChargeIndex).isNotNull();
@@ -79,6 +89,50 @@ class MongoIndexProvisioningIntegrationTest {
         Document revisionIndex = indexWithKey(indexes, "briefingRevisionKey");
         assertThat(revisionIndex).isNotNull();
         assertThat(revisionIndex.getBoolean("unique", false)).isTrue();
+    }
+
+
+    @Test
+    void migratesLegacyConversationAndJointChargeIndexesWithoutFailingOnExistingData() throws Exception {
+        mongoTemplate.dropCollection("reception_contracting_orders");
+        mongoTemplate.indexOps("reception_contracting_orders").ensureIndex(
+                new Index().on("conversationId", Sort.Direction.ASC).unique().named("conversationId_1"));
+        mongoTemplate.getCollection("reception_contracting_orders").insertOne(
+                new Document("_id", "order-1").append("conversationId", "conversation-1"));
+
+        mongoTemplate.dropCollection("joint_charges");
+        mongoTemplate.indexOps("joint_charges").ensureIndex(new Index()
+                .on("contactId", Sort.Direction.ASC).unique().named("contactId_1")
+                .partial(PartialIndexFilter.of(Document.parse("{ 'current': true }"))));
+        mongoTemplate.getCollection("joint_charges").insertOne(
+                new Document("_id", "released-joint").append("contactId", "contact-1")
+                        .append("idempotencyKey", "released-joint-idempotency")
+                        .append("current", true).append("status", "RELEASED"));
+
+        new MongoIndexConfiguration().mongoIndexInitializer(mongoTemplate, mappingContext).run(null);
+
+        IndexInfo orderIndex = mongoTemplate.indexOps("reception_contracting_orders")
+                .getIndexInfo().stream()
+                .filter(index -> index.getIndexFields().size() == 1
+                        && "conversationId".equals(index.getIndexFields().getFirst().getKey()))
+                .findFirst().orElseThrow();
+        assertThat(orderIndex.isUnique()).isFalse();
+        mongoTemplate.getCollection("reception_contracting_orders").insertOne(
+                new Document("_id", "order-2").append("conversationId", "conversation-1"));
+        assertThat(mongoTemplate.getCollection("reception_contracting_orders").countDocuments()).isEqualTo(2);
+
+        List<Document> jointIndexes = mongoTemplate.getCollection("joint_charges")
+                .listIndexes().into(new ArrayList<>());
+        Document jointContactIndex = indexWithKey(jointIndexes, "contactId");
+        assertThat(jointContactIndex).isNotNull();
+        assertThat(jointContactIndex.getBoolean("unique", false)).isTrue();
+        assertThat(jointContactIndex.get("partialFilterExpression", Document.class))
+                .isEqualTo(Document.parse("{ 'current': true, 'status': { '$in': ['PENDING_CREATION', 'AWAITING_PAYMENT', 'REVIEW_REQUIRED'] } }"));
+        mongoTemplate.getCollection("joint_charges").insertOne(
+                new Document("_id", "new-joint").append("contactId", "contact-1")
+                        .append("idempotencyKey", "new-joint-idempotency")
+                        .append("current", true).append("status", "PENDING_CREATION"));
+        assertThat(mongoTemplate.getCollection("joint_charges").countDocuments()).isEqualTo(2);
     }
 
     private static Document indexWithKey(List<Document> indexes, String field) {

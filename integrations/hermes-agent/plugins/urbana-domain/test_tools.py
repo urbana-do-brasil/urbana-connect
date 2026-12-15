@@ -231,6 +231,16 @@ class PluginToolsTest(unittest.TestCase):
         self.assertNotIn("await_payment_approval", normalized)
         self.assertNotIn("terms_not_accepted", normalized)
 
+
+    def test_order_intent_clarification_requires_service_environment_and_intent_in_the_reply(self):
+        soul = (Path(__file__).resolve().parents[2] / "profile" / "SOUL.md").read_text()
+        collapsed = " ".join(soul.lower().split())
+        self.assertIn("confirme o serviço, o ambiente e a intenção", collapsed)
+        self.assertIn("incluir decor pintura para o quarto no pedido em aberto", collapsed)
+        description = plugin._schema("add_order_item")["description"].lower()
+        self.assertIn("confirme o serviço, o ambiente e a intenção", description)
+        self.assertIn("incluir decor pintura para o quarto no pedido em aberto", description)
+
     def test_handler_forwards_runtime_session_only(self):
         requests = []
 
