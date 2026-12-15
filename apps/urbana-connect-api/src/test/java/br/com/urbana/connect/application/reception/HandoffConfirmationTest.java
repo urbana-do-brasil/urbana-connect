@@ -89,8 +89,6 @@ class HandoffConfirmationTest {
         ReceptionConversation prepared = new ReceptionConversation("conversation-proof", "poc:ana",
                 ReceptionMode.AI, CommercialStage.PAYMENT, "DECOR_INTERIORES", TermsStatus.ACCEPTED,
                 PaymentStatus.PREPARED, null, NOW, NOW, 4);
-        ReceptionConversation human = prepared.requestHumanHandoff(
-                "comprovante de pagamento aguardando validação da arquiteta", NOW);
         java.util.concurrent.atomic.AtomicReference<ReceptionConversation> stored =
                 new java.util.concurrent.atomic.AtomicReference<>(prepared);
         when(conversations.findByContactId("poc:ana"))
@@ -123,7 +121,7 @@ class HandoffConfirmationTest {
     }
 
     @Test
-    void concurrentClaimAttemptsLetOnlyOneSenderWin() throws Exception {
+    void concurrentClaimAttemptsLetOnlyOneSenderWin() {
         InMemoryHandoffConfirmationGateway confirmations = new InMemoryHandoffConfirmationGateway();
         confirmations.createIfAbsent(HandoffConfirmation.pending(
                 "ack", "handoff", "conversation", "contact", "Mensagem", NOW));
@@ -156,8 +154,9 @@ class HandoffConfirmationTest {
         HandoffConfirmation pending = HandoffConfirmation.pending(
                 "ack", "handoff", "conversation", "contact", "Mensagem", NOW);
         confirmations.createIfAbsent(pending);
-        assertThat(confirmations.markSentIfClaimed("ack", NOW)).isEmpty()
-                .as("an unclaimed confirmation cannot be marked sent by a different sender");
+        assertThat(confirmations.markSentIfClaimed("ack", NOW))
+                .as("an unclaimed confirmation cannot be marked sent by a different sender")
+                .isEmpty();
         assertThat(confirmations.markAttemptFailedIfClaimed("ack", NOW)).isEmpty();
 
         HandoffConfirmation sent = confirmations.markSentIfClaimed(

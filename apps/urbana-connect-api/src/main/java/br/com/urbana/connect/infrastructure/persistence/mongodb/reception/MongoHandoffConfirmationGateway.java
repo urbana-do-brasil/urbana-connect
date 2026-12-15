@@ -13,6 +13,10 @@ import java.time.Instant;
 import java.util.Optional;
 
 public final class MongoHandoffConfirmationGateway implements HandoffConfirmationGateway {
+    private static final String SENT_AT = "sentAt";
+    private static final String UPDATED_AT = "updatedAt";
+    private static final String CLAIMED_AT = "claimedAt";
+    private static final String LAST_ATTEMPT_AT = "lastAttemptAt";
     private final SpringDataHandoffConfirmationRepository repository;
     private final MongoTemplate template;
 
@@ -43,11 +47,11 @@ public final class MongoHandoffConfirmationGateway implements HandoffConfirmatio
     @Override
     public Optional<HandoffConfirmation> claimIfPending(String id, Instant now) {
         Query query = Query.query(Criteria.where("_id").is(id)
-                .and("sentAt").is(null)
-                .and("claimedAt").is(null));
+                .and(SENT_AT).is(null)
+                .and(CLAIMED_AT).is(null));
         Update update = new Update()
-                .set("claimedAt", now)
-                .set("updatedAt", now);
+                .set(CLAIMED_AT, now)
+                .set(UPDATED_AT, now);
         HandoffConfirmationDocument changed = template.findAndModify(query, update,
                 FindAndModifyOptions.options().returnNew(true), HandoffConfirmationDocument.class);
         return Optional.ofNullable(changed).map(this::toDomain);
@@ -56,14 +60,14 @@ public final class MongoHandoffConfirmationGateway implements HandoffConfirmatio
     @Override
     public Optional<HandoffConfirmation> markSentIfClaimed(String id, Instant now) {
         Query query = Query.query(Criteria.where("_id").is(id)
-                .and("sentAt").is(null)
-                .and("claimedAt").ne(null));
+                .and(SENT_AT).is(null)
+                .and(CLAIMED_AT).ne(null));
         Update update = new Update()
-                .set("sentAt", now)
-                .set("updatedAt", now)
-                .set("lastAttemptAt", now)
+                .set(SENT_AT, now)
+                .set(UPDATED_AT, now)
+                .set(LAST_ATTEMPT_AT, now)
                 .inc("attempts", 1)
-                .unset("claimedAt");
+                .unset(CLAIMED_AT);
         HandoffConfirmationDocument changed = template.findAndModify(query, update,
                 FindAndModifyOptions.options().returnNew(true), HandoffConfirmationDocument.class);
         if (changed != null) {
@@ -75,13 +79,13 @@ public final class MongoHandoffConfirmationGateway implements HandoffConfirmatio
     @Override
     public Optional<HandoffConfirmation> markAttemptFailedIfClaimed(String id, Instant now) {
         Query query = Query.query(Criteria.where("_id").is(id)
-                .and("sentAt").is(null)
-                .and("claimedAt").ne(null));
+                .and(SENT_AT).is(null)
+                .and(CLAIMED_AT).ne(null));
         Update update = new Update()
-                .set("updatedAt", now)
-                .set("lastAttemptAt", now)
+                .set(UPDATED_AT, now)
+                .set(LAST_ATTEMPT_AT, now)
                 .inc("attempts", 1)
-                .unset("claimedAt");
+                .unset(CLAIMED_AT);
         HandoffConfirmationDocument changed = template.findAndModify(query, update,
                 FindAndModifyOptions.options().returnNew(true), HandoffConfirmationDocument.class);
         return Optional.ofNullable(changed).map(this::toDomain);
