@@ -51,10 +51,16 @@ TOOL_DESCRIPTIONS = {
         "Não invente itens, números ou preços."
     ),
     "add_order_item": (
-        "Adiciona um par serviço/ambiente ao único pedido em aberto e devolve a lista numerada "
+        "Adiciona um par serviço/ambiente ao pedido em aberto e devolve a lista numerada "
         "atualizada. Use somente quando a pessoa disser claramente o serviço e o ambiente. "
-        "Toda mudança de composição invalida os aceites anteriores; não prometa pagamento antes "
-        "de novo aceite por item."
+        "Se já houver pedido em aberto e a intenção de incluir nele ou contratar separadamente "
+        "for ambígua, pergunte antes de chamar, pedindo na mesma pergunta que a pessoa confirme "
+        "o serviço, o ambiente e a intenção (por exemplo, 'incluir Decor Pintura para o quarto "
+        "no pedido em aberto'). Use orderIntent='ADD_TO_OPEN_ORDER' para incluir no pedido em "
+        "aberto ou orderIntent='NEW_CONTRACT' quando a pessoa pedir uma contratação separada. "
+        "Depois de um pedido pago, um novo item abre automaticamente um novo pedido, "
+        "preservando o anterior. Toda mudança de composição invalida os aceites anteriores; "
+        "não prometa pagamento antes de novo aceite por item."
     ),
     "change_order_item": (
         "Altera o serviço ou o ambiente de um item pelo número da lista. Se a pessoa não disser "
@@ -125,6 +131,11 @@ def _schema(tool_name: str) -> dict:
         parameters["properties"] = {
             "serviceType": {"type": "string"},
             "environment": {"type": "string"},
+            "orderIntent": {
+                "type": "string",
+                "enum": ["ADD_TO_OPEN_ORDER", "NEW_CONTRACT"],
+                "description": "ADD_TO_OPEN_ORDER para incluir no pedido em aberto; NEW_CONTRACT para contratação separada.",
+            },
         }
         parameters["required"] = ["serviceType", "environment"]
     elif tool_name == "change_order_item":

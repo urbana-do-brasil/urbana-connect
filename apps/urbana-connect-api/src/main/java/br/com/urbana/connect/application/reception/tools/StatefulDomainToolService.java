@@ -1,5 +1,6 @@
 package br.com.urbana.connect.application.reception.tools;
 
+import br.com.urbana.connect.application.funds.AiFundsHandoff;
 import br.com.urbana.connect.application.notice.NoticePreferenceService;
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
 import br.com.urbana.connect.application.reception.OpenOrderService;
@@ -23,6 +24,7 @@ import br.com.urbana.connect.domain.payment.model.PaymentProviderUnavailableExce
 import br.com.urbana.connect.domain.reception.model.CustomerFact;
 import br.com.urbana.connect.domain.reception.model.CustomerFactType;
 import br.com.urbana.connect.domain.reception.model.FactConfidence;
+import br.com.urbana.connect.domain.reception.model.HandoffConfirmation;
 import br.com.urbana.connect.domain.reception.model.HumanHandoffIds;
 import br.com.urbana.connect.domain.reception.model.HumanHandoffNotification;
 import br.com.urbana.connect.domain.reception.model.IcpObservationEvent;
@@ -35,6 +37,7 @@ import br.com.urbana.connect.domain.reception.model.ReceptionMessageDirection;
 import br.com.urbana.connect.domain.reception.model.ReceptionMessageSender;
 import br.com.urbana.connect.domain.reception.model.ReceptionMessageType;
 import br.com.urbana.connect.domain.reception.port.out.CustomerFactGateway;
+import br.com.urbana.connect.domain.reception.port.out.HandoffConfirmationGateway;
 import br.com.urbana.connect.domain.reception.port.out.HumanHandoffNotificationGateway;
 import br.com.urbana.connect.domain.reception.port.out.IcpObservationEventGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
@@ -69,13 +72,18 @@ public final class StatefulDomainToolService implements DomainToolService {
     private static final List<String> FISCAL_FIELDS = List.of("personType", "name", "taxId",
             "email", "postalCode", "street", "number", "district", "city", "state");
     public static final String HUMAN_HANDOFF_ACK =
-            "Vou encaminhar sua conversa para a arquiteta, que continuará com você por aqui.";
+            "Encaminhei sua conversa para a arquiteta. Ela continua o atendimento por aqui, neste mesmo WhatsApp. "
+                    + "O pedido segue como estava e nenhuma nova cobrança foi feita.";
+    public static final String PAYMENT_PROOF_HANDOFF_ACK =
+            "Recebi o comprovante. Encaminhei sua conversa para a arquiteta, que vai conferir o pagamento "
+                    + "por aqui, neste mesmo WhatsApp. O pedido segue como estava e nenhuma nova cobrança foi feita.";
     private final CommercialPolicyService policy;
     private final ReceptionConversationGateway conversations;
     private final CustomerFactGateway facts;
     private final ReceptionTranscriptGateway transcript;
     private IcpObservationEventGateway icpObservations;
     private HumanHandoffNotificationGateway handoffNotifications;
+    private HandoffConfirmationGateway handoffConfirmations;
     private TermsAcceptanceUseCase termsAcceptance;
     private PixCheckoutService pixCheckout;
     private FiscalDataService fiscalData;
@@ -127,6 +135,11 @@ public final class StatefulDomainToolService implements DomainToolService {
     @Autowired(required = false)
     public void setHumanHandoffNotificationGateway(HumanHandoffNotificationGateway handoffNotifications) {
         this.handoffNotifications = handoffNotifications;
+    }
+
+    @Autowired(required = false)
+    public void setHandoffConfirmationGateway(HandoffConfirmationGateway handoffConfirmations) {
+        this.handoffConfirmations = handoffConfirmations;
     }
 
     @Autowired(required = false)
@@ -512,7 +525,7 @@ public final class StatefulDomainToolService implements DomainToolService {
         OpenOrderService.OrderView order = openOrders == null ? null : openOrders.get(contactId);
         boolean checkout = order != null && !order.items().isEmpty() && order.allAccepted();
         FiscalFormService.Link link = checkout
-                ? fiscalForms.open(contactId, conversation.id(), order.revision())
+                ? fiscalForms.open(contactId, conversation.id(), order.orderId(), order.revision())
                 : fiscalForms.open(contactId, conversation.id());
         privateLinks.send(conversation, PrivateLinkDelivery.Kind.FISCAL,
                 link.pageUrl(), link.verificationCode(), link.expiresAt());
@@ -692,13 +705,19 @@ public final class StatefulDomainToolService implements DomainToolService {
         ReceptionConversation conversation = conversation(contactId);
         String unitId = OpenOrderService.contractingUnitId(conversation.id(), sourceMessageId,
                 environment);
+        String orderIntent = optionalStringArg(args, "orderIntent");
         OpenOrderService.OrderView order = orderService().addItem(contactId,
-                service.serviceType(), service.name(), environment, sourceMessageId, unitId,
-                context.now());
+                new OpenOrderService.ItemRequest(service.serviceType(), service.name(), environment,
+                        sourceMessageId, unitId), orderIntent, context.now());
         Map<String, Object> payload = orderPayload("ITEM_ADDED", order);
-        payload.put(CUSTOMER_MESSAGE, "Adicionei o item ao pedido. Este é o resumo atualizado:\n"
-                + order.summary()
-                + "\nSe quiser mudar algo, me diga o número do item.");
+        payload.put("newPurchase", order.newPurchase());
+        payload.put(CUSTOMER_MESSAGE, order.newPurchase()
+                ? "Criei um novo pedido para esta contratação. O pedido anterior segue como estava, "
+                    + "sem alterações. Este é o novo resumo:\n" + order.summary()
+                    + "\nSe quiser mudar algo, me diga o número do item."
+                : "Adicionei o item ao pedido. Este é o resumo atualizado:\n"
+                    + order.summary()
+                    + "\nSe quiser mudar algo, me diga o número do item.");
         return payload;
     }
 
@@ -912,6 +931,7 @@ public final class StatefulDomainToolService implements DomainToolService {
         if (human != conversation) {
             human = conversations.save(human);
             persistHandoffNotification(human, context.lease().turnId(), context.now());
+            persistHandoffConfirmation(human, context.now());
         }
         persistHandoffAck(human, context.lease().turnId(), context.now());
         return Map.of("status", "TRANSFERRED", "ownership", "HUMAN",
@@ -959,6 +979,15 @@ public final class StatefulDomainToolService implements DomainToolService {
             // The visible acknowledgement and HUMAN ownership remain safe even
             // when an optional notification sink is unavailable.
         }
+    }
+
+    private void persistHandoffConfirmation(ReceptionConversation human, Instant now) {
+        if (handoffConfirmations == null || AiFundsHandoff.isQueued(human)) {
+            return;
+        }
+        handoffConfirmations.createIfAbsent(HandoffConfirmation.pending(
+                handoffAckEventId(human), handoffId(human), human.id(), human.contactId(),
+                HUMAN_HANDOFF_ACK, now));
     }
 
     private void persistHandoffAck(ReceptionConversation human, String correlationId, Instant now) {

@@ -20,4 +20,5 @@ public class FiscalFormRequestDocument {
     private Instant usedAt;
     private Instant createdAt;
     private Long orderRevision;
+    private String orderId;
 }

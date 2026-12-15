@@ -143,6 +143,35 @@ class HumanHandoffServiceTest {
     }
 
     @Test
+    void requestHumanHandoffToolPersistsThePendingConfirmationWithTheGeneralText() {
+        ReceptionConversationGateway conversations = mock(ReceptionConversationGateway.class);
+        CustomerFactGateway facts = mock(CustomerFactGateway.class);
+        ReceptionTranscriptGateway transcript = mock(ReceptionTranscriptGateway.class);
+        ReceptionConversation ai = ReceptionConversation.start("conversation-1", "poc:ana", NOW);
+        when(conversations.findByContactId("poc:ana")).thenReturn(Optional.of(ai));
+        when(conversations.save(any(ReceptionConversation.class))).thenAnswer(call -> call.getArgument(0));
+        InMemoryHandoffConfirmationGateway confirmations = new InMemoryHandoffConfirmationGateway();
+        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+                conversations, facts, transcript);
+        tools.setHandoffConfirmationGateway(confirmations);
+        ActiveTurnLease lease = new ActiveTurnLease("session-1", "turn-1", "poc:ana", "event-1",
+                ActiveTurnLeaseStatus.RUNNING, NOW, NOW.plusSeconds(60), null, 0);
+
+        tools.execute(DomainToolName.REQUEST_HUMAN_HANDOFF, "poc:ana",
+                Map.of("reason", "cliente não conseguiu enviar o comprovante"),
+                new ToolExecutionContext(lease, NOW));
+
+        ArgumentCaptor<ReceptionConversation> saved = ArgumentCaptor.forClass(ReceptionConversation.class);
+        verify(conversations).save(saved.capture());
+        ReceptionConversation human = saved.getValue();
+        var pending = confirmations.findById(
+                StatefulDomainToolService.handoffAckEventId(human)).orElseThrow();
+        assertThat(pending.text()).isEqualTo(StatefulDomainToolService.HUMAN_HANDOFF_ACK)
+                .doesNotContain("Recebi o comprovante");
+        assertThat(pending.delivered()).isFalse();
+    }
+
+    @Test
     void servicePersistsBackendOwnedHumanTransitionWithoutOfferingAnAiReturn() {
         ReceptionConversationGateway conversations = mock(ReceptionConversationGateway.class);
         ReceptionConversation ai = ReceptionConversation.start("conversation-1", "poc:ana", NOW);
@@ -192,7 +221,7 @@ class HumanHandoffServiceTest {
         verify(transcript, times(2)).appendIfAbsent(messages.capture());
         assertThat(messages.getAllValues()).filteredOn(message -> message.senderType() == ReceptionMessageSender.URBA)
                 .singleElement().extracting(ReceptionMessage::text)
-                .isEqualTo("Vou encaminhar sua conversa para a arquiteta, que continuará com você por aqui.");
+                .isEqualTo(StatefulDomainToolService.HUMAN_HANDOFF_ACK);
         assertThat(messages.getAllValues()).noneMatch(message -> "Vou transferir você agora.".equals(message.text()));
         ArgumentCaptor<ReceptionTurn> saved = ArgumentCaptor.forClass(ReceptionTurn.class);
         verify(turns, times(2)).save(saved.capture());

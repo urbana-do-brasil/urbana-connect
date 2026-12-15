@@ -12,14 +12,17 @@ import br.com.urbana.connect.domain.payment.port.out.JointChargeGateway;
 import br.com.urbana.connect.domain.payment.port.out.PaymentChargeGateway;
 import br.com.urbana.connect.domain.reception.model.ContractingOrder;
 import br.com.urbana.connect.domain.reception.model.ContractingOrderItem;
+import br.com.urbana.connect.domain.reception.model.PaymentStatus;
 import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Routes one durable open order to exactly one active provider charge.
@@ -59,13 +62,28 @@ public class OrderPaymentRouter {
 
     /** Cancels the previous payable order before a new scope is persisted. */
     public void closeForOrderRevision(ReceptionConversation conversation, Instant now) {
+        closeForOrderRevision(conversation, null, now);
+    }
+
+    /**
+     * Cancels only the payable charges that belong to this order. Paid units of
+     * an earlier purchase in the same conversation are historical evidence and
+     * must stay untouched.
+     */
+    public void closeForOrderRevision(ReceptionConversation conversation, ContractingOrder order, Instant now) {
         requireResolvedCheckouts(conversation);
-        JointCharge joint = jointCharges.findCurrentByContactId(conversation.contactId())
-                .filter(charge -> conversation.id().equals(charge.conversationId()))
-                .orElse(null);
+        Set<String> orderUnits = order == null ? null : unitIds(order);
+        JointCharge joint = order == null
+                ? jointCharges.findCurrentByContactId(conversation.contactId())
+                    .filter(charge -> conversation.id().equals(charge.conversationId()))
+                    .orElse(null)
+                : currentJointForOrder(order)
+                    .filter(charge -> conversation.id().equals(charge.conversationId()))
+                    .orElse(null);
         requireJointCanBeReplaced(joint);
         List<PaymentCharge> units = charges.findByConversationId(conversation.id()).stream()
                 .filter(PaymentCharge::current)
+                .filter(charge -> orderUnits == null || orderUnits.contains(charge.contractingUnitId()))
                 .toList();
         if (units.stream().anyMatch(charge -> charge.status() == PaymentChargeStatus.RELEASED
                 || charge.status() == PaymentChargeStatus.PENDING_CREATION
@@ -80,6 +98,46 @@ public class OrderPaymentRouter {
         for (PaymentCharge charge : payable) {
             closeUnitForMethodSwitch(charge, now);
         }
+    }
+
+    /**
+     * True when an order already has a released provider charge (or a legacy
+     * confirmed payment). Such an order cannot be edited or charged again; a
+     * new purchase needs its own order and charge documents.
+     */
+    public boolean isOrderClosed(ReceptionConversation conversation, ContractingOrder order) {
+        if (order == null || order.empty()) {
+            return false;
+        }
+        if (conversation.paymentStatus() == PaymentStatus.CONFIRMED) {
+            return true;
+        }
+        Set<String> units = unitIds(order);
+        boolean singleReleased = charges.findByConversationId(conversation.id()).stream()
+                .anyMatch(charge -> units.contains(charge.contractingUnitId())
+                        && charge.status() == PaymentChargeStatus.RELEASED);
+        if (singleReleased) {
+            return true;
+        }
+        return currentJointForOrder(order).filter(JointCharge::released).isPresent()
+                || jointCharges.findByContactId(conversation.contactId()).stream()
+                    .anyMatch(charge -> charge.released() && overlaps(charge, units));
+    }
+
+    private static Set<String> unitIds(ContractingOrder order) {
+        Set<String> units = new LinkedHashSet<>();
+        for (ContractingOrderItem item : order.items()) {
+            units.add(item.contractingUnitId());
+        }
+        return units;
+    }
+
+    private static boolean overlaps(JointCharge charge, Set<String> units) {
+        return charge.items().stream().anyMatch(item -> units.contains(item.contractingUnitId()));
+    }
+
+    private java.util.Optional<JointCharge> currentJointForOrder(ContractingOrder order) {
+        return jointCharges.findCurrentForOrder(order.contactId(), unitIds(order));
     }
 
     public OrderPaymentResult createOrResume(ReceptionConversation conversation, ContractingOrder order,
@@ -108,7 +166,7 @@ public class OrderPaymentRouter {
 
     private OrderPaymentResult singleUnit(ReceptionConversation conversation, ContractingOrder order,
                                           ContractingOrderItem item, PaymentMethod method, Instant now) {
-        JointCharge currentJoint = jointCharges.findCurrentByContactId(order.contactId()).orElse(null);
+        JointCharge currentJoint = currentJointForOrder(order).orElse(null);
         requireJointCanBeReplaced(currentJoint);
         PaymentCharge currentUnit = charges.findCurrentByContractingUnitId(item.contractingUnitId())
                 .orElse(null);
@@ -117,7 +175,7 @@ public class OrderPaymentRouter {
         }
 
         closeJoint(currentJoint, now);
-        closeOtherUnits(order.conversationId(), item.contractingUnitId(), now);
+        closeOtherUnits(order, item.contractingUnitId(), now);
         ReceptionConversation projection = projectUnit(conversation, item, now);
         PaymentCharge methodSwitchPrevious = null;
         if (currentUnit != null && !currentUnit.uses(method)) {
@@ -133,14 +191,14 @@ public class OrderPaymentRouter {
 
     private OrderPaymentResult joint(ReceptionConversation conversation, ContractingOrder order,
                                      PaymentMethod method, Instant now) {
-        JointCharge currentJoint = jointCharges.findCurrentByContactId(order.contactId()).orElse(null);
+        JointCharge currentJoint = currentJointForOrder(order).orElse(null);
         if (currentJoint != null && currentJoint.released()) {
             throw new IllegalStateException("briefing is already released for this joint charge");
         }
         List<String> presentationIds = order.items().stream()
                 .map(ContractingOrderItem::termsPresentationId)
                 .toList();
-        closeOtherUnits(order.conversationId(), null, now);
+        closeOtherUnits(order, null, now);
         JointChargeResult result = jointChargesService.createOrResume(conversation, presentationIds,
                 method.providerBillingType(), now);
         return jointResult(result, order, method.providerBillingType());
@@ -211,10 +269,12 @@ public class OrderPaymentRouter {
         jointCharges.save(previous.supersede(previous.id(), now));
     }
 
-    private void closeOtherUnits(String conversationId, String keptUnitId, Instant now) {
+    private void closeOtherUnits(ContractingOrder order, String keptUnitId, Instant now) {
+        Set<String> orderUnits = unitIds(order);
         List<PaymentCharge> previous = new ArrayList<>();
-        for (PaymentCharge charge : charges.findByConversationId(conversationId)) {
-            if (!charge.current() || Objects.equals(charge.contractingUnitId(), keptUnitId)) {
+        for (PaymentCharge charge : charges.findByConversationId(order.conversationId())) {
+            if (!charge.current() || Objects.equals(charge.contractingUnitId(), keptUnitId)
+                    || !orderUnits.contains(charge.contractingUnitId())) {
                 continue;
             }
             if (charge.status() == PaymentChargeStatus.RELEASED) {

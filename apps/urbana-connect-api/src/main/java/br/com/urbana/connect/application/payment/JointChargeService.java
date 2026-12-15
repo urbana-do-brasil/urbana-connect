@@ -46,6 +46,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -164,11 +165,14 @@ public class JointChargeService {
         List<PaymentCharge> unitHistory = unitCharges == null ? List.of()
                 : unitCharges.findByConversationId(conversation.id());
         CheckoutReconciliation.requireResolved(unitHistory, charges.findByContactId(conversation.contactId()));
-        if (unitHistory.stream().anyMatch(charge -> charge.current())) {
+        Set<String> orderUnits = drafts.stream().map(JointChargeItemDraft::contractingUnitId)
+                .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
+        if (unitHistory.stream().anyMatch(charge -> charge.current()
+                && (orders == null || orderUnits.contains(charge.contractingUnitId())))) {
             throw new IllegalStateException("a unit charge already exists for this order");
         }
 
-        JointCharge current = charges.findCurrentByContactId(conversation.contactId()).orElse(null);
+        JointCharge current = currentJointForOrder(conversation, orderUnits, orders == null);
         if (current != null) {
             boolean sameItems = current.sameItems(drafts);
             boolean sameMethod = paymentMethod.matchesProviderBillingType(current.billingType());
@@ -246,6 +250,14 @@ public class JointChargeService {
         }
         prepareConversationProjection(active, now);
         return result(active, rawTokens, false);
+    }
+
+    private JointCharge currentJointForOrder(ReceptionConversation conversation, Set<String> orderUnits,
+                                             boolean legacyUnscoped) {
+        if (legacyUnscoped) {
+            return charges.findCurrentByContactId(conversation.contactId()).orElse(null);
+        }
+        return charges.findCurrentForOrder(conversation.contactId(), orderUnits).orElse(null);
     }
 
     private void closePreviousCharge(JointCharge current, String replacementId, Instant now) {

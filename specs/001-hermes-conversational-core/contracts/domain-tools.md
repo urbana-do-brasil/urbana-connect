@@ -62,11 +62,17 @@ Leitura do pedido em aberto durável da conversa. Retorna `items` numerados com
 
 ## `add_order_item`
 
-Input: `serviceType`, `environment`.
+Input: `serviceType`, `environment`, `orderIntent` opcional (`ADD_TO_OPEN_ORDER`
+ou `NEW_CONTRACT`).
 
 Exige que o serviço exista no catálogo aprovado e que o ambiente seja
-suportado por mensagem do turno atual. Cria uma nova revisão do pedido e
-invalida todos os aceites anteriores. Retorna a lista numerada e o total.
+suportado por mensagem do turno atual. Em um pedido em aberto ainda não pago,
+cria uma nova revisão e invalida todos os aceites anteriores. Se o pedido atual
+já foi pago, ou se a pessoa pediu uma contratação separada, abre um novo pedido
+na mesma conversa preservando o anterior; o novo pedido exige resumo, termos,
+avisos e cobrança próprios. Com outro pedido em aberto, `NEW_CONTRACT` é
+recusado com explicação e sem nova cobrança. Retorna a lista numerada, o total e
+`newPurchase`.
 
 ## `change_order_item`
 

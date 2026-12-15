@@ -67,7 +67,7 @@ class PrivatePixCheckoutHttpTest {
 
     @Test
     void aLinkForAnEarlierOrderRevisionCannotCreateOrLoadPix() throws Exception {
-        when(forms.verify("test-token", "123456")).thenReturn(request(1L, NOW));
+        when(forms.verify("test-token", "123456")).thenReturn(request("order-1", 1L, NOW));
         when(orders.get("poc:customer")).thenReturn(orderView(2L));
 
         mvc.perform(post(PATH + "/api/pix").contentType(MediaType.APPLICATION_JSON)
@@ -78,7 +78,7 @@ class PrivatePixCheckoutHttpTest {
 
     @Test
     void afterFiscalSubmissionTheSamePageReceivesThePendingOrderPixAndNoBriefingLocator() throws Exception {
-        when(forms.verify("test-token", "123456")).thenReturn(request(1L, NOW));
+        when(forms.verify("test-token", "123456")).thenReturn(request("order-1", 1L, NOW));
         OpenOrderService.OrderView order = orderView(1L);
         when(orders.get("poc:customer")).thenReturn(order);
         var result = new OrderPaymentResult("SINGLE", "AWAITING_PAYMENT", "charge", "provider-charge",
@@ -101,14 +101,14 @@ class PrivatePixCheckoutHttpTest {
                 .andExpect(jsonPath("$.briefingUrl").doesNotExist());
     }
 
-    private static FiscalFormRequest request(long revision, Instant usedAt) {
+    private static FiscalFormRequest request(String orderId, long revision, Instant usedAt) {
         return new FiscalFormRequest("form", "hash", "poc:customer", "conversation",
-                NOW.plusSeconds(120), usedAt, NOW, revision);
+                NOW.plusSeconds(120), usedAt, NOW, revision, orderId);
     }
 
     private static OpenOrderService.OrderView orderView(long revision) {
         return new OpenOrderService.OrderView(List.of(), new BigDecimal("400"), "Sala",
-                true, null, revision, List.of());
+                true, null, revision, List.of(), false, "order-1");
     }
 
     @TestConfiguration

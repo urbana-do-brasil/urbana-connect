@@ -9,6 +9,7 @@ import br.com.urbana.connect.application.reception.tools.DomainToolService;
 import br.com.urbana.connect.application.reception.tools.StatefulDomainToolService;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataChannelAddressRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataContractingOrderRepository;
+import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataHandoffConfirmationRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataCustomerFactRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataReceptionConversationRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataReceptionMessageRepository;
@@ -50,6 +51,8 @@ class PocReceptionConfigurationTest {
         SpringDataReceptionTurnRepository turnRepository = mock(SpringDataReceptionTurnRepository.class);
         SpringDataContractingOrderRepository contractingOrderRepository =
                 mock(SpringDataContractingOrderRepository.class);
+        SpringDataHandoffConfirmationRepository handoffConfirmationRepository =
+                mock(SpringDataHandoffConfirmationRepository.class);
         SpringDataChannelAddressRepository channelAddressRepository =
                 mock(SpringDataChannelAddressRepository.class);
         SpringDataPocPendingEventRepository pendingEventRepository = mock(SpringDataPocPendingEventRepository.class);
@@ -66,6 +69,7 @@ class PocReceptionConfigurationTest {
                 .withBean(SpringDataReceptionTurnRepository.class, () -> turnRepository)
                 .withBean(SpringDataChannelAddressRepository.class, () -> channelAddressRepository)
                 .withBean(SpringDataContractingOrderRepository.class, () -> contractingOrderRepository)
+                .withBean(SpringDataHandoffConfirmationRepository.class, () -> handoffConfirmationRepository)
                 .withBean(SpringDataPocPendingEventRepository.class, () -> pendingEventRepository)
                 .withBean(SpringDataTermsConsentAuditRepository.class, () -> termsConsentAuditRepository)
                 .withBean(MongoTemplate.class, () -> mongoTemplate)

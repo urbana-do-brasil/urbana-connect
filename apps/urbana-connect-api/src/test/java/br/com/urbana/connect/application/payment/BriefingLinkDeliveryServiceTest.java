@@ -66,6 +66,35 @@ class BriefingLinkDeliveryServiceTest {
                 .briefingTokenHash()).isEqualTo("hash-quarto");
     }
 
+    @Test
+    void newOrderWithoutAChargeCanRecoverThePreviousReleasedSingleBriefing() {
+        MemoryCharges charges = new MemoryCharges();
+        charges.current = releasedCharge("old-hash");
+        var service = service(newPurchase(), charges, new MemoryJointCharges(), BASE, new MemoryRetentions());
+
+        assertThat(service.reissueCurrentLink(CONTACT, NOW.plusSeconds(30))).isPresent();
+        assertThat(charges.saves).hasSize(1);
+        assertThat(charges.current.briefingTokenHash()).isNotEqualTo("old-hash");
+    }
+
+    @Test
+    void recurringOrderSkipsDisposedUnitsWhenRecoveringAnOlderJointBriefing() {
+        MemoryJointCharges joints = new MemoryJointCharges(releasedJointCharge());
+        var disposed = retention(UNIT, BriefingRetention.DISPOSED);
+        var service = service(newPurchase(), new MemoryCharges(), joints, BASE, new MemoryRetentions(disposed));
+
+        assertThat(service.reissueCurrentLink(CONTACT, NOW.plusSeconds(30))).isPresent();
+        assertThat(joints.current.itemByContractingUnitId(UNIT).orElseThrow().briefingTokenHash())
+                .isEqualTo("hash-sala");
+        assertThat(joints.current.itemByContractingUnitId("unit-quarto").orElseThrow().briefingTokenHash())
+                .isNotEqualTo("hash-quarto");
+    }
+
+    private static MemoryConversations newPurchase() {
+        return new MemoryConversations(ReceptionConversation.start("conversation-1", CONTACT, NOW)
+                .bindContractingUnit("unit-new", "varanda", "new-message", NOW.plusSeconds(20)));
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {BriefingRetention.DISPOSING, BriefingRetention.DISPOSED})
     void refusesToReissueASingleUnitWhileDispositionBlocksContent(String status) {
@@ -307,7 +336,8 @@ class BriefingLinkDeliveryServiceTest {
 
         @Override
         public Optional<BriefingRetention> findByContractingUnitId(String contractingUnitId) {
-            return sequence.isEmpty() ? value : sequence.remove(0);
+            return sequence.isEmpty() ? value.filter(entry -> entry.contractingUnitId().equals(contractingUnitId))
+                    : sequence.remove(0);
         }
 
         @Override
@@ -389,7 +419,7 @@ class BriefingLinkDeliveryServiceTest {
 
         @Override
         public Optional<PaymentCharge> findCurrentByContractingUnitId(String contractingUnitId) {
-            return Optional.ofNullable(current);
+            return Optional.ofNullable(current).filter(charge -> charge.contractingUnitId().equals(contractingUnitId));
         }
 
         @Override

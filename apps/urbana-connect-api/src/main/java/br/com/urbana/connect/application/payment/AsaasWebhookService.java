@@ -17,6 +17,7 @@ import br.com.urbana.connect.domain.payment.port.out.BriefingReleaseNoticeGatewa
 import br.com.urbana.connect.domain.payment.port.out.JointChargeGateway;
 import br.com.urbana.connect.domain.payment.port.out.PaymentChargeGateway;
 import br.com.urbana.connect.domain.payment.port.out.PaymentEventGateway;
+import br.com.urbana.connect.domain.reception.model.ContractingOrder;
 import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 import br.com.urbana.connect.domain.reception.port.out.ContractingOrderGateway;
@@ -404,11 +405,9 @@ public class AsaasWebhookService {
     }
 
     private Result release(PaymentCharge charge, String providerStatus, Instant now) {
-        if (orders != null && orders.findByConversationId(charge.conversationId())
-                .filter(order -> order.items().size() != 1 || order.items().stream().noneMatch(item ->
-                        item.accepted() && item.contractingUnitId().equals(charge.contractingUnitId())
-                                && item.termsPresentationId().equals(charge.termsPresentationId())))
-                .isPresent()) {
+        if (orders != null && orders.findByContractingUnitId(charge.contractingUnitId())
+                .or(() -> orders.findByConversationId(charge.conversationId()))
+                .filter(order -> !unitMatchesOrder(charge, order)).isPresent()) {
             charges.save(charge.markReview("ORDER_SCOPE_CHANGED", providerStatus, now));
             return Result.REVIEW_REQUIRED;
         }
@@ -478,13 +477,8 @@ public class AsaasWebhookService {
     }
 
     private Result releaseJoint(JointCharge charge, BigDecimal amount, String status, Instant now) {
-        if (orders != null && orders.findByConversationId(charge.conversationId())
-                .filter(order -> order.items().size() != charge.items().size()
-                        || order.items().stream().anyMatch(item -> !item.accepted()
-                                || charge.itemByContractingUnitId(item.contractingUnitId())
-                                .filter(paid -> paid.termsPresentationId().equals(item.termsPresentationId()))
-                                .isEmpty()))
-                .isPresent()) {
+        if (orders != null && orderOwningJoint(charge)
+                .filter(order -> !jointMatchesOrder(charge, order)).isPresent()) {
             jointCharges.save(charge.markReview("ORDER_SCOPE_CHANGED", status, now));
             return Result.REVIEW_REQUIRED;
         }
@@ -496,6 +490,31 @@ public class AsaasWebhookService {
 
         reconcileReleasedJoint(charge, now);
         return Result.RELEASED;
+    }
+
+    private static boolean unitMatchesOrder(PaymentCharge charge, ContractingOrder order) {
+        if (order.items().size() != 1) {
+            return false;
+        }
+        var item = order.items().getFirst();
+        return item.accepted() && item.contractingUnitId().equals(charge.contractingUnitId())
+                && item.termsPresentationId().equals(charge.termsPresentationId());
+    }
+
+    private Optional<ContractingOrder> orderOwningJoint(JointCharge charge) {
+        return charge.items().stream()
+                .map(item -> orders.findByContractingUnitId(item.contractingUnitId()))
+                .flatMap(Optional::stream)
+                .findFirst()
+                .or(() -> orders.findByConversationId(charge.conversationId()));
+    }
+
+    private static boolean jointMatchesOrder(JointCharge charge, ContractingOrder order) {
+        return order.items().size() == charge.items().size()
+                && order.items().stream().noneMatch(item -> !item.accepted()
+                        || charge.itemByContractingUnitId(item.contractingUnitId())
+                            .filter(paid -> paid.termsPresentationId().equals(item.termsPresentationId()))
+                            .isEmpty());
     }
 
     private Result recordBlockedJointCapture(JointCharge charge, BigDecimal amount, String status, Instant now) {

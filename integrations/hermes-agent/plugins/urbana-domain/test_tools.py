@@ -102,6 +102,9 @@ class PluginToolsTest(unittest.TestCase):
         pay = next(item["schema"] for item in registered if item["name"] == "prepare_order_payment")
 
         self.assertEqual(add["parameters"]["required"], ["serviceType", "environment"])
+        self.assertEqual(add["parameters"]["properties"]["orderIntent"]["enum"],
+                         ["ADD_TO_OPEN_ORDER", "NEW_CONTRACT"])
+        self.assertIn("ambígua", add["description"].lower())
         self.assertEqual(change["parameters"]["required"], ["itemNumber"])
         self.assertEqual(remove["parameters"]["required"], ["itemNumber"])
         self.assertEqual(pay["parameters"]["properties"]["method"]["enum"], ["PIX", "CARD"])
@@ -129,6 +132,33 @@ class PluginToolsTest(unittest.TestCase):
                                {"task_id": "session-1"}, None)
 
         self.assertFalse(json.loads(result)["ok"])
+
+    def test_add_order_item_forwards_valid_order_intent_and_rejects_unknown_value(self):
+        requests = []
+
+        def opener(req, timeout):
+            requests.append(json.loads(req.data.decode("utf-8")))
+            return FakeResponse({"ok": True, "result": {"status": "ITEM_ADDED", "newPurchase": True}})
+
+        result = dispatch_tool("add_order_item", {
+            "serviceType": "Decor Pintura",
+            "environment": "quarto",
+            "orderIntent": "NEW_CONTRACT",
+        }, {"task_id": "session-1"}, PluginClient("http://internal", "token", opener))
+
+        self.assertEqual(json.loads(result)["ok"], True)
+        self.assertEqual(requests[0]["arguments"], {
+            "serviceType": "Decor Pintura",
+            "environment": "quarto",
+            "orderIntent": "NEW_CONTRACT",
+        })
+
+        invalid = dispatch_tool("add_order_item", {
+            "serviceType": "Decor Pintura",
+            "environment": "quarto",
+            "orderIntent": "OTHER",
+        }, {"task_id": "session-1"}, None)
+        self.assertFalse(json.loads(invalid)["ok"])
 
     def test_fiscal_schema_opens_private_form_without_model_fields(self):
         registered = []
@@ -225,6 +255,15 @@ class PluginToolsTest(unittest.TestCase):
         self.assertIn("quando a pergunta sobre um serviço identificado for sobre o que recebe ou como funciona",
                       description)
         self.assertIn("responda somente esse ponto, sem listar todas as entregas", description)
+
+    def test_order_intent_clarification_requires_service_environment_and_intent_in_the_reply(self):
+        soul = (Path(__file__).resolve().parents[2] / "profile" / "SOUL.md").read_text()
+        collapsed = " ".join(soul.lower().split())
+        self.assertIn("confirme o serviço, o ambiente e a intenção", collapsed)
+        self.assertIn("incluir decor pintura para o quarto no pedido em aberto", collapsed)
+        description = plugin._schema("add_order_item")["description"].lower()
+        self.assertIn("confirme o serviço, o ambiente e a intenção", description)
+        self.assertIn("incluir decor pintura para o quarto no pedido em aberto", description)
 
     def test_handler_forwards_runtime_session_only(self):
         requests = []
