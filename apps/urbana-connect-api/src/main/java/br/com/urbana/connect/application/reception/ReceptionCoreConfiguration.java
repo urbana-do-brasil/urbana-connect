@@ -1,12 +1,15 @@
 package br.com.urbana.connect.application.reception;
 
 import br.com.urbana.connect.domain.reception.port.out.ContractingOrderGateway;
+import br.com.urbana.connect.domain.reception.port.out.HandoffConfirmationGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 import br.com.urbana.connect.domain.reception.port.out.TermsConsentAuditGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.MongoContractingOrderGateway;
+import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.MongoHandoffConfirmationGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.MongoReceptionConversationGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.MongoTermsConsentAuditGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataContractingOrderRepository;
+import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataHandoffConfirmationRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataReceptionConversationRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataTermsConsentAuditRepository;
 import org.springframework.context.annotation.Bean;
@@ -42,6 +45,12 @@ public class ReceptionCoreConfiguration {
     public ContractingOrderGateway contractingOrderGateway(
             SpringDataContractingOrderRepository repository, MongoTemplate template) {
         return new MongoContractingOrderGateway(repository, template);
+    }
+
+    @Bean
+    public HandoffConfirmationGateway handoffConfirmationGateway(
+            SpringDataHandoffConfirmationRepository repository, MongoTemplate template) {
+        return new MongoHandoffConfirmationGateway(repository, template);
     }
 
     @Bean
