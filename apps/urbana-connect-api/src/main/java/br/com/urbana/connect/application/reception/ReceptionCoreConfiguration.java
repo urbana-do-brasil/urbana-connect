@@ -49,8 +49,8 @@ public class ReceptionCoreConfiguration {
 
     @Bean
     public HandoffConfirmationGateway handoffConfirmationGateway(
-            SpringDataHandoffConfirmationRepository repository) {
-        return new MongoHandoffConfirmationGateway(repository);
+            SpringDataHandoffConfirmationRepository repository, MongoTemplate template) {
+        return new MongoHandoffConfirmationGateway(repository, template);
     }
 
     @Bean

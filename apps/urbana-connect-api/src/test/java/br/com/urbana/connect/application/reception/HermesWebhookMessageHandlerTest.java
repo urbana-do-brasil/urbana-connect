@@ -23,6 +23,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -119,7 +120,7 @@ class HermesWebhookMessageHandlerTest {
                         ReceptionOrchestrator.TurnStatus.BLOCKED_BY_HUMAN, null),
                 receipt("wamid-handoff", "correlation-handoff",
                         ReceptionOrchestrator.TurnStatus.DUPLICATE, null));
-        when(orchestrator.pendingHandoffConfirmation(any()))
+        when(orchestrator.claimHandoffConfirmation(anyString()))
                 .thenReturn(Optional.of(confirmation), Optional.empty());
 
         handler.handle(message, RECEIVED_AT);
@@ -127,6 +128,22 @@ class HermesWebhookMessageHandlerTest {
 
         verify(whatsapp).sendTextMessage("5511999999999", confirmation.text());
         verify(orchestrator).markHandoffConfirmationSent(confirmation);
+        verify(orchestrator, never()).markHandoffConfirmationFailed(any(), any());
+    }
+
+    @Test
+    void doesNotSendWhenAnotherWebhookAlreadyClaimedTheConfirmation() {
+        InboundWhatsAppMessage message = new InboundWhatsAppMessage(
+                "5511999999999", "quero falar com a arquiteta", "", "", "text", "wamid-claimed");
+        when(orchestrator.process(any())).thenReturn(
+                receipt("wamid-claimed", "correlation-claimed",
+                        ReceptionOrchestrator.TurnStatus.BLOCKED_BY_HUMAN, null));
+        when(orchestrator.claimHandoffConfirmation(anyString())).thenReturn(Optional.empty());
+
+        handler.handle(message, RECEIVED_AT);
+
+        verify(whatsapp, never()).sendTextMessage(any(), any());
+        verify(orchestrator, never()).markHandoffConfirmationSent(any());
         verify(orchestrator, never()).markHandoffConfirmationFailed(any(), any());
     }
 
@@ -140,8 +157,8 @@ class HermesWebhookMessageHandlerTest {
                         ReceptionOrchestrator.TurnStatus.BLOCKED_BY_HUMAN, null),
                 receipt("wamid-fail", "correlation-fail",
                         ReceptionOrchestrator.TurnStatus.DUPLICATE, null));
-        when(orchestrator.pendingHandoffConfirmation(anyString()))
-                .thenReturn(Optional.of(confirmation));
+        when(orchestrator.claimHandoffConfirmation(anyString()))
+                .thenReturn(Optional.of(confirmation), Optional.of(confirmation), Optional.empty());
         doThrow(new IllegalStateException("provider unavailable"))
                 .doNothing()
                 .when(whatsapp).sendTextMessage("5511999999999", confirmation.text());
@@ -152,6 +169,76 @@ class HermesWebhookMessageHandlerTest {
 
         verify(orchestrator).markHandoffConfirmationFailed(any(HandoffConfirmation.class), any(RuntimeException.class));
         verify(orchestrator).markHandoffConfirmationSent(confirmation);
+    }
+
+    @Test
+    void aPersistenceFailureAfterSendingRetriesOnlyTheWriteAndKeepsTheClaim() {
+        InboundWhatsAppMessage message = new InboundWhatsAppMessage(
+                "5511999999999", "quero falar com a arquiteta", "", "", "text", "wamid-write");
+        HandoffConfirmation confirmation = confirmation("handoff-write");
+        when(orchestrator.process(any())).thenReturn(
+                receipt("wamid-write", "correlation-write",
+                        ReceptionOrchestrator.TurnStatus.BLOCKED_BY_HUMAN, null),
+                receipt("wamid-write", "correlation-write",
+                        ReceptionOrchestrator.TurnStatus.DUPLICATE, null));
+        when(orchestrator.claimHandoffConfirmation(anyString()))
+                .thenReturn(Optional.of(confirmation), Optional.empty());
+        doThrow(new IllegalStateException("write failed"))
+                .doNothing()
+                .when(orchestrator).markHandoffConfirmationSent(confirmation);
+
+        handler.handle(message, RECEIVED_AT);
+        handler.handle(message, RECEIVED_AT);
+
+        verify(whatsapp, times(1)).sendTextMessage("5511999999999", confirmation.text());
+        verify(orchestrator, times(2)).markHandoffConfirmationSent(confirmation);
+        verify(orchestrator, never()).markHandoffConfirmationFailed(any(), any());
+    }
+
+    @Test
+    void aPermanentPersistenceFailureNeverReleasesTheClaimForAnotherSend() {
+        InboundWhatsAppMessage message = new InboundWhatsAppMessage(
+                "5511999999999", "quero falar com a arquiteta", "", "", "text", "wamid-permanent");
+        HandoffConfirmation confirmation = confirmation("handoff-permanent");
+        when(orchestrator.process(any())).thenReturn(
+                receipt("wamid-permanent", "correlation-permanent",
+                        ReceptionOrchestrator.TurnStatus.BLOCKED_BY_HUMAN, null),
+                receipt("wamid-permanent", "correlation-permanent",
+                        ReceptionOrchestrator.TurnStatus.DUPLICATE, null));
+        when(orchestrator.claimHandoffConfirmation(anyString()))
+                .thenReturn(Optional.of(confirmation), Optional.empty());
+        doThrow(new IllegalStateException("database unavailable"))
+                .when(orchestrator).markHandoffConfirmationSent(confirmation);
+
+        assertThatThrownBy(() -> handler.handle(message, RECEIVED_AT))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("database");
+        handler.handle(message, RECEIVED_AT);
+
+        verify(whatsapp, times(1)).sendTextMessage("5511999999999", confirmation.text());
+        verify(orchestrator, times(2)).markHandoffConfirmationSent(confirmation);
+        verify(orchestrator, never()).markHandoffConfirmationFailed(any(), any());
+    }
+
+    @Test
+    void aPaymentProofWebhookIsProcessedAndReceivesTheSpecificConfirmation() {
+        InboundWhatsAppMessage message = new InboundWhatsAppMessage(
+                "5511999999999", "", "", "", "payment_proof", "wamid-proof");
+        HandoffConfirmation confirmation = HandoffConfirmation.pending(
+                "confirmation-proof", "handoff-proof", "conversation-1", "wa:5511999999999",
+                "Recebi o comprovante. Encaminhei sua conversa para a arquiteta.", RECEIVED_AT);
+        when(orchestrator.process(any())).thenReturn(
+                receipt("wamid-proof", "correlation-proof",
+                        ReceptionOrchestrator.TurnStatus.BLOCKED_BY_HUMAN, null));
+        when(orchestrator.claimHandoffConfirmation(anyString())).thenReturn(Optional.of(confirmation));
+
+        handler.handle(message, RECEIVED_AT);
+
+        ArgumentCaptor<InboundConversationEvent> eventCaptor =
+                ArgumentCaptor.forClass(InboundConversationEvent.class);
+        verify(orchestrator).process(eventCaptor.capture());
+        assertThat(eventCaptor.getValue().type()).isEqualTo(ReceptionMessageType.PAYMENT_PROOF);
+        assertThat(eventCaptor.getValue().isPaymentProof()).isTrue();
+        verify(whatsapp).sendTextMessage("5511999999999", confirmation.text());
     }
 
     private static HandoffConfirmation confirmation(String handoffId) {

@@ -24,4 +24,5 @@ public class HandoffConfirmationDocument {
     private Instant sentAt;
     private int attempts;
     private Instant lastAttemptAt;
+    private Instant claimedAt;
 }

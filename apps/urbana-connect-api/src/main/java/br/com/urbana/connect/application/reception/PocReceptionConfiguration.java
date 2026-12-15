@@ -117,6 +117,7 @@ public class PocReceptionConfiguration {
                                                        ObjectProvider<MinorConsentService> minorConsent,
                                                        ObjectProvider<NoticePreferenceService> noticePreferences,
                                                         ObjectProvider<OpenOrderService> openOrders,
+                                                        ObjectProvider<br.com.urbana.connect.domain.reception.port.out.HandoffConfirmationGateway> handoffConfirmations,
                                                         PrivateLinkDelivery privateLinks,
                                                        @Qualifier("notifyingHandoffGateway")
                                                        HumanHandoffNotificationGateway handoffNotifications) {
@@ -130,6 +131,7 @@ public class PocReceptionConfiguration {
         noticePreferences.ifAvailable(tools::setNoticePreferenceService);
         openOrders.ifAvailable(tools::setOpenOrderService);
         tools.setHumanHandoffNotificationGateway(handoffNotifications);
+        handoffConfirmations.ifAvailable(tools::setHandoffConfirmationGateway);
         return tools;
     }
 

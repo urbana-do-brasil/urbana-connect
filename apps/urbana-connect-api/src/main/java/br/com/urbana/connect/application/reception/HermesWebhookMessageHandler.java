@@ -2,6 +2,7 @@ package br.com.urbana.connect.application.reception;
 
 import br.com.urbana.connect.application.conversation.InboundWhatsAppMessage;
 import br.com.urbana.connect.domain.conversation.port.out.WhatsAppMessageGateway;
+import br.com.urbana.connect.domain.reception.model.HandoffConfirmation;
 import br.com.urbana.connect.domain.reception.model.ReceptionMessageType;
 import br.com.urbana.connect.domain.reception.port.out.ChannelAddressGateway;
 import br.com.urbana.connect.interfaces.rest.WebhookCanonicalEventMapper;
@@ -10,10 +11,12 @@ import org.slf4j.LoggerFactory;
 
 import java.time.Instant;
 import java.util.Objects;
+import java.util.Optional;
 
 /** Hermes-first adapter for the official WhatsApp webhook. */
 public final class HermesWebhookMessageHandler {
     private static final Logger LOGGER = LoggerFactory.getLogger(HermesWebhookMessageHandler.class);
+    private static final int PERSISTENCE_ATTEMPTS = 2;
 
     private final ReceptionOrchestrator orchestrator;
     private final WhatsAppMessageGateway whatsapp;
@@ -41,7 +44,8 @@ public final class HermesWebhookMessageHandler {
             addresses.remember(event.contactId(), message.phoneNumber());
         }
         if (event.type() != ReceptionMessageType.TEXT
-                && event.type() != ReceptionMessageType.INTERACTIVE) {
+                && event.type() != ReceptionMessageType.INTERACTIVE
+                && !event.isPaymentProof()) {
             LOGGER.info("Mensagem WhatsApp ignorada pelo fluxo textual Hermes: type={} providerMessageId={}",
                     event.type(), event.providerMessageId());
             return;
@@ -61,24 +65,43 @@ public final class HermesWebhookMessageHandler {
     }
 
     /**
-     * Sends the deterministic handoff confirmation once. The transcript record
-     * is written by the backend when the queue accepts the conversation; only
-     * a successful channel send marks this separate delivery as complete, so a
-     * provider failure can be retried without duplicating the message.
+     * Claims the deterministic handoff confirmation before touching the
+     * channel, so concurrent webhooks can never send it twice. A channel
+     * failure releases the claim for retry; a persistence failure after a
+     * successful channel send keeps the claim held and retries only the write
+     * that records success.
      */
     private void deliverHandoffConfirmation(InboundWhatsAppMessage message, String contactId) {
-        java.util.Optional<br.com.urbana.connect.domain.reception.model.HandoffConfirmation> pending =
-                orchestrator.pendingHandoffConfirmation(contactId);
+        Optional<HandoffConfirmation> pending = orchestrator.claimHandoffConfirmation(contactId);
         if (pending.isEmpty()) {
             return;
         }
-        br.com.urbana.connect.domain.reception.model.HandoffConfirmation confirmation = pending.orElseThrow();
+        HandoffConfirmation confirmation = pending.orElseThrow();
         try {
             whatsapp.sendTextMessage(message.phoneNumber(), confirmation.text());
-            orchestrator.markHandoffConfirmationSent(confirmation);
-        } catch (RuntimeException failure) {
-            orchestrator.markHandoffConfirmationFailed(confirmation, failure);
-            throw failure;
+        } catch (RuntimeException channelFailure) {
+            try {
+                orchestrator.markHandoffConfirmationFailed(confirmation, channelFailure);
+            } catch (RuntimeException persistenceFailure) {
+                channelFailure.addSuppressed(persistenceFailure);
+            }
+            throw channelFailure;
         }
+        persistSent(confirmation);
+    }
+
+    private void persistSent(HandoffConfirmation confirmation) {
+        RuntimeException lastFailure = null;
+        for (int attempt = 1; attempt <= PERSISTENCE_ATTEMPTS; attempt++) {
+            try {
+                orchestrator.markHandoffConfirmationSent(confirmation);
+                return;
+            } catch (RuntimeException failure) {
+                lastFailure = failure;
+            }
+        }
+        throw lastFailure == null
+                ? new IllegalStateException("handoff confirmation persistence failed")
+                : lastFailure;
     }
 }
