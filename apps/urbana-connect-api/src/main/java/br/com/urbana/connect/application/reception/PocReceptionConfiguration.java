@@ -117,6 +117,7 @@ public class PocReceptionConfiguration {
                                                        ObjectProvider<MinorConsentService> minorConsent,
                                                        ObjectProvider<NoticePreferenceService> noticePreferences,
                                                         ObjectProvider<OpenOrderService> openOrders,
+                                                        ObjectProvider<br.com.urbana.connect.domain.reception.port.out.HandoffConfirmationGateway> handoffConfirmations,
                                                         PrivateLinkDelivery privateLinks,
                                                        @Qualifier("notifyingHandoffGateway")
                                                        HumanHandoffNotificationGateway handoffNotifications) {
@@ -130,6 +131,7 @@ public class PocReceptionConfiguration {
         noticePreferences.ifAvailable(tools::setNoticePreferenceService);
         openOrders.ifAvailable(tools::setOpenOrderService);
         tools.setHumanHandoffNotificationGateway(handoffNotifications);
+        handoffConfirmations.ifAvailable(tools::setHandoffConfirmationGateway);
         return tools;
     }
 
@@ -272,6 +274,7 @@ public class PocReceptionConfiguration {
             ObjectProvider<NoticePreferenceService> noticePreferences,
              ObjectProvider<BriefingLinkDeliveryService> briefingLinks,
              PrivateLinkDelivery privateLinks,
+             ObjectProvider<br.com.urbana.connect.domain.reception.port.out.HandoffConfirmationGateway> handoffConfirmations,
             @Value("${hermes.poc.delay-threshold:5s}") String delayThreshold) {
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(hermes, conversations, facts, transcript, turns,
                 policy, coordinator, leases, invocations, Clock.systemUTC(), metrics, returningCustomers,
@@ -282,6 +285,7 @@ public class PocReceptionConfiguration {
         noticePreferences.ifAvailable(orchestrator::setNoticePreferenceService);
         briefingLinks.ifAvailable(orchestrator::setBriefingLinkDeliveryService);
         orchestrator.setPrivateLinkDelivery(privateLinks);
+        handoffConfirmations.ifAvailable(orchestrator::setHandoffConfirmationGateway);
         return orchestrator;
     }
 

@@ -182,13 +182,13 @@ class ReceptionTurnReconciliationTest {
                 Clock.fixed(NOW.plusSeconds(2), ZoneOffset.UTC));
 
         assertThat(service.reconcile("turn-human"))
-                .contains("Vou encaminhar sua conversa para a arquiteta, que continuará com você por aqui.");
+                .contains(StatefulDomainToolService.HUMAN_HANDOFF_ACK);
         assertThat(turns.value.status().name()).isEqualTo("BLOCKED_BY_HUMAN");
         assertThat(transcript.messages).noneMatch(message -> message.text() != null
                 && message.text().contains("sistema está indisponível"));
         assertThat(transcript.messages).filteredOn(message -> message.senderType() == ReceptionMessageSender.URBA)
                 .singleElement().extracting(ReceptionMessage::text)
-                .isEqualTo("Vou encaminhar sua conversa para a arquiteta, que continuará com você por aqui.");
+                .isEqualTo(StatefulDomainToolService.HUMAN_HANDOFF_ACK);
     }
 
     @Test

@@ -10,6 +10,7 @@ import br.com.urbana.connect.domain.reception.model.AgentNextAction;
 import br.com.urbana.connect.domain.reception.model.AgentOutput;
 import br.com.urbana.connect.domain.reception.model.AgentUsage;
 import br.com.urbana.connect.domain.reception.model.CustomerFact;
+import br.com.urbana.connect.domain.reception.model.HandoffConfirmation;
 import br.com.urbana.connect.domain.reception.model.HumanHandoffIds;
 import br.com.urbana.connect.domain.reception.model.HumanHandoffNotification;
 import br.com.urbana.connect.domain.reception.model.PaymentStatus;
@@ -31,6 +32,7 @@ import br.com.urbana.connect.domain.reception.port.out.CustomerFactGateway;
 import br.com.urbana.connect.domain.reception.port.out.DomainToolInvocationGateway;
 import br.com.urbana.connect.domain.reception.port.out.HermesResumeGateway;
 import br.com.urbana.connect.domain.reception.port.out.HermesSessionsGateway;
+import br.com.urbana.connect.domain.reception.port.out.HandoffConfirmationGateway;
 import br.com.urbana.connect.domain.reception.port.out.HumanHandoffNotificationGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionTranscriptGateway;
@@ -83,7 +85,7 @@ public final class ReceptionOrchestrator {
     private static final String BRIEFING_LINK_REISSUED_REDACTED =
             "Reenviei o link do briefing nesta conversa. O acesso continua exigindo a confirmação pelo WhatsApp desta contratação.";
     private static final String SAFE_PAYMENT_PROOF_HANDOFF_MESSAGE =
-            "Recebi o comprovante. Vou encaminhar sua conversa para a arquiteta, que fará a validação do pagamento por aqui.";
+            StatefulDomainToolService.PAYMENT_PROOF_HANDOFF_ACK;
     private static final String SAFE_PAYMENT_PROVIDER_MESSAGE =
             "O Pix já foi gerado. A confirmação é automática; o briefing será liberado após o pagamento integral da cobrança.";
     private static final String SAFE_COMMERCIAL_RECOVERY_MESSAGE =
@@ -111,6 +113,7 @@ public final class ReceptionOrchestrator {
     private final Duration delayThreshold;
     private TermsAcceptanceUseCase termsAcceptance;
     private HumanHandoffNotificationGateway handoffNotifications;
+    private HandoffConfirmationGateway handoffConfirmations = new InMemoryHandoffConfirmationGateway();
     private AiFundsGate aiFunds;
     private NoticePreferenceService noticePreferences;
     private BriefingLinkDeliveryService briefingLinks;
@@ -238,6 +241,88 @@ public final class ReceptionOrchestrator {
     /** Optional additive wiring keeps handoff e-mail out of the domain policy. */
     public void setHumanHandoffNotificationGateway(HumanHandoffNotificationGateway handoffNotifications) {
         this.handoffNotifications = handoffNotifications;
+    }
+
+    /** Durable delivery state for the single customer-facing handoff confirmation. */
+    public void setHandoffConfirmationGateway(HandoffConfirmationGateway handoffConfirmations) {
+        if (handoffConfirmations != null) {
+            this.handoffConfirmations = handoffConfirmations;
+        }
+    }
+
+    /**
+     * Returns the deterministic customer confirmation once the queue owns the
+     * conversation. A transcript record is not proof of delivery, so a failed
+     * channel attempt stays pending and a delivered confirmation never repeats.
+     * Missing balance handoffs intentionally keep the customer silent (#80).
+     */
+    public Optional<HandoffConfirmation> pendingHandoffConfirmation(String contactId) {
+        require(contactId, "contactId");
+        return coordinator.serialize(contactId, () -> pendingConfirmationId(contactId)
+                .flatMap(handoffConfirmations::findById)
+                .filter(confirmation -> !confirmation.delivered()));
+    }
+
+    /**
+     * Atomically reserves the single pending confirmation before the channel
+     * call. Only the sender that wins this conditional update may send; other
+     * webhooks see an empty result instead of duplicating the message.
+     */
+    public Optional<HandoffConfirmation> claimHandoffConfirmation(String contactId) {
+        require(contactId, "contactId");
+        return coordinator.serialize(contactId, () -> pendingConfirmationId(contactId)
+                .flatMap(id -> handoffConfirmations.claimIfPending(id, clock.instant())));
+    }
+
+    private Optional<String> pendingConfirmationId(String contactId) {
+        ReceptionConversation current = conversations.findByContactId(contactId).orElse(null);
+        if (current == null || current.mode() != ReceptionMode.HUMAN
+                || AiFundsHandoff.isQueued(current)) {
+            return Optional.empty();
+        }
+        return Optional.of(StatefulDomainToolService.handoffAckEventId(current));
+    }
+
+    /**
+     * Creates the single confirmation only at the transition that accepts a
+     * new handoff. Conversations that were already human before this path
+     * existed, or that entered human mode for another reason, stay silent.
+     * The message kind comes from the accepted event, never from free text in
+     * the handoff reason.
+     */
+    void ensureHandoffConfirmation(ReceptionConversation conversation) {
+        ensureHandoffConfirmation(conversation, StatefulDomainToolService.HUMAN_HANDOFF_ACK);
+    }
+
+    void ensureHandoffConfirmation(ReceptionConversation conversation, String text) {
+        if (conversation == null || conversation.mode() != ReceptionMode.HUMAN
+                || AiFundsHandoff.isQueued(conversation)) {
+            return;
+        }
+        String id = StatefulDomainToolService.handoffAckEventId(conversation);
+        handoffConfirmations.createIfAbsent(
+                HandoffConfirmation.pending(id, StatefulDomainToolService.handoffId(conversation),
+                        conversation.id(), conversation.contactId(), text, clock.instant()));
+    }
+
+    public void markHandoffConfirmationSent(HandoffConfirmation confirmation) {
+        Objects.requireNonNull(confirmation, "confirmation");
+        coordinator.serialize(confirmation.contactId(), () -> {
+            handoffConfirmations.markSentIfClaimed(confirmation.id(), clock.instant())
+                    .orElseThrow(() -> new IllegalStateException(
+                            "handoff confirmation was not claimed for delivery"));
+            return null;
+        });
+    }
+
+    public void markHandoffConfirmationFailed(HandoffConfirmation confirmation, RuntimeException failure) {
+        Objects.requireNonNull(confirmation, "confirmation");
+        coordinator.serialize(confirmation.contactId(), () -> {
+            handoffConfirmations.markAttemptFailedIfClaimed(confirmation.id(), clock.instant());
+            return null;
+        });
+        LOGGER.warn("handoff_confirmation_delivery_failed contact={} reason={}",
+                confirmation.contactId(), failure == null ? "UNKNOWN" : failure.getClass().getSimpleName());
     }
 
     /** Optional additive wiring keeps the default-off balance gate out of legacy constructors. */
@@ -1125,6 +1210,7 @@ public final class ReceptionOrchestrator {
             }
             notifyHumanHandoff(human, turn.id());
             ensureHandoffAck(human, turn.correlationId(), clock.instant(), SAFE_PAYMENT_PROOF_HANDOFF_MESSAGE);
+            ensureHandoffConfirmation(human, StatefulDomainToolService.PAYMENT_PROOF_HANDOFF_ACK);
             ReceptionTurn blocked = turn.blockByHuman(clock.instant());
             turns.save(blocked);
             metrics.recordTurn(blocked, invocations == null ? List.of() : invocations.findByTurnId(turn.id()));
@@ -1156,6 +1242,7 @@ public final class ReceptionOrchestrator {
         if (canonical.mode() == ReceptionMode.HUMAN) {
             if (!AiFundsHandoff.isQueued(canonical)) {
                 ensureHandoffAck(canonical, turn.correlationId(), clock.instant());
+                ensureHandoffConfirmation(canonical, StatefulDomainToolService.HUMAN_HANDOFF_ACK);
             }
             ReceptionTurn blocked = turn.blockByHuman(clock.instant());
             turns.save(blocked);

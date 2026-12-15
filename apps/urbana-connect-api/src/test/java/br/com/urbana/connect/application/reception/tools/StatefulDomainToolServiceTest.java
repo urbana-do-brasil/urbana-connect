@@ -709,7 +709,7 @@ class StatefulDomainToolServiceTest {
 
         assertThat(first).containsEntry("status", "TRANSFERRED")
                 .containsEntry("ownership", "HUMAN")
-                .containsEntry("ackMessage", "Vou encaminhar sua conversa para a arquiteta, que continuará com você por aqui.");
+                .containsEntry("ackMessage", StatefulDomainToolService.HUMAN_HANDOFF_ACK);
         assertThat(replay).isEqualTo(first);
         assertThat(conversations.value.mode())
                 .isEqualTo(br.com.urbana.connect.domain.reception.model.ReceptionMode.HUMAN);
@@ -717,7 +717,7 @@ class StatefulDomainToolServiceTest {
                 .filteredOn(message -> message.senderType() == ReceptionMessageSender.URBA)
                 .singleElement()
                 .extracting(ReceptionMessage::text)
-                .isEqualTo("Vou encaminhar sua conversa para a arquiteta, que continuará com você por aqui.");
+                .isEqualTo(StatefulDomainToolService.HUMAN_HANDOFF_ACK);
     }
 
     @Test
