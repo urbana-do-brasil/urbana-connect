@@ -40,7 +40,6 @@ import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -158,14 +157,14 @@ public class PixCheckoutService {
                 ? List.of() : jointCharges.findByContactId(conversation.contactId()));
         Set<String> orderUnits = orderUnitIds(conversation);
         if (unitHistory.stream().anyMatch(charge -> charge.current()
-                && belongsToOrder(charge.contractingUnitId(), orderUnits)
+                && (orders == null || orderUnits.contains(charge.contractingUnitId()))
                 && !charge.contractingUnitId().equals(conversation.contractingUnitId()))) {
             throw new IllegalStateException("another unit already has a charge for this order");
         }
         if (fiscalData != null) {
             fiscalData.requireReady(conversation);
         }
-        if (jointCharges != null && currentJointForOrder(conversation, orderUnits) != null) {
+        if (jointCharges != null && hasCurrentJoint(conversation, orderUnits)) {
             throw new IllegalStateException("a joint charge already exists for this contact");
         }
 
@@ -249,10 +248,9 @@ public class PixCheckoutService {
         }
     }
 
-    /** Null means the order gateway is not wired in a legacy/unit-test setup. */
     private Set<String> orderUnitIds(ReceptionConversation conversation) {
         if (orders == null) {
-            return null;
+            return Set.of();
         }
         return orders.findByConversationId(conversation.id())
                 .map(order -> {
@@ -263,28 +261,21 @@ public class PixCheckoutService {
                 .orElse(Set.of());
     }
 
-    private static boolean belongsToOrder(String unitId, Set<String> orderUnits) {
-        return orderUnits == null || orderUnits.contains(unitId);
-    }
-
-    private static boolean overlaps(JointCharge charge, Set<String> orderUnits) {
-        return charge.items().stream().anyMatch(item -> orderUnits == null
-                || orderUnits.contains(item.contractingUnitId()));
-    }
-
-    private JointCharge currentJointForOrder(ReceptionConversation conversation, Set<String> orderUnits) {
-        Optional<JointCharge> newest = jointCharges.findCurrentByContactId(conversation.contactId())
-                .filter(charge -> orderUnits == null || overlaps(charge, orderUnits));
-        if (newest.isPresent()) {
-            return newest.orElseThrow();
+    private boolean hasCurrentJoint(ReceptionConversation conversation, Set<String> orderUnits) {
+        var newest = jointCharges.findCurrentByContactId(conversation.contactId());
+        if (orders == null) {
+            return newest.isPresent();
         }
-        if (orderUnits == null) {
-            return null;
+        if (newest.filter(charge -> overlaps(charge, orderUnits)).isPresent()) {
+            return true;
         }
         return jointCharges.findByContactId(conversation.contactId()).stream()
                 .filter(JointCharge::current)
-                .filter(charge -> overlaps(charge, orderUnits))
-                .findFirst().orElse(null);
+                .anyMatch(charge -> overlaps(charge, orderUnits));
+    }
+
+    private static boolean overlaps(JointCharge charge, Set<String> orderUnits) {
+        return charge.items().stream().anyMatch(item -> orderUnits.contains(item.contractingUnitId()));
     }
 
     private void requireCurrentOrder(ReceptionConversation conversation, CurrentTerms terms, BigDecimal amount) {

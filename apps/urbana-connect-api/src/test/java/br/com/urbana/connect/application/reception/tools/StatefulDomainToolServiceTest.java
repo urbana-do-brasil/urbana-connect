@@ -1369,8 +1369,10 @@ class StatefulDomainToolServiceTest {
                         "Decor Pintura", "quarto", new BigDecimal("250.00"), false, null, null)),
                 new BigDecimal("250.00"), "1. Decor Pintura — quarto — R$ 250,00", false, 1, 1L,
                 List.of(), true);
-        when(orders.addItem(eq("contact-1"), eq("DECOR_PINTURA"), eq("Decor Pintura"), eq("quarto"),
-                eq("message-new-purchase"), any(String.class), eq("NEW_CONTRACT"), any(Instant.class)))
+        var item = new OpenOrderService.ItemRequest("DECOR_PINTURA", "Decor Pintura", "quarto",
+                "message-new-purchase", OpenOrderService.contractingUnitId("conversation-1",
+                        "message-new-purchase", "quarto"));
+        when(orders.addItem(eq("contact-1"), eq(item), eq("NEW_CONTRACT"), any(Instant.class)))
                 .thenReturn(newOrder);
         StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
                 conversations, new MemoryFacts(), transcript);
@@ -1385,9 +1387,7 @@ class StatefulDomainToolServiceTest {
         assertThat((String) result.get("customerMessage"))
                 .contains("novo pedido", "pedido anterior segue como estava");
         assertThat(result.get("summary").toString()).contains("Decor Pintura — quarto — R$ 250,00");
-        verify(orders).addItem(eq("contact-1"), eq("DECOR_PINTURA"), eq("Decor Pintura"),
-                eq("quarto"), eq("message-new-purchase"), any(String.class), eq("NEW_CONTRACT"),
-                any(Instant.class));
+        verify(orders).addItem(eq("contact-1"), eq(item), eq("NEW_CONTRACT"), any(Instant.class));
     }
 
     @Test

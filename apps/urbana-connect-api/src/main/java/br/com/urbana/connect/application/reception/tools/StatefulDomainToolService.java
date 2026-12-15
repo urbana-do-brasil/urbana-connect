@@ -694,8 +694,8 @@ public final class StatefulDomainToolService implements DomainToolService {
                 environment);
         String orderIntent = optionalStringArg(args, "orderIntent");
         OpenOrderService.OrderView order = orderService().addItem(contactId,
-                service.serviceType(), service.name(), environment, sourceMessageId, unitId,
-                orderIntent, context.now());
+                new OpenOrderService.ItemRequest(service.serviceType(), service.name(), environment,
+                        sourceMessageId, unitId), orderIntent, context.now());
         Map<String, Object> payload = orderPayload("ITEM_ADDED", order);
         payload.put("newPurchase", order.newPurchase());
         payload.put(CUSTOMER_MESSAGE, order.newPurchase()

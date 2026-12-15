@@ -41,6 +41,8 @@ import java.util.UUID;
  * the backend, and each item keeps its own acceptance evidence.
  */
 public final class OpenOrderService {
+    private static final String ORDER_PREFIX = "order-";
+
     private final CommercialPolicyService policy;
     private final ContractingOrderGateway orders;
     private final ReceptionConversationGateway conversations;
@@ -82,7 +84,7 @@ public final class OpenOrderService {
     public OrderView get(String contactId) {
         ReceptionConversation conversation = requireConversation(contactId);
         ContractingOrder order = orders.findByConversationId(conversation.id())
-                .orElseGet(() -> ContractingOrder.open("order-" + conversation.id(),
+                .orElseGet(() -> ContractingOrder.open(ORDER_PREFIX + conversation.id(),
                         conversation.id(), contactId, clock.instant()));
         return view(reconcile(order, conversation, clock.instant()));
     }
@@ -90,33 +92,26 @@ public final class OpenOrderService {
     public OrderView addItem(String contactId, String serviceType, String serviceName,
                              String environmentLabel, String environmentSourceMessageId,
                              String contractingUnitId, Instant now) {
-        return addItem(contactId, serviceType, serviceName, environmentLabel,
-                environmentSourceMessageId, contractingUnitId, null, now);
+        return addItem(contactId, new ItemRequest(serviceType, serviceName, environmentLabel,
+                environmentSourceMessageId, contractingUnitId), null, now);
     }
 
-    /**
-     * Adds an item to the open order. When the current order is already paid,
-     * or when the customer explicitly asked for a separate purchase, a new
-     * order document is opened and the previous paid order stays untouched.
-     */
-    public OrderView addItem(String contactId, String serviceType, String serviceName,
-                             String environmentLabel, String environmentSourceMessageId,
-                             String contractingUnitId, String orderIntent, Instant now) {
-        return operations.run(ExclusiveOperation.paymentKey(contactId), () -> addItemLocked(contactId,
-                serviceType, serviceName, environmentLabel, environmentSourceMessageId,
-                contractingUnitId, orderIntent, now));
+    public record ItemRequest(String serviceType, String serviceName, String environmentLabel,
+                              String environmentSourceMessageId, String contractingUnitId) { }
+
+    public OrderView addItem(String contactId, ItemRequest item, String orderIntent, Instant now) {
+        return operations.run(ExclusiveOperation.paymentKey(contactId),
+                () -> addItemLocked(contactId, item, orderIntent, now));
     }
 
-    private OrderView addItemLocked(String contactId, String serviceType, String serviceName,
-                                    String environmentLabel, String environmentSourceMessageId,
-                                    String contractingUnitId, String orderIntent, Instant now) {
+    private OrderView addItemLocked(String contactId, ItemRequest item, String orderIntent, Instant now) {
         ReceptionConversation conversation = requireConversation(contactId);
         Optional<ContractingOrder> existing = orders.findByConversationId(conversation.id());
         String intent = normalizeIntent(orderIntent);
         boolean addToOpen = "ADD_TO_OPEN_ORDER".equals(intent);
         boolean newContract = "NEW_CONTRACT".equals(intent);
         boolean hasItems = existing.filter(order -> !order.empty()).isPresent();
-        boolean closed = hasItems && isOrderClosed(conversation, existing.orElseThrow(), now);
+        boolean closed = hasItems && isOrderClosed(conversation, existing.orElseThrow());
         boolean startNew = false;
         ContractingOrder order;
         if (closed) {
@@ -130,12 +125,12 @@ public final class OpenOrderService {
                 throw OrderToolException.openOrderExists();
             }
             order = existing.orElseGet(() -> ContractingOrder.open(
-                    "order-" + conversation.id(), conversation.id(), contactId, now));
+                    ORDER_PREFIX + conversation.id(), conversation.id(), contactId, now));
         }
         try {
-            order = order.addItem(UUID.randomUUID().toString(), serviceType, serviceName,
-                    environmentLabel, environmentSourceMessageId, contractingUnitId,
-                    price(serviceType), now);
+            order = order.addItem(UUID.randomUUID().toString(), item.serviceType(), item.serviceName(),
+                    item.environmentLabel(), item.environmentSourceMessageId(), item.contractingUnitId(),
+                    price(item.serviceType()), now);
         } catch (IllegalArgumentException rejection) {
             throw new OrderToolException("ORDER_ITEM_ALREADY_EXISTS", "ASK_FOR_CLARIFICATION",
                     List.of("environment"),
@@ -148,8 +143,8 @@ public final class OpenOrderService {
         ContractingOrder saved = persisted
                 ? orders.saveExpected(order, order.version() - 1)
                 : orders.save(order);
-        resetConversationForItem(conversation, contractingUnitId, environmentLabel,
-                environmentSourceMessageId, serviceType, now);
+        resetConversationForItem(conversation, item.contractingUnitId(), item.environmentLabel(),
+                item.environmentSourceMessageId(), item.serviceType(), now);
         return view(saved, startNew);
     }
 
@@ -167,10 +162,10 @@ public final class OpenOrderService {
 
     private String nextOrderId(ReceptionConversation conversation) {
         int next = orders.findAllByConversationId(conversation.id()).size() + 1;
-        return "order-" + conversation.id() + "-" + next;
+        return ORDER_PREFIX + conversation.id() + "-" + next;
     }
 
-    private boolean isOrderClosed(ReceptionConversation conversation, ContractingOrder order, Instant now) {
+    private boolean isOrderClosed(ReceptionConversation conversation, ContractingOrder order) {
         if (order == null || order.empty()) {
             return false;
         }
@@ -193,7 +188,7 @@ public final class OpenOrderService {
                                       String environmentSourceMessageId, String contractingUnitId, Instant now) {
         ReceptionConversation conversation = requireConversation(contactId);
         ContractingOrder order = requireOrderForMutation(conversation, now).order();
-        requireEditable(conversation, order, now);
+        requireEditable(conversation, order);
         if (itemNumber < 1 || itemNumber > order.items().size()) {
             throw OrderToolException.itemNotFound(itemNumber);
         }
@@ -227,7 +222,7 @@ public final class OpenOrderService {
     private OrderView removeItemLocked(String contactId, int itemNumber, Instant now) {
         ReceptionConversation conversation = requireConversation(contactId);
         ContractingOrder order = requireOrderForMutation(conversation, now).order();
-        requireEditable(conversation, order, now);
+        requireEditable(conversation, order);
         if (itemNumber < 1 || itemNumber > order.items().size()) {
             throw OrderToolException.itemNotFound(itemNumber);
         }
@@ -269,7 +264,7 @@ public final class OpenOrderService {
         if (order.empty()) {
             throw OrderToolException.emptyOrder();
         }
-        if (isOrderClosed(conversation, order, now)) {
+        if (isOrderClosed(conversation, order)) {
             throw OrderToolException.orderAlreadyPaid();
         }
         PaymentMethod paymentMethod = paymentMethod(method);
@@ -397,8 +392,8 @@ public final class OpenOrderService {
         }
     }
 
-    private void requireEditable(ReceptionConversation conversation, ContractingOrder order, Instant now) {
-        if (isOrderClosed(conversation, order, now)) {
+    private void requireEditable(ReceptionConversation conversation, ContractingOrder order) {
+        if (isOrderClosed(conversation, order)) {
             throw OrderToolException.orderAlreadyPaidChangeUnavailable();
         }
     }
@@ -406,7 +401,7 @@ public final class OpenOrderService {
     private OrderDraft requireOrderForMutation(ReceptionConversation conversation, Instant now) {
         Optional<ContractingOrder> existing = orders.findByConversationId(conversation.id());
         ContractingOrder order = existing.orElseGet(() -> ContractingOrder.open(
-                "order-" + conversation.id(), conversation.id(), conversation.contactId(), now));
+                ORDER_PREFIX + conversation.id(), conversation.id(), conversation.contactId(), now));
         return new OrderDraft(order, existing.isPresent());
     }
 

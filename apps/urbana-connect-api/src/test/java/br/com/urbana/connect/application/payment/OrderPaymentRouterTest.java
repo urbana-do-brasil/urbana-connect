@@ -81,6 +81,29 @@ class OrderPaymentRouterTest {
     }
 
     @Test
+    void releasedUnitClosesOnlyItsOwnOrderEvenBeforeConversationProjection() {
+        var conversation = conversation();
+        var empty = ContractingOrder.open("order-2", CONVERSATION, CONTACT, NOW);
+        var next = empty.addItem("item-quarto", "DECOR_PINTURA", "Decor Pintura", "quarto",
+                "message-quarto", UNIT_QUARTO, QUARTO_AMOUNT, NOW);
+        when(charges.findByConversationId(CONVERSATION))
+                .thenReturn(List.of(awaitingUnitCharge().release("CONFIRMED", NOW)));
+
+        assertThat(router.isOrderClosed(conversation, singleItemOrder(true))).isTrue();
+        assertThat(router.isOrderClosed(conversation, empty)).isFalse();
+        assertThat(router.isOrderClosed(conversation, next)).isFalse();
+        router.closeForOrderRevision(conversation, next, NOW);
+        verifyNoInteractions(asaas);
+    }
+
+    @Test
+    void releasedJointChargeClosesItsOrderEvenBeforeConversationProjection() {
+        when(jointCharges.findByContactId(CONTACT)).thenReturn(List.of(awaitingJointCharge().release(NOW)));
+
+        assertThat(router.isOrderClosed(conversation(), twoItemOrder())).isTrue();
+    }
+
+    @Test
     void rejectsAnEmptyOrder() {
         ContractingOrder empty = ContractingOrder.open("order-1", CONVERSATION, CONTACT, NOW);
 

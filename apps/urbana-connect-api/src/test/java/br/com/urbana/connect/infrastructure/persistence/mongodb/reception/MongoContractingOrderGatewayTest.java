@@ -65,6 +65,13 @@ class MongoContractingOrderGatewayTest {
         ContractingOrder order = new MongoContractingOrderGateway(repository, null)
                 .findByConversationId("conversation-1").orElseThrow();
 
+        var gateway = new MongoContractingOrderGateway(repository, null);
+        when(repository.findFirstByContactIdOrderByCreatedAtDescIdDesc("contact-1"))
+                .thenReturn(Optional.of(document));
+        when(repository.findByConversationIdOrderByCreatedAtAscIdAsc("conversation-1"))
+                .thenReturn(java.util.List.of(document));
+        assertThat(gateway.findByContactId("contact-1")).contains(order);
+        assertThat(gateway.findAllByConversationId("conversation-1")).containsExactly(order);
         assertThat(order.empty()).isTrue();
         assertThat(order.summary()).isEqualTo("Nenhum item no pedido. Total: R$ 0,00");
     }

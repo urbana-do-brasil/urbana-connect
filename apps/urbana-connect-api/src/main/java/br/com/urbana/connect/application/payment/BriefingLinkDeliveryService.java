@@ -16,10 +16,11 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.Comparator;
 import java.util.HexFormat;
-import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.stream.Stream;
 
 /**
  * Reissues the protected briefing locator for a verified customer message.
@@ -59,7 +60,7 @@ public final class BriefingLinkDeliveryService {
     }
 
     /**
-     * Rotates only the current released locator for the conversation's unit.
+     * Only fall back to an earlier release while the new unit has no charge.
      * Empty means there is no released briefing to reissue; callers must not
      * turn that into a link, a guessed unit or a promise.
      */
@@ -83,40 +84,27 @@ public final class BriefingLinkDeliveryService {
         if (unitHasCharge(contactId, unitId)) {
             return Optional.empty();
         }
-        // A recurring purchase projects the new unit onto the conversation.
-        // If that unit has no released briefing yet, reissue the most recent
-        // released briefing from an earlier order of the same conversation.
-        List<PaymentCharge> releasedUnits = charges.findByConversationId(conversation.id()).stream()
-                .filter(PaymentCharge::released)
-                .filter(charge -> !charge.contractingUnitId().equals(unitId))
-                .toList();
-        for (int index = releasedUnits.size() - 1; index >= 0; index--) {
-            PaymentCharge charge = releasedUnits.get(index);
-            Optional<String> reissued = reissueUnit(conversation, charge.contractingUnitId(), base, now);
-            if (reissued.isPresent()) {
-                return reissued;
-            }
-        }
-        List<JointCharge> releasedJoints = jointCharges.findByContactId(contactId).stream()
-                .filter(JointCharge::released)
-                .toList();
-        for (int index = releasedJoints.size() - 1; index >= 0; index--) {
-            JointCharge charge = releasedJoints.get(index);
-            for (JointChargeItem item : charge.items()) {
-                if (item.contractingUnitId().equals(unitId) || !item.released()) {
-                    continue;
-                }
-                if (contentBlocked(item.contractingUnitId())) {
-                    continue;
-                }
-                Optional<String> reissued = reissueJointItem(charge, item.contractingUnitId(), base, now);
-                if (reissued.isPresent()) {
-                    return reissued;
-                }
-            }
-        }
-        return Optional.empty();
+        return reissuePreviousLink(conversation, base, now);
     }
+
+    private Optional<String> reissuePreviousLink(ReceptionConversation conversation, String base, Instant now) {
+        Stream<ReleasedUnit> singles = charges.findByConversationId(conversation.id()).stream()
+                .filter(PaymentCharge::released)
+                .map(charge -> new ReleasedUnit(charge.contractingUnitId(), charge.releasedAt()));
+        Stream<ReleasedUnit> joints = jointCharges.findByContactId(conversation.contactId()).stream()
+                .filter(JointCharge::released)
+                .filter(charge -> charge.conversationId().equals(conversation.id()))
+                .flatMap(charge -> charge.items().stream()
+                        .filter(JointChargeItem::released)
+                        .map(item -> new ReleasedUnit(item.contractingUnitId(), charge.releasedAt())));
+        return Stream.concat(singles, joints)
+                .sorted(Comparator.comparing(ReleasedUnit::releasedAt).reversed())
+                .map(unit -> reissueUnit(conversation, unit.id(), base, now))
+                .flatMap(Optional::stream)
+                .findFirst();
+    }
+
+    private record ReleasedUnit(String id, Instant releasedAt) { }
 
     private boolean unitHasCharge(String contactId, String unitId) {
         if (charges.findCurrentByContractingUnitId(unitId).isPresent()) {
