@@ -24,8 +24,14 @@ TOOL_DESCRIPTIONS = {
         "Consulta o catálogo aprovado de serviços. Use quando o cliente perguntar como funciona, "
         "o que recebe, etapas, escopo, limites, disponibilidade ou preço. O resultado contém o "
         "catálogo rico; responda à dúvida sem iniciar termos, pagamento ou handoff por esse motivo. "
-        "Ao detalhar um serviço identificado, explicite que é uma consultoria online e mencione "
-        "processo, Manual do Espaço em PDF, Tour Virtual, 3 opções, até 2 rodadas de ajustes e suporte."
+        "Ao recomendar, comece pelo que resolve, preço por ambiente e condição decisiva, com uma "
+        "pergunta curta; deixe a lista completa de entregas sob demanda e evite respostas longas "
+        "que escondem informações atrás de “Ler mais”. Quando a pergunta sobre um serviço "
+        "identificado for sobre o que recebe ou como funciona, explique que é uma consultoria "
+        "online e mencione processo, Manual do Espaço em PDF, Tour Virtual, 3 opções, até 2 rodadas "
+        "de ajustes e suporte; para uma dúvida sobre um detalhe específico, responda somente esse "
+        "ponto, sem listar todas as entregas. Use os materiais obrigatórios e opcionais e a ordem "
+        "pagamento → ficha → revisão → agenda → produção retornados pelo catálogo."
     ),
     "prepare_terms": (
         "Prepara os termos de um serviço já escolhido para uma intenção clara de contratação. "

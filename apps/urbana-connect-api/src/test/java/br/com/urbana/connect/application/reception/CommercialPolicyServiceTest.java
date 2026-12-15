@@ -176,12 +176,16 @@ class CommercialPolicyServiceTest {
         policy.services().forEach(service -> {
             assertThat(service.deliverables())
                     .containsExactly("Manual do Espaço em PDF", "Tour Virtual", "3 opções de solução", "2 rodadas de alterações ou ajustes");
-            assertThat(service.process()).anyMatch(value -> value.equals("briefing"));
-            assertThat(service.process()).anyMatch(value -> value.equals("medidas, fotos e vídeos"));
-            assertThat(service.process()).anyMatch(value -> value.contains("Google Meet"));
-            assertThat(service.process()).anyMatch(value -> value.equals("produção"));
-            assertThat(service.process()).anyMatch(value -> value.contains("7 dias úteis"));
-            assertThat(service.process()).anyMatch(value -> value.contains("e-mail"));
+            assertThat(service.process()).anyMatch(value -> value.contains("ficha do ambiente (briefing)"))
+                    .anyMatch(value -> value.contains("materiais obrigatórios no primeiro envio"))
+                    .anyMatch(value -> value.contains("vídeo é opcional no primeiro envio"))
+                    .anyMatch(value -> value.contains("Google Meet"))
+                    .anyMatch(value -> value.contains("produção de 7 dias úteis"))
+                    .anyMatch(value -> value.contains("e-mail"));
+            assertThat(service.process()).contains(
+                    "pagamento integral antecipado",
+                    "revisão e validação dos materiais pela arquiteta",
+                    "suporte de 3 meses pelo WhatsApp");
             assertThat(service.responsibilities()).isNotEmpty();
             assertThat(service.exclusions()).isNotEmpty();
             assertThat(service.support()).contains("3 meses").containsIgnoringCase("sem visita");

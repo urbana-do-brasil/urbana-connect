@@ -222,6 +222,24 @@ class PluginToolsTest(unittest.TestCase):
         self.assertIn("manual do espaço", collapsed)
         self.assertIn("tour virtual", collapsed)
         self.assertIn("suporte", collapsed)
+        self.assertIn("antes de qualquer lista longa", collapsed)
+        self.assertIn("o que resolve", collapsed)
+        self.assertIn("sem “ler mais”", collapsed)
+        self.assertIn("ficha do ambiente", collapsed)
+        self.assertIn("liberada somente depois da confirmação do pagamento integral", collapsed)
+        self.assertIn("vídeo é opcional no primeiro envio", collapsed)
+        self.assertIn("apenas esses itens", collapsed)
+        self.assertIn("parede e muro", collapsed)
+        self.assertIn("não confirma reserva", collapsed)
+        self.assertIn("não há data confirmada antes disso", collapsed)
+        self.assertIn("sem esse dado, diga que ainda não há previsão", collapsed)
+        self.assertIn("7 dias úteis são da produção", collapsed)
+        self.assertIn("sem pagar novamente", collapsed)
+        self.assertIn("projeto executivo é o desenho técnico detalhado", collapsed)
+        self.assertIn("art/rrt é a responsabilidade técnica", collapsed)
+        self.assertIn("apresente a lista completa somente quando a pergunta for sobre o que recebe ou como funciona",
+                      collapsed)
+        self.assertIn("responda apenas esse ponto, sem listar todas as entregas nem o processo", collapsed)
         self.assertIn("uma pergunta de perfil por vez", collapsed)
         self.assertIn("confirmação é automática", collapsed)
         self.assertIn("não peça comprovante", collapsed)
@@ -231,6 +249,12 @@ class PluginToolsTest(unittest.TestCase):
         self.assertNotIn("await_payment_approval", normalized)
         self.assertNotIn("terms_not_accepted", normalized)
 
+
+    def test_service_detail_list_is_limited_to_deliverables_or_how_it_works_questions(self):
+        description = plugin._schema("list_available_services")["description"].lower()
+        self.assertIn("quando a pergunta sobre um serviço identificado for sobre o que recebe ou como funciona",
+                      description)
+        self.assertIn("responda somente esse ponto, sem listar todas as entregas", description)
 
     def test_order_intent_clarification_requires_service_environment_and_intent_in_the_reply(self):
         soul = (Path(__file__).resolve().parents[2] / "profile" / "SOUL.md").read_text()
