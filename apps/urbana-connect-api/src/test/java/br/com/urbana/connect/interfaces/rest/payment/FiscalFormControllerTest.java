@@ -1,5 +1,13 @@
 package br.com.urbana.connect.interfaces.rest.payment;
 
+import br.com.urbana.connect.application.payment.PrivatePixCheckout;
+import br.com.urbana.connect.domain.payment.model.PaymentMethod;
+import br.com.urbana.connect.domain.payment.model.FiscalDataLockedException;
+import br.com.urbana.connect.domain.payment.model.PaymentProviderUnavailableException;
+import java.math.BigDecimal;
+import java.util.List;
+import br.com.urbana.connect.domain.payment.model.FiscalReviewRequiredException;
+import br.com.urbana.connect.domain.payment.model.ProviderAuthorizationException;
 import br.com.urbana.connect.application.payment.FiscalDataInput;
 import br.com.urbana.connect.application.payment.FiscalFormService;
 import br.com.urbana.connect.domain.payment.model.FiscalPersonType;
@@ -116,5 +124,51 @@ class FiscalFormControllerTest {
                                 """))
                 .andExpect(status().isGone())
                 .andExpect(jsonPath("$.error").value("FISCAL_FORM_UNAVAILABLE"));
+    }
+
+    @Test
+    void distinguishesReviewFromTransientFailureAndNeverLeaksProviderDetails() throws Exception {
+        when(service.submit(eq("token-1"), eq("123456"), any(FiscalDataInput.class)))
+                .thenThrow(new FiscalReviewRequiredException("private"))
+                .thenThrow(new PaymentProviderUnavailableException("private"))
+                .thenThrow(new ProviderAuthorizationException("private"))
+                .thenThrow(new FiscalFormService.InvalidCodeException())
+                .thenThrow(new FiscalDataLockedException("private"));
+        var request = post(FiscalFormService.BASE_PATH + "/token-1/api")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"verificationCode":"123456","personType":"PF"}
+                        """);
+        mvc.perform(request).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("FISCAL_REVIEW_REQUIRED"))
+                .andExpect(jsonPath("$.message").doesNotExist());
+        mvc.perform(request).andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.error").value("PROVIDER_UNAVAILABLE"));
+        mvc.perform(request).andExpect(status().isBadGateway())
+                .andExpect(jsonPath("$.error").value("PROVIDER_AUTHORIZATION_FAILED"));
+        mvc.perform(request).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error").value("INVALID_CODE"));
+        mvc.perform(request).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("FISCAL_PROFILE_LOCKED"));
+    }
+
+    @Test
+    void verifiesCodeBeforeReturningOnlyPublicSummaryFieldsWithoutCaching() throws Exception {
+        var checkout = mock(PrivatePixCheckout.class);
+        var client = MockMvcBuilders.standaloneSetup(new FiscalFormController(service, checkout)).build();
+        var amount = new BigDecimal("400");
+        when(checkout.summary("token-1", "123456")).thenReturn(new PrivatePixCheckout.Summary(
+                List.of(new PrivatePixCheckout.Line("Decor Interiores", "Sala", amount)), amount, PaymentMethod.PIX));
+        var request = post(FiscalFormService.BASE_PATH + "/token-1/api/summary")
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"verificationCode":"123456"}
+                        """);
+        client.perform(request).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.items[0].environment").value("Sala"))
+                .andExpect(jsonPath("$.total").value(400))
+                .andExpect(jsonPath("$.paymentMethod").value("PIX"))
+                .andExpect(jsonPath("$.orderId").doesNotExist());
+        mvc.perform(request).andExpect(status().isGone());
     }
 }

@@ -73,7 +73,8 @@ public final class StatefulDomainToolService implements DomainToolService {
             "email", "postalCode", "street", "number", "district", "city", "state");
     public static final String HUMAN_HANDOFF_ACK =
             "Encaminhei sua conversa para a arquiteta. Ela continua o atendimento por aqui, neste mesmo WhatsApp. "
-                    + "O pedido segue como estava e nenhuma nova cobrança foi feita.";
+                    + "Ainda sem previsão de horário para a resposta. Acompanhe por aqui; "
+                    + "o pedido segue como estava e nenhuma nova cobrança foi feita.";
     public static final String PAYMENT_PROOF_HANDOFF_ACK =
             "Recebi o comprovante. Encaminhei sua conversa para a arquiteta, que vai conferir o pagamento "
                     + "por aqui, neste mesmo WhatsApp. O pedido segue como estava e nenhuma nova cobrança foi feita.";
@@ -525,7 +526,8 @@ public final class StatefulDomainToolService implements DomainToolService {
         OpenOrderService.OrderView order = openOrders == null ? null : openOrders.get(contactId);
         boolean checkout = order != null && !order.items().isEmpty() && order.allAccepted();
         FiscalFormService.Link link = checkout
-                ? fiscalForms.open(contactId, conversation.id(), order.orderId(), order.revision())
+                ? fiscalForms.open(contactId, conversation.id(), order.orderId(), order.revision(),
+                        args.containsKey("paymentMethod") ? PaymentMethod.from(stringArg(args, "paymentMethod")) : null)
                 : fiscalForms.open(contactId, conversation.id());
         privateLinks.send(conversation, PrivateLinkDelivery.Kind.FISCAL,
                 link.pageUrl(), link.verificationCode(), link.expiresAt());
@@ -533,7 +535,7 @@ public final class StatefulDomainToolService implements DomainToolService {
         payload.put("status", "PENDING");
         payload.put("nextAction", "COMPLETE_FISCAL_FORM");
         payload.put(CUSTOMER_MESSAGE, checkout
-                ? "Enviei o link e o código em duas mensagens nesta conversa. Preencha os dados fiscais no link. "
+                ? "Enviei o link e o código em duas mensagens nesta conversa. Confira o pedido no link antes de preencher os dados fiscais. "
                     + "Se você escolheu Pix, pode gerar o QR Code e o Copia e Cola na mesma página."
                 : "O link e o código já foram enviados em mensagens separadas. Os dados fiscais "
                     + "não passam pelo atendimento automático; depois do envio, posso gerar o Pix ou o link de cartão.");
@@ -671,8 +673,23 @@ public final class StatefulDomainToolService implements DomainToolService {
     }
 
     private Map<String, Object> getOpenOrder(String contactId) {
-        OpenOrderService.OrderView order = orderService().get(contactId);
-        Map<String, Object> payload = orderPayload("OPEN", order);
+        OpenOrderService.Consultation consultation = orderService().consult(contactId);
+        OpenOrderService.OrderView order = consultation.order();
+        Map<String, Object> payload = orderPayload(consultation.state().name(), order);
+        if (consultation.state() == OpenOrderService.OrderState.PAID) {
+            payload.remove("nextAcceptanceItemNumber");
+            payload.put("nextAction", "OFFER_NEW_CONTRACT");
+            payload.put(CUSTOMER_MESSAGE,
+                    "Esse pedido já foi pago. Uma nova contratação fica em outro pedido, sem alterar o anterior.");
+            return payload;
+        }
+        if (consultation.state() == OpenOrderService.OrderState.PAYMENT_PENDING) {
+            payload.remove("nextAcceptanceItemNumber");
+            payload.put("nextAction", "CHECK_PAYMENT_STATUS");
+            payload.put(CUSTOMER_MESSAGE,
+                    "Já existe uma cobrança para esse pedido. Vamos conferir a situação antes de prosseguir. Não pague novamente.");
+            return payload;
+        }
         if (order.items().isEmpty()) {
             payload.put("nextAction", "ASK_FOR_ITEM");
             payload.put(CUSTOMER_MESSAGE,

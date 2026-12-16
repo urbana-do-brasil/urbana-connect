@@ -118,6 +118,9 @@ class NoticePreferenceServiceTest {
                         "unit-quarto", new BigDecimal("400.00"), NOW.minusSeconds(90)));
         service.offer(CONTACT, UNIT, "conv", "terms-1", "outbound-terms", NOW);
 
+        assertThat(service.find(CONTACT, "unit-quarto")).hasValueSatisfying(offer ->
+                assertThat(offer.status()).isEqualTo(NoticePreferenceStatus.OFFERED));
+
         assertThat(service.handleReply(CONTACT, null, "AVISOS SIM", "message-yes",
                 "event-yes", NOW.plusSeconds(1))).isTrue();
 

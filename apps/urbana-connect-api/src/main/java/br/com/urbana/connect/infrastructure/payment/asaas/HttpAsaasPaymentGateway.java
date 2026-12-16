@@ -1,5 +1,7 @@
 package br.com.urbana.connect.infrastructure.payment.asaas;
 
+import br.com.urbana.connect.domain.payment.model.FiscalReviewRequiredException;
+import br.com.urbana.connect.domain.payment.model.ProviderAuthorizationException;
 import br.com.urbana.connect.domain.payment.model.AsaasCustomer;
 import br.com.urbana.connect.domain.payment.model.AsaasCustomerRequest;
 import br.com.urbana.connect.domain.payment.model.AsaasHostedCheckout;
@@ -248,19 +250,26 @@ public final class HttpAsaasPaymentGateway implements AsaasPaymentGateway {
                     .retrieve()
                     .body(CustomerListResponse.class);
         } catch (RestClientException failure) {
-            throw new PaymentProviderUnavailableException(
-                    "Asaas did not answer the customer lookup", failure);
+            throw customerFailure(failure);
         }
-        List<CustomerResponse> matches = existing == null || existing.data() == null
-                ? List.of()
-                : existing.data().stream()
+        if (existing == null || existing.data() == null) {
+            throw new PaymentProviderUnavailableException("incomplete customer lookup");
+        }
+        if (Boolean.TRUE.equals(existing.hasMore())
+                || existing.totalCount() != null && existing.totalCount() > existing.data().size()) {
+            throw new FiscalReviewRequiredException("ambiguous customer lookup");
+        }
+        List<CustomerResponse> matches = existing.data().stream()
                 .filter(customer -> customer != null && customer.id() != null
                         && !customer.id().isBlank()
                         && request.taxId().equals(digits(customer.cpfCnpj())))
                 .toList();
         if (matches.size() > 1) {
-            throw new PaymentProviderUnavailableException(
+            throw new FiscalReviewRequiredException(
                     "more than one Asaas customer uses the same tax id and requires review");
+        }
+        if (matches.size() != existing.data().size()) {
+            throw new FiscalReviewRequiredException("inconsistent customer lookup");
         }
         if (matches.size() == 1) {
             CustomerResponse customer = matches.getFirst();
@@ -295,8 +304,7 @@ public final class HttpAsaasPaymentGateway implements AsaasPaymentGateway {
                     .retrieve()
                     .body(CustomerResponse.class);
         } catch (RestClientException failure) {
-            throw new PaymentProviderUnavailableException(
-                    "Asaas rejected the customer registration", failure);
+            throw customerFailure(failure);
         }
         if (created == null || created.id() == null || created.id().isBlank()) {
             throw new PaymentProviderUnavailableException("Asaas returned no customer id");
@@ -415,5 +423,19 @@ public final class HttpAsaasPaymentGateway implements AsaasPaymentGateway {
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     record CustomerResponse(String id, String name, String cpfCnpj, String email) {
+    }
+
+    private static PaymentProviderUnavailableException customerFailure(RestClientException failure) {
+        // Avoid carrying query parameters or provider payloads into logs and API responses.
+        if (failure instanceof RestClientResponseException response) {
+            int status = response.getStatusCode().value();
+            if (status == 400 || status == 422) {
+                return new FiscalReviewRequiredException("customer registration requires verification");
+            }
+            if (status == 401 || status == 403) {
+                return new ProviderAuthorizationException("customer operation unauthorized");
+            }
+        }
+        return new PaymentProviderUnavailableException("customer operation unavailable");
     }
 }

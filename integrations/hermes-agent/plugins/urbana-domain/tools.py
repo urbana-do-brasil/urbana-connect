@@ -220,6 +220,9 @@ def dispatch_tool(tool_name: str, arguments: Mapping[str, Any] | None = None,
             os.getenv("HERMES_INTERNAL_TOOL_TOKEN", ""),
         )
         result = active_client.call(session_id, principal, tool_name, arguments)
+        # The backend appends and records the purchase-wide offer. Do not invite a second paraphrase.
+        if tool_name == "prepare_terms" and isinstance(result, dict):
+            result.pop("noticePreference", None)
         return json.dumps({"ok": True, "result": result}, ensure_ascii=False, separators=(",", ":"))
     except PluginToolError as exc:
         return json.dumps({"ok": False, "error": exc.safe_error}, ensure_ascii=False, separators=(",", ":"))

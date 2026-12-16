@@ -1,5 +1,6 @@
 package br.com.urbana.connect.infrastructure.persistence.mongodb.payment;
 
+import br.com.urbana.connect.domain.payment.model.PaymentMethod;
 import lombok.Data;
 import org.springframework.data.annotation.Id;
 import org.springframework.data.mongodb.core.index.Indexed;
@@ -21,4 +22,5 @@ public class FiscalFormRequestDocument {
     private Instant createdAt;
     private Long orderRevision;
     private String orderId;
+    private PaymentMethod paymentMethod;
 }

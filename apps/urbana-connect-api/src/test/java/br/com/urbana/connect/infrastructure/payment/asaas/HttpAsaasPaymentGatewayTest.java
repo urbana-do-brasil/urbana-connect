@@ -1,5 +1,7 @@
 package br.com.urbana.connect.infrastructure.payment.asaas;
 
+import br.com.urbana.connect.domain.payment.model.FiscalReviewRequiredException;
+import br.com.urbana.connect.domain.payment.model.ProviderAuthorizationException;
 import br.com.urbana.connect.application.payment.PaymentConfiguration;
 import br.com.urbana.connect.application.payment.PaymentProperties;
 import br.com.urbana.connect.domain.payment.model.AsaasCustomer;
@@ -381,7 +383,7 @@ class HttpAsaasPaymentGatewayTest {
                         """, MediaType.APPLICATION_JSON));
 
         assertThatThrownBy(() -> gateway.ensureCustomer(request()))
-                .isInstanceOf(PaymentProviderUnavailableException.class)
+                .isInstanceOf(FiscalReviewRequiredException.class)
                 .hasMessageContaining("more than one");
         server.verify();
     }
@@ -434,6 +436,39 @@ class HttpAsaasPaymentGatewayTest {
         assertThatThrownBy(() -> gateway.cancelCharge("pay_1"))
                 .isInstanceOf(PaymentProviderUnavailableException.class)
                 .hasMessageContaining("rejected removal");
+        server.verify();
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {400, 401, 403, 422, 503})
+    void classifiesCustomerFailuresWithoutExposingRequestOrResponse(int status) {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        var gateway = new HttpAsaasPaymentGateway(builder,
+                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test");
+        server.expect(method(HttpMethod.GET)).andRespond(withStatus(HttpStatus.valueOf(status)).body("private"));
+        Class<?> type = switch (status) {
+            case 400, 422 -> FiscalReviewRequiredException.class;
+            case 401, 403 -> ProviderAuthorizationException.class;
+            default -> PaymentProviderUnavailableException.class;
+        };
+
+        assertThatThrownBy(() -> gateway.ensureCustomer(request())).isExactlyInstanceOf(type)
+                .hasNoCause().hasMessageNotContaining("private").hasMessageNotContaining(request().taxId());
+        server.verify();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"hasMore\":true,\"data\":[]}", "{\"totalCount\":1,\"data\":[]}",
+            "{\"data\":[{\"id\":\"other\",\"cpfCnpj\":\"999\"}]}"})
+    void incompleteOrInconsistentLookupCannotCreateOrLinkCustomers(String json) {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        var gateway = new HttpAsaasPaymentGateway(builder,
+                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test");
+        server.expect(method(HttpMethod.GET)).andRespond(withSuccess(json, MediaType.APPLICATION_JSON));
+
+        assertThatThrownBy(() -> gateway.ensureCustomer(request())).isInstanceOf(FiscalReviewRequiredException.class);
         server.verify();
     }
 }

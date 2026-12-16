@@ -15,3 +15,11 @@ button { margin-top: 1rem; border: 0; border-radius: 3rem; padding: .7rem 1.2rem
 .status[data-error="true"] { color: #8a1f2d; }
 .muted, footer { color: #66566c; font-size: .9rem; }
 @media (max-width: 34rem) { .grid { grid-template-columns: 1fr; } }
+
+[hidden] { display: none !important; }
+#order-items { padding: 0; list-style: none; }
+#order-items li { display: flex; gap: 1rem; justify-content: space-between; padding: .75rem 0; border-bottom: 1px solid var(--line); }
+#order-items span { overflow-wrap: anywhere; }
+#order-items strong { white-space: nowrap; }
+#order-total { font-size: 1.25rem; }
+textarea, img { max-width: 100%; }

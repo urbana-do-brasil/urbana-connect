@@ -22,6 +22,22 @@
     <p id="error-message">Peça um novo link pelo atendimento.</p>
   </section>
 
+  <form class="card" id="order-access" hidden>
+    <label>Digite o código de seis números recebido na conversa
+      <input name="verificationCode" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code">
+    </label>
+    <button type="submit">Conferir pedido</button>
+    <p class="status" id="access-status" role="status"></p>
+  </form>
+
+  <section class="card" id="order-summary" hidden aria-labelledby="summary-heading">
+    <h2 id="summary-heading" tabindex="-1">Confira seu pedido</h2>
+    <ul id="order-items"></ul>
+    <p><strong id="order-total"></strong></p>
+    <p id="order-method"></p>
+    <p>Algo diferente do combinado? Pare aqui e peça a correção e um novo link na conversa. Não envie documentos pelo WhatsApp.</p>
+  </section>
+
   <section class="card" id="success" hidden>
     <h2>Dados registrados</h2>
     <p id="legacy-next-step">Você já pode voltar ao atendimento e concluir o pagamento.</p>
@@ -45,7 +61,8 @@
     </section>
   </section>
 
-  <form class="card" id="fiscal-form" hidden novalidate>
+  <form class="card" id="fiscal-form" hidden>
+    <h2>Dados fiscais</h2>
     <label>Código de confirmação recebido na conversa
       <input name="verificationCode" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="000000">
     </label>

@@ -132,6 +132,18 @@ public class OrderPaymentRouter {
         return units;
     }
 
+    public boolean hasActivePayment(ContractingOrder order) {
+        if (currentJointForOrder(order).filter(charge ->
+                charge.status() != JointChargeStatus.CREATION_FAILED).isPresent()) {
+            return true;
+        }
+        Set<String> units = unitIds(order);
+        return charges.findByConversationId(order.conversationId()).stream()
+                .filter(PaymentCharge::current)
+                .filter(charge -> units.contains(charge.contractingUnitId()))
+                .anyMatch(charge -> charge.status() != PaymentChargeStatus.CREATION_FAILED);
+    }
+
     private static boolean overlaps(JointCharge charge, Set<String> units) {
         return charge.items().stream().anyMatch(item -> units.contains(item.contractingUnitId()));
     }

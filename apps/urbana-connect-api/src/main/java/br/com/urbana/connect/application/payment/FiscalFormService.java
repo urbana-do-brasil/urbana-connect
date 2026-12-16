@@ -1,5 +1,6 @@
 package br.com.urbana.connect.application.payment;
 
+import br.com.urbana.connect.domain.payment.model.PaymentMethod;
 import br.com.urbana.connect.domain.payment.model.FiscalFormRequest;
 import br.com.urbana.connect.application.security.PrivateLinkCode;
 import br.com.urbana.connect.domain.payment.port.out.FiscalFormGateway;
@@ -43,7 +44,7 @@ public final class FiscalFormService {
     }
 
     public Link open(String contactId, String conversationId) {
-        return issue(contactId, conversationId, null, null);
+        return issue(contactId, conversationId, null, null, null);
     }
 
     /**
@@ -53,25 +54,31 @@ public final class FiscalFormService {
      */
     @Deprecated
     public Link open(String contactId, String conversationId, Long orderRevision) {
-        return issue(contactId, conversationId, null, orderRevision);
+        return issue(contactId, conversationId, null, orderRevision, null);
     }
 
     public Link open(String contactId, String conversationId, String orderId, Long orderRevision) {
+        return open(contactId, conversationId, orderId, orderRevision, null);
+    }
+
+    public Link open(String contactId, String conversationId, String orderId, Long orderRevision,
+                     PaymentMethod paymentMethod) {
         boolean hasOrderId = orderId != null && !orderId.isBlank();
         if (hasOrderId != (orderRevision != null)) {
             throw new IllegalArgumentException("order id and revision must be provided together");
         }
-        return issue(contactId, conversationId, hasOrderId ? orderId : null, orderRevision);
+        return issue(contactId, conversationId, hasOrderId ? orderId : null, orderRevision, paymentMethod);
     }
 
-    private Link issue(String contactId, String conversationId, String orderId, Long orderRevision) {
+    private Link issue(String contactId, String conversationId, String orderId, Long orderRevision,
+                       PaymentMethod paymentMethod) {
         require(contactId, "contactId");
         require(conversationId, "conversationId");
         Instant now = clock.instant();
         String token = token();
         FiscalFormRequest request = forms.save(new FiscalFormRequest(UUID.randomUUID().toString(),
                 sha256(token), contactId, conversationId, now.plus(ttl), null, now,
-                orderRevision, orderId));
+                orderRevision, orderId, paymentMethod));
         return new Link(request.id(), token, BASE_PATH + "/" + token, url(token), request.expiresAt(),
                 PrivateLinkCode.issue(codeSecret, token));
     }
@@ -96,7 +103,7 @@ public final class FiscalFormService {
 
     public FiscalFormRequest verify(String token, String verificationCode) {
         if (!PrivateLinkCode.verify(codeSecret, token, verificationCode)) {
-            throw new IllegalArgumentException("verification code is invalid");
+            throw new InvalidCodeException();
         }
         FiscalFormRequest request = authorized(token);
         if (request.expired(clock.instant())) {
@@ -154,5 +161,11 @@ public final class FiscalFormService {
     }
 
     public record Receipt(String status, String personType, String taxIdMasked) {
+    }
+
+    public static final class InvalidCodeException extends IllegalArgumentException {
+        public InvalidCodeException() {
+            super("verification code is invalid");
+        }
     }
 }

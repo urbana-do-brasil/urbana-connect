@@ -1,5 +1,6 @@
 package br.com.urbana.connect.application.reception;
 
+import br.com.urbana.connect.infrastructure.hermes.HttpHermesSessionsGateway.HermesSessionsException;
 import br.com.urbana.connect.application.notice.NoticePreferenceService;
 import br.com.urbana.connect.application.payment.BriefingLinkDeliveryService;
 import br.com.urbana.connect.application.payment.BriefingLinkRequestDetector;
@@ -963,7 +964,7 @@ public final class ReceptionOrchestrator {
         return new TurnReceipt(eventId, turn.correlationId(), TurnStatus.BLOCKED_BY_HUMAN, null, null);
     }
 
-    private TurnReceipt blockRetryForAiFunds(InboundConversationEvent event,
+    private TurnReceipt blockRetryForHumanOwnership(InboundConversationEvent event,
                                              ReceptionConversation conversation,
                                              ReceptionTurn failedTurn) {
         Instant now = event.occurredAt();
@@ -994,8 +995,8 @@ public final class ReceptionOrchestrator {
                               ReceptionTurn failedTurn) {
         ReceptionConversation conversation = conversations.findByContactId(event.contactId())
                 .orElseThrow(() -> new IllegalStateException("conversation does not exist for retry"));
-        if (!paidInferenceAllowed()) {
-            return blockRetryForAiFunds(event, conversation, failedTurn);
+        if (conversation.isHuman() || !paidInferenceAllowed()) {
+            return blockRetryForHumanOwnership(event, conversation, failedTurn);
         }
         ReceptionTurn retryTurn;
         String sessionId = failedTurn.hermesSessionId();
@@ -1023,6 +1024,50 @@ public final class ReceptionOrchestrator {
         }
     }
 
+    private HermesSessionService.SessionResolution resolveBeforeDispatch(String contactId) {
+        try {
+            return hermes.resolve(contactId);
+        } catch (HermesSessionsException failure) {
+            // No chat has been sent. Only retry a rejected connection or session conflict.
+            if (!failure.retryAllowed() || (failure.status() != 0 && failure.status() != 409)
+                    || conversations.findByContactId(contactId).orElseThrow().isHuman()
+                    || !paidInferenceAllowed()) {
+                throw failure;
+            }
+            // Resolve again so a concurrent creator's winning link takes precedence.
+            return hermes.resolve(contactId);
+        }
+    }
+
+    private TurnReceipt blockForExistingHuman(ReceptionTurn turn, String eventId) {
+        ReceptionTurn blocked = turn.blockByHuman(clock.instant());
+        turns.save(blocked);
+        metrics.recordTurn(blocked);
+        return new TurnReceipt(eventId, turn.correlationId(), TurnStatus.BLOCKED_BY_HUMAN, null, null);
+    }
+
+    private TurnReceipt sessionUnavailable(InboundConversationEvent last, ReceptionTurn turn,
+                                           HermesSessionsException failure) {
+        ReceptionConversation current = conversations.findByContactId(last.contactId()).orElseThrow();
+        if (current.isHuman()) {
+            return blockForExistingHuman(turn, last.eventId());
+        }
+        if (!paidInferenceAllowed()) {
+            return blockRunningTurnForAiFunds(turn, last.eventId());
+        }
+        // An ambiguous create may have left an empty session, never a chat to reconcile.
+        LOGGER.warn("reception_session_unavailable correlationId={} phase={} status={}",
+                turn.correlationId(), failure.phase(), failure.status());
+        AgentOutput output = new AgentOutput(
+                "Não consegui iniciar o atendimento. Por favor, reenvie sua mensagem por aqui em alguns instantes.",
+                AgentNextAction.AWAIT_CUSTOMER);
+        appendOutbound(current, last.eventId() + ":outbound", turn.correlationId(), output.message());
+        ReceptionTurn completed = turn.complete(AgentUsage.empty(), clock.instant(), output);
+        turns.save(completed);
+        metrics.recordTurn(completed);
+        return new TurnReceipt(last.eventId(), turn.correlationId(), TurnStatus.COMPLETED, output, null);
+    }
+
     private TurnReceipt startTurn(List<InboundConversationEvent> events,
                                   ReceptionConversation conversation,
                                   List<ReceptionMessage> inboundMessages,
@@ -1033,7 +1078,7 @@ public final class ReceptionOrchestrator {
         ReceptionTurn turn;
         HermesSessionService.SessionResolution resolution;
         try {
-            resolution = hermes.resolve(first.contactId());
+            resolution = resolveBeforeDispatch(first.contactId());
             turn = ReceptionTurn.queued(UUID.randomUUID().toString(), correlationId, first.contactId(),
                     resolution.sessionId(), inboundMessages.stream().map(ReceptionMessage::id).toList(),
                     startedAt, captureHistoryCheckpoint(resolution.sessionId())).start(startedAt);
@@ -1042,6 +1087,9 @@ public final class ReceptionOrchestrator {
                     "pending:" + first.contactId(), inboundMessages.stream().map(ReceptionMessage::id).toList(),
                     startedAt, null).start(startedAt);
             turns.save(turn);
+            if (exception instanceof HermesSessionsException failure) {
+                return sessionUnavailable(last, turn, failure);
+            }
             return failedTurn(events, conversation, turn, exception);
         }
         turns.save(turn);
@@ -1094,11 +1142,16 @@ public final class ReceptionOrchestrator {
                                 ReceptionTurn turn) {
         InboundConversationEvent first = events.getFirst();
         InboundConversationEvent last = events.getLast();
+        if (conversations.findByContactId(first.contactId()).orElse(initial).isHuman()) {
+            return blockForExistingHuman(turn, last.eventId());
+        }
         if (noticePreferences != null && !initial.isHuman()) {
+            boolean onlyNoticeChoices = events.stream().allMatch(event -> NoticePreferenceService.isNoticeReply(
+                    event.interactiveReplyId(), event.conversationalText()));
             Optional<InboundConversationEvent> noticeChoice = events.stream()
                     .filter(event -> NoticePreferenceService.isNoticeReply(
                             event.interactiveReplyId(), event.conversationalText()))
-                    .findFirst();
+                    .reduce((firstChoice, nextChoice) -> nextChoice);
             if (noticeChoice.isPresent()) {
                 InboundConversationEvent choice = noticeChoice.orElseThrow();
                 boolean recorded = false;
@@ -1107,7 +1160,7 @@ public final class ReceptionOrchestrator {
                 try {
                     recorded = noticePreferences.handleReply(first.contactId(),
                             choice.interactiveReplyId(), choice.conversationalText(),
-                            choiceMessageId, choice.eventId(), last.occurredAt());
+                            choiceMessageId, choice.eventId(), choice.occurredAt());
                 } catch (RuntimeException ignored) {
                     // A malformed choice must not become a customer-visible
                     // failure or an implicit permission.
@@ -1115,7 +1168,7 @@ public final class ReceptionOrchestrator {
                 if (!paidInferenceAllowed()) {
                     return blockRunningTurnForAiFunds(turn, last.eventId());
                 }
-                if (recorded) {
+                if (recorded && onlyNoticeChoices) {
                     var decision = NoticePreferenceService.decisionFor(
                             choice.interactiveReplyId(), choice.conversationalText()).orElse(null);
                     String ack = decision == br.com.urbana.connect.domain.notice.model.NoticePreferenceStatus.GRANTED
@@ -1270,7 +1323,7 @@ public final class ReceptionOrchestrator {
         }
         String customerMessage = ensureInitialPresentation(canonical, output.message());
         if (noticePreferences != null && noticeOfferForTurn(canonical, ledger, customerMessage)
-                && !customerMessage.contains(NoticePreferenceService.OFFER_TEXT)) {
+                && !NoticePreferenceService.containsOffer(customerMessage)) {
             customerMessage = customerMessage + "\n\n" + NoticePreferenceService.OFFER_TEXT;
         }
         output = new AgentOutput(customerMessage, output.nextAction());
@@ -1536,14 +1589,19 @@ public final class ReceptionOrchestrator {
                 || message == null) {
             return false;
         }
+        return termsInvocation(ledger)
+                .map(invocation -> TermsPresentationResources.resource(invocation.resultPayload()))
+                .filter(message::contains)
+                .isPresent() && noticePreferences.find(conversation.contactId(), conversation.contractingUnitId()).isEmpty();
+    }
+
+    private static Optional<br.com.urbana.connect.domain.reception.model.DomainToolInvocation> termsInvocation(
+            List<br.com.urbana.connect.domain.reception.model.DomainToolInvocation> ledger) {
         return ledger.stream()
-                .filter(value -> value.toolName() == DomainToolName.PREPARE_TERMS)
+                .filter(value -> value.toolName() == DomainToolName.PREPARE_TERMS
+                        || value.toolName() == DomainToolName.PREPARE_ORDER_PAYMENT)
                 .filter(value -> value.status() == br.com.urbana.connect.domain.reception.model.DomainToolInvocationStatus.SUCCEEDED)
-                .reduce((first, last) -> last)
-                .map(invocation -> invocation.resultPayload())
-                .filter(payload -> payload instanceof Map<?, ?> map
-                        && map.get("url") != null && message.contains(map.get("url").toString()))
-                .isPresent();
+                .reduce((first, last) -> last);
     }
 
     private ReceptionConversation recordTermsPresentationIfNeeded(ReceptionConversation conversation,
@@ -1554,11 +1612,7 @@ public final class ReceptionOrchestrator {
                 || conversation.environmentLabel() == null || conversation.environmentSourceMessageId() == null) {
             return conversation;
         }
-        Optional<br.com.urbana.connect.domain.reception.model.DomainToolInvocation> invocation = ledger.stream()
-                .filter(value -> value.toolName() == DomainToolName.PREPARE_TERMS
-                        || value.toolName() == DomainToolName.PREPARE_ORDER_PAYMENT)
-                .filter(value -> value.status() == br.com.urbana.connect.domain.reception.model.DomainToolInvocationStatus.SUCCEEDED)
-                .reduce((first, last) -> last);
+        var invocation = termsInvocation(ledger);
         if (invocation.isEmpty()) return conversation;
         Object payload = invocation.get().resultPayload();
         String resource = TermsPresentationResources.resource(payload);
@@ -1575,8 +1629,7 @@ public final class ReceptionOrchestrator {
         termsAcceptance.recordPresentation(audit);
         ReceptionConversation activated = conversations.save(
                 conversation.activateTermsConsent(presentationId, outbound.createdAt()));
-        if (noticePreferences != null && outbound.text() != null
-                && outbound.text().contains(NoticePreferenceService.OFFER_TEXT)) {
+        if (noticePreferences != null && NoticePreferenceService.containsOffer(outbound.text())) {
             try {
                 noticePreferences.offer(conversation.contactId(), conversation.contractingUnitId(),
                         conversation.id(), presentationId, outbound.id(), outbound.createdAt());

@@ -44,7 +44,7 @@ public record ServiceCatalogItem(
             "correção apenas dos itens devolvidos pela arquiteta, quando houver",
             "agendamento pelo link de disponibilidade somente após a aprovação da ficha; o link não confirma reserva até a escolha no Google Agenda",
             "reunião online pelo Google Meet",
-            "produção de 7 dias úteis a partir do início da produção",
+            "produção em até 7 dias úteis após pagamento integral confirmado, validação da ficha e dos materiais e realização da reunião online",
             "pausa do prazo enquanto o cliente estiver pendente de feedback ou aprovação",
             "aprovação final explícita",
             "entrega por e-mail do Manual do Espaço em PDF e do Tour Virtual",
@@ -53,7 +53,7 @@ public record ServiceCatalogItem(
     private static final List<String> COMMON_RESPONSIBILITIES = List.of(
             "Urba: triagem, termos, pagamento, ficha do ambiente (briefing) e orientações gerais.",
             "Arquiteta: validação, reunião, produção, opções, ajustes, Manual, Tour e exceções.",
-            "Cliente: aceite, pagamento, briefing, medidas, fotos, vídeos, materiais, profissionais e execução.");
+            "Cliente: aceite, pagamento, briefing, medidas, fotos, vídeo opcional no primeiro envio, materiais, profissionais e execução.");
 
     private static final List<String> COMMON_EXCLUSIONS = List.of(
             "A Urbana presta consultoria online e não executa obra ou pintura.",

@@ -1,5 +1,6 @@
 package br.com.urbana.connect.application.payment;
 
+import br.com.urbana.connect.domain.payment.model.PaymentMethod;
 import br.com.urbana.connect.application.reception.OpenOrderService;
 import br.com.urbana.connect.application.security.ExclusiveOperation;
 import br.com.urbana.connect.domain.payment.model.AsaasPixDetails;
@@ -176,5 +177,48 @@ class PrivatePixCheckoutTest {
     private static OpenOrderService.PaymentOutcome outcome(OrderPaymentResult result) {
         return new OpenOrderService.PaymentOutcome(result.status(), view("order-1", 1L), null, null, "", false,
                 result);
+    }
+
+    @Test
+    void previousOrderAndPreviousRevisionCannotRevealCurrentSummary() {
+        when(forms.verify(TOKEN, CODE)).thenReturn(request("order-1", 1L, null));
+        when(orders.get("poc:contact")).thenReturn(view("order-2", 1L), view("order-1", 2L));
+        assertThatThrownBy(() -> checkout.summary(TOKEN, CODE)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> checkout.summary(TOKEN, CODE)).isInstanceOf(IllegalStateException.class);
+        verifyNoInteractions(asaas, charges, jointCharges);
+    }
+
+    @Test
+    void showsTheAcceptedOrderItemsWithoutRevealingInternalFieldsAndBlocksPixOnCardLinks() {
+        when(forms.verify(TOKEN, CODE)).thenReturn(new FiscalFormRequest("id", "hash", "poc:contact",
+                "conversation", NOW.plusSeconds(60), NOW, NOW, 2L, "order-1", PaymentMethod.CREDIT_CARD));
+        var room = new OpenOrderService.OrderView.Item(1, "a", "DECOR_INTERIORES", "Decor Interiores",
+                "Sala", new BigDecimal("400"), true, "private", NOW);
+        var bedroom = new OpenOrderService.OrderView.Item(2, "b", "DECOR_PINTURA", "Decor Pintura",
+                "Quarto", new BigDecimal("250"), true, "private", NOW);
+        when(orders.get("poc:contact")).thenReturn(new OpenOrderService.OrderView(
+                List.of(room, bedroom), new BigDecimal("650"), "", true, null, 2L, List.of(), false, "order-1"));
+
+        var summary = checkout.summary(TOKEN, CODE);
+        assertThat(summary.items()).extracting(PrivatePixCheckout.Line::environment).containsExactly("Sala", "Quarto");
+        assertThat(summary.items().getFirst().service()).isEqualTo("Decor Interiores");
+        assertThat(summary.items().getLast().amount()).isEqualByComparingTo("250");
+        assertThat(summary.total()).isEqualByComparingTo("650");
+        assertThat(summary.paymentMethod()).isEqualTo(PaymentMethod.CREDIT_CARD);
+        assertThat(summary.toString()).doesNotContain("private");
+        assertThatThrownBy(() -> checkout.pix(TOKEN, CODE)).isInstanceOf(IllegalStateException.class);
+        verify(orders, never()).preparePayment(anyString(), anyString(), any());
+        verifyNoInteractions(asaas, charges, jointCharges);
+    }
+
+    @Test
+    void neverReturnsPixDetailsWhenTheProvidedAmountDiffersFromTheOrder() {
+        when(forms.verify(TOKEN, CODE)).thenReturn(request("order-1", 1L, NOW));
+        when(orders.get("poc:contact")).thenReturn(new OpenOrderService.OrderView(List.of(),
+                new BigDecimal("250"), "Sala", true, null, 1L, List.of(), false, "order-1"));
+        when(orders.preparePayment("poc:contact", "PIX", NOW)).thenReturn(outcome(payment("AWAITING_PAYMENT", false)));
+        assertThatThrownBy(() -> checkout.pix(TOKEN, CODE)).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("amount differs");
+        verifyNoInteractions(asaas, charges, jointCharges);
     }
 }

@@ -1530,7 +1530,8 @@ class StatefulDomainToolServiceTest {
         MemoryConversation conversations = new MemoryConversation();
         conversations.value = ReceptionConversation.start("conversation-1", "contact-1", NOW);
         OpenOrderService orders = mock(OpenOrderService.class);
-        when(orders.get("contact-1")).thenReturn(view);
+        when(orders.consult("contact-1")).thenReturn(
+                new OpenOrderService.Consultation(view, OpenOrderService.OrderState.OPEN));
         StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
                 conversations, new MemoryFacts(), new MemoryTranscript());
         tools.setOpenOrderService(orders);

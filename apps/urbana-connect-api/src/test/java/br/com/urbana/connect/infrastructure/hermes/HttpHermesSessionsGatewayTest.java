@@ -16,7 +16,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.http.HttpMethod.GET;
 import static org.springframework.http.HttpMethod.POST;
-import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
@@ -151,7 +150,7 @@ class HttpHermesSessionsGatewayTest {
         // keeps the test strict about the exact native API sequence.
         server.expect(requestTo("http://hermes.test/api/sessions"))
                 .andExpect(method(POST)).andExpect(header(HttpHeaders.AUTHORIZATION, "Bearer secret"))
-                .andExpect(content().json("{\"title\":\"contact-1\"}"))
+                .andExpect(jsonPath("$.title").doesNotExist())
                 .andExpect(jsonPath("$.model").value("openai/gpt-5.6-luna"))
                 .andExpect(jsonPath("$.provider").value("openrouter"))
                 .andExpect(jsonPath("$.model_options.reasoning_effort").value("max"))

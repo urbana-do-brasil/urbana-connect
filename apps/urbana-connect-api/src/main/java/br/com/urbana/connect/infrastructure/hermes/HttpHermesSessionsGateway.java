@@ -69,7 +69,7 @@ public class HttpHermesSessionsGateway implements HermesSessionsGateway {
             throw new IllegalArgumentException("contactId is required");
         }
         Map<String, Object> payload = new HashMap<>();
-        payload.put("title", contactId);
+        // Titles are globally unique and can outlive a Mongo link. Only the returned session ID binds history.
         // Hermes persists the session model at creation time and gives it
         // precedence over per-turn overrides. Sending the real runtime
         // selection prevents the API's virtual `hermes-agent` alias from

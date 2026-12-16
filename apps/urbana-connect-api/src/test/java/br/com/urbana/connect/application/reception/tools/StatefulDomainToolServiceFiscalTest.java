@@ -1,5 +1,7 @@
 package br.com.urbana.connect.application.reception.tools;
 
+import br.com.urbana.connect.application.reception.OpenOrderService;
+import br.com.urbana.connect.domain.payment.model.PaymentMethod;
 import br.com.urbana.connect.application.reception.PrivateLinkDelivery;
 import br.com.urbana.connect.application.minorsconsent.MinorConsentService;
 import br.com.urbana.connect.application.payment.FiscalFormService;
@@ -178,5 +180,22 @@ class StatefulDomainToolServiceFiscalTest {
                     "message-1", ActiveTurnLeaseStatus.RUNNING, NOW, NOW.plusSeconds(30), null, 0,
                     "claim-1", List.of("message-1")), NOW);
         }
+    }
+
+    @Test
+    void acceptedOrderBindsTheExplicitMethodToThePrivateLink() {
+        Fixture fixture = new Fixture();
+        var orders = mock(OpenOrderService.class);
+        fixture.tools.setOpenOrderService(orders);
+        var item = mock(OpenOrderService.OrderView.Item.class);
+        when(orders.get(CONTACT_ID)).thenReturn(new OpenOrderService.OrderView(List.of(item),
+                new java.math.BigDecimal("400"), "Sala", true, null, 2L, List.of(), false, "order-1"));
+        when(fixture.fiscalForms.open(CONTACT_ID, "conversation-1", "order-1", 2L, PaymentMethod.PIX))
+                .thenReturn(new FiscalFormService.Link("id", "token", "/link", "https://test/link",
+                        NOW.plusSeconds(3600), "123456"));
+        var result = fixture.tools.execute(DomainToolName.COLLECT_FISCAL_DATA,
+                CONTACT_ID, Map.of("paymentMethod", "PIX"), fixture.context());
+        assertThat(result).containsEntry("status", "PENDING").doesNotContainKeys("pageUrl", "verificationCode");
+        verify(fixture.fiscalForms).open(CONTACT_ID, "conversation-1", "order-1", 2L, PaymentMethod.PIX);
     }
 }

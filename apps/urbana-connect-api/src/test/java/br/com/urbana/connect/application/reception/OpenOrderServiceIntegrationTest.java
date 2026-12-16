@@ -191,6 +191,7 @@ class OpenOrderServiceIntegrationTest {
         assertThat(paid.payment().mode()).isEqualTo("JOINT");
         assertThat(paid.payment().amount()).isEqualByComparingTo("650.00");
         assertThat(paid.payment().items()).hasSize(2);
+        assertThat(consultOrder()).containsEntry("nextAction", "CHECK_PAYMENT_STATUS");
         assertThat(asaas.pixRequests).hasSize(1);
         JointCharge firstJoint = jointCharges.findCurrentByContactId(CONTACT).orElseThrow();
         assertThat(firstJoint.itemizedSummary()).contains("SALA", "quarto", "Total: R$ 650,00");
@@ -707,6 +708,19 @@ class OpenOrderServiceIntegrationTest {
         assertThat(original.status()).isEqualTo(PaymentChargeStatus.AWAITING_PAYMENT);
     }
 
+    private Map<String, Object> consultOrder() {
+        StatefulDomainToolService tools = new StatefulDomainToolService(policy, conversations, facts,
+                new MemoryTranscript());
+        tools.setOpenOrderService(service);
+        return tools.execute(DomainToolName.GET_OPEN_ORDER, CONTACT, Map.of(), context("consult"));
+    }
+
+    private void assertPaidConsultation() {
+        assertThat(consultOrder()).containsEntry("status", "PAID")
+                .containsEntry("nextAction", "OFFER_NEW_CONTRACT")
+                .doesNotContainKey("nextAcceptanceItemNumber");
+    }
+
     @Test
     void recurringPurchaseAfterPaidSingleUnitOpensNewOrderAndPreservesThePreviousOne() {
         webhook.setContractingOrders(orders);
@@ -722,6 +736,7 @@ class OpenOrderServiceIntegrationTest {
         ContractingOrder firstOrder = orders.findByConversationId(CONVERSATION).orElseThrow();
         PaymentCharge firstCharge = unitCharges.findById(firstPayment.chargeId()).orElseThrow();
         assertThat(firstCharge.status()).isEqualTo(PaymentChargeStatus.RELEASED);
+        assertPaidConsultation();
         assertThat(conversations.findByContactId(CONTACT).orElseThrow().paymentStatus())
                 .isEqualTo(PaymentStatus.CONFIRMED);
 
@@ -811,11 +826,18 @@ class OpenOrderServiceIntegrationTest {
         JointCharge firstJoint = jointCharges.findById(firstPayment.chargeId()).orElseThrow();
         ContractingOrder firstOrder = orders.findByConversationId(CONVERSATION).orElseThrow();
         assertThat(firstJoint.status()).isEqualTo(JointChargeStatus.RELEASED);
+        assertPaidConsultation();
 
-        OpenOrderService.OrderView newOrder = service.addItem(CONTACT, "DECOR_INTERIORES",
-                "Decor Interiores", "varanda", "message-varanda-r2",
-                unit("message-varanda-r2", "varanda"), NOW.plusSeconds(10));
-        assertThat(newOrder.newPurchase()).isTrue();
+        MemoryTranscript transcript = new MemoryTranscript();
+        transcript.add(message("message-varanda-r2", "Quero contratar Decor Interiores para a varanda."));
+        StatefulDomainToolService tools = new StatefulDomainToolService(policy, conversations, facts, transcript);
+        tools.setOpenOrderService(service);
+        var created = tools.execute(DomainToolName.ADD_ORDER_ITEM, CONTACT,
+                Map.of("serviceType", "Decor Interiores", "environment", "varanda", "orderIntent", "NEW_CONTRACT"),
+                context("message-varanda-r2"));
+        assertThat(created).containsEntry("newPurchase", true).containsEntry("status", "ITEM_ADDED");
+        assertThat(consultOrder()).containsEntry("status", "OPEN")
+                .containsEntry("nextAction", "REQUEST_TERMS_ACCEPTANCE");
         OpenOrderService.OrderView secondItem = service.addItem(CONTACT, "DECOR_REFORMA",
                 "Decor Reforma", "cozinha", "message-cozinha-r2",
                 unit("message-cozinha-r2", "cozinha"), NOW.plusSeconds(11));
@@ -908,6 +930,8 @@ class OpenOrderServiceIntegrationTest {
         service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(1));
         acceptPresentedItem("presentation-sala-paid", NOW.plusSeconds(2));
         var payment = service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(3)).payment();
+        assertThat(consultOrder()).containsEntry("status", "PAYMENT_PENDING")
+                .containsEntry("nextAction", "CHECK_PAYMENT_STATUS");
         assertThat(receivePixCapture("evt-paid-guard", payment.providerChargeId(),
                 payment.chargeId(), payment.amount()))
                 .isEqualTo(AsaasWebhookService.Result.RELEASED);

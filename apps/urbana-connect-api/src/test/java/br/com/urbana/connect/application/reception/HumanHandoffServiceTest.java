@@ -93,8 +93,15 @@ class HumanHandoffServiceTest {
                 PaymentStatus.PREPARED, null, NOW, NOW, 4);
         ReceptionConversation human = prepared.requestHumanHandoff(
                 "comprovante de pagamento aguardando validação da arquiteta", NOW);
-        when(conversations.findByContactId("poc:ana")).thenReturn(Optional.of(prepared), Optional.of(human));
-        when(conversations.save(any(ReceptionConversation.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        java.util.concurrent.atomic.AtomicReference<ReceptionConversation> stored =
+                new java.util.concurrent.atomic.AtomicReference<>(prepared);
+        when(conversations.findByContactId("poc:ana"))
+                .thenAnswer(invocation -> Optional.of(stored.get()));
+        when(conversations.save(any(ReceptionConversation.class))).thenAnswer(invocation -> {
+            ReceptionConversation saved = invocation.getArgument(0);
+            stored.set(saved);
+            return saved;
+        });
         when(facts.findCurrentByContactId(any(), any())).thenReturn(List.of());
         when(transcript.findByEventId("proof-event")).thenReturn(Optional.empty());
         when(transcript.appendIfAbsent(any(ReceptionMessage.class))).thenReturn(true);
@@ -196,7 +203,8 @@ class HumanHandoffServiceTest {
         DomainToolInvocationGateway invocations = mock(DomainToolInvocationGateway.class);
         ReceptionConversation ai = ReceptionConversation.start("conversation-1", "poc:ana", NOW);
         ReceptionConversation human = ai.requestHumanHandoff("cliente pediu uma pessoa", NOW.plusSeconds(1));
-        when(conversations.findByContactId("poc:ana")).thenReturn(Optional.of(ai), Optional.of(human));
+        when(conversations.findByContactId("poc:ana"))
+                .thenReturn(Optional.of(ai), Optional.of(ai), Optional.of(human));
         when(transcript.findByEventId("event-trigger")).thenReturn(Optional.empty());
         when(transcript.appendIfAbsent(any(ReceptionMessage.class))).thenReturn(true);
         when(turns.save(any(ReceptionTurn.class))).thenAnswer(invocation -> invocation.getArgument(0));
