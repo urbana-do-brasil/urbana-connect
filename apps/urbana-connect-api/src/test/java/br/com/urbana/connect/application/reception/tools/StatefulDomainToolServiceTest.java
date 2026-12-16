@@ -3,7 +3,6 @@ package br.com.urbana.connect.application.reception.tools;
 import br.com.urbana.connect.application.reception.PrivateLinkDelivery;
 import br.com.urbana.connect.domain.minorsconsent.model.MinorConsentRequest;
 import br.com.urbana.connect.application.minorsconsent.MinorConsentService;
-import br.com.urbana.connect.application.notice.NoticePreferenceService;
 import br.com.urbana.connect.application.payment.FiscalFormService;
 import br.com.urbana.connect.application.payment.OrderPaymentResult;
 import br.com.urbana.connect.application.payment.PixCheckoutResult;
@@ -978,7 +977,7 @@ class StatefulDomainToolServiceTest {
     }
 
     @Test
-    void presentsTheNoticeChoiceAsASeparateOfferFromTheTerms() {
+    void leavesTheNoticeChoiceOutOfTheTermsResult() {
         CommercialPolicyService policy = new CommercialPolicyService();
         MemoryConversation conversations = new MemoryConversation();
         conversations.value = ReceptionConversation.start("contact-1", NOW)
@@ -986,19 +985,13 @@ class StatefulDomainToolServiceTest {
                 .selectService("DECOR_INTERIORES", NOW);
         StatefulDomainToolService tools = new StatefulDomainToolService(policy, conversations,
                 new MemoryFacts(), new MemoryTranscript());
-        tools.setNoticePreferenceService(mock(NoticePreferenceService.class));
 
         Map<String, Object> result = tools.execute(DomainToolName.PREPARE_TERMS, "contact-1",
                 Map.of("serviceType", "DECOR"), context("message-terms"));
 
-        assertThat(result).containsEntry("status", "PRESENTED");
-        assertThat(result.get("noticePreference")).isInstanceOf(Map.class);
-        @SuppressWarnings("unchecked")
-        Map<String, Object> offer = (Map<String, Object>) result.get("noticePreference");
-        assertThat(offer).containsEntry("status", "OFFERED")
-                .containsEntry("prompt", NoticePreferenceService.OFFER_TEXT)
-                .containsEntry("optInReplyId", NoticePreferenceService.OPT_IN_REPLY_ID)
-                .containsEntry("optOutReplyId", NoticePreferenceService.OPT_OUT_REPLY_ID);
+        assertThat(result).containsEntry("status", "PRESENTED")
+                .containsEntry("serviceType", "DECOR_INTERIORES")
+                .doesNotContainKey("noticePreference");
     }
 
     @Test

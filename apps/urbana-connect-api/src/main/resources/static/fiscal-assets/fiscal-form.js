@@ -166,9 +166,11 @@ function showRecorded(code = '') {
   loading.hidden = true;
   form.hidden = true;
   success.hidden = false;
+  const pixSelected = pixCheckout && paymentMethod === 'PIX';
+  const cardSelected = pixCheckout && paymentMethod === 'CREDIT_CARD';
   document.getElementById('legacy-next-step').hidden = pixCheckout;
-  document.getElementById('card-next-step').hidden = !pixCheckout || paymentMethod === 'PIX';
-  pixForm.hidden = !pixCheckout || paymentMethod === 'CREDIT_CARD';
+  document.getElementById('card-next-step').hidden = !cardSelected;
+  pixForm.hidden = !pixSelected;
   const field = pixForm.elements.namedItem('verificationCode');
   field.value = code;
   field.closest('label').hidden = Boolean(code);

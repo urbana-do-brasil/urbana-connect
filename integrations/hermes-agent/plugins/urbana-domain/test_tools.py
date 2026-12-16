@@ -118,8 +118,7 @@ class PluginToolsTest(unittest.TestCase):
         terms = {"status": "PRESENTED", "url": "https://example.org/terms"}
 
         def opener(req, timeout):
-            return FakeResponse({"ok": True, "result": {
-                **terms, "noticePreference": {"prompt": "AVISOS SIM ou AVISOS NÃO"}}})
+            return FakeResponse({"ok": True, "result": terms})
 
         result = dispatch_tool("prepare_terms", {"serviceType": "DECOR_PINTURA"},
                                {"task_id": "session-1"}, PluginClient("http://internal", "token", opener))
@@ -295,7 +294,7 @@ class PluginToolsTest(unittest.TestCase):
         self.assertIn("responsável legal", normalized)
         self.assertIn("o sistema inclui a oferta de avisos", normalized)
 
-    def test_undefined_scope_or_disputed_terms_require_clarification_before_acceptance(self):
+    def test_prompt_instructions_cover_undefined_scope_and_disputed_terms(self):
         text = (Path(__file__).resolve().parents[2] / "profile" / "SOUL.md").read_text()
         normalized = " ".join(text.lower().split())
         self.assertIn("sem exigir a ficha", normalized)

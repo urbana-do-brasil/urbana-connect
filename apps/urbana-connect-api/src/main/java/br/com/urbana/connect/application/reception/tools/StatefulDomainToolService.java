@@ -1,7 +1,6 @@
 package br.com.urbana.connect.application.reception.tools;
 
 import br.com.urbana.connect.application.funds.AiFundsHandoff;
-import br.com.urbana.connect.application.notice.NoticePreferenceService;
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
 import br.com.urbana.connect.application.reception.OpenOrderService;
 import br.com.urbana.connect.application.reception.PrivateLinkDelivery;
@@ -91,7 +90,6 @@ public final class StatefulDomainToolService implements DomainToolService {
     private PixCheckoutService pixCheckout;
     private FiscalDataService fiscalData;
     private FiscalFormService fiscalForms;
-    private NoticePreferenceService noticePreferences;
     private OpenOrderService openOrders;
     private MinorConsentService minorConsent;
 
@@ -169,11 +167,6 @@ public final class StatefulDomainToolService implements DomainToolService {
 
     public void setPrivateLinkDelivery(PrivateLinkDelivery privateLinks) {
         this.privateLinks = privateLinks;
-    }
-
-    @Autowired(required = false)
-    public void setNoticePreferenceService(NoticePreferenceService noticePreferences) {
-        this.noticePreferences = noticePreferences;
     }
 
     @Autowired(required = false)
@@ -508,15 +501,6 @@ public final class StatefulDomainToolService implements DomainToolService {
         result.put("status", "PRESENTED");
         result.put("serviceType", presented.selectedService());
         result.put("url", policy.termsUrl(presented.selectedService()));
-        if (noticePreferences != null) {
-            // The choice is offered next to the terms but is never part of the
-            // terms acceptance. The caller must present this as its own choice.
-            result.put("noticePreference", Map.of(
-                    "status", "OFFERED",
-                    "prompt", NoticePreferenceService.OFFER_TEXT,
-                    "optInReplyId", NoticePreferenceService.OPT_IN_REPLY_ID,
-                    "optOutReplyId", NoticePreferenceService.OPT_OUT_REPLY_ID));
-        }
         return result;
     }
 
