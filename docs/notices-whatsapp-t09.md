@@ -51,10 +51,10 @@ de atendimento.
 - Oferta repetida não sobrescreve uma decisão já registrada. Uma nova unidade
   exige nova oferta e nova escolha.
 
-O resultado de `prepare_terms` expõe `noticePreference` com o texto e os ids dos
-botões. Quando o serviço está ligado, o orquestrador acrescenta a oferta à
-mensagem em que os termos são apresentados e consome a resposta dedicada sem
-chamar o modelo. A oferta não depende de IA para ser registrada.
+Quando o serviço está ligado, o orquestrador acrescenta a oferta à mensagem em
+que os termos são apresentados, sem depender do resultado de `prepare_terms`, e
+consome a resposta dedicada sem chamar o modelo. A oferta não depende de IA para
+ser registrada.
 
 ## Janela, modelo e custo
 

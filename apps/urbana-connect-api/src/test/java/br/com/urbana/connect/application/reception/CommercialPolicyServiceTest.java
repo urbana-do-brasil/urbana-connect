@@ -180,7 +180,7 @@ class CommercialPolicyServiceTest {
                     .anyMatch(value -> value.contains("materiais obrigatórios no primeiro envio"))
                     .anyMatch(value -> value.contains("vídeo é opcional no primeiro envio"))
                     .anyMatch(value -> value.contains("Google Meet"))
-                    .anyMatch(value -> value.contains("produção de 7 dias úteis"))
+                    .anyMatch(value -> value.contains("produção em até 7 dias úteis"))
                     .anyMatch(value -> value.contains("e-mail"));
             assertThat(service.process()).contains(
                     "pagamento integral antecipado",

@@ -1,5 +1,6 @@
 package br.com.urbana.connect.application.reception;
 
+import br.com.urbana.connect.infrastructure.hermes.HttpHermesSessionsGateway.HermesSessionsException;
 import br.com.urbana.connect.domain.reception.model.AgentUsage;
 import br.com.urbana.connect.domain.reception.model.ActiveTurnLease;
 import br.com.urbana.connect.domain.reception.model.ActiveTurnLeaseStatus;
@@ -50,6 +51,8 @@ import br.com.urbana.connect.application.funds.AiFundsGate;
 import br.com.urbana.connect.domain.funds.port.out.AiFundsStateGateway;
 import br.com.urbana.connect.domain.reception.model.ReceptionMessageDirection;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.lang.reflect.Method;
 import java.time.Clock;
@@ -77,6 +80,114 @@ import static org.mockito.Mockito.when;
 
 class ReceptionOrchestratorTest {
     private static final Instant NOW = Instant.parse("2026-08-05T12:00:00Z");
+
+    @Test
+    void retriesRejectedSessionCreationOnceAndProcessesConcurrentRedeliveryOnlyOnce() throws Exception {
+        FakeSessions sessions = new FakeSessions("Vamos falar sobre a sala.") {
+            @Override public String createSession(String contactId) {
+                if (++createdSessions == 1) throw HermesSessionsException.fromStatus(409, "title occupied");
+                return "new-session";
+            }
+            @Override public HermesChatResult chat(String sessionId, HermesChatRequest request) {
+                assertThat(sessionId).isEqualTo("new-session");
+                assertThat(request.input()).isEqualTo("Quero pintar a sala");
+                return super.chat(sessionId, request);
+            }
+        };
+        MemoryTranscript transcript = new MemoryTranscript();
+        ReceptionOrchestrator orchestrator = firstContact(sessions, new MemoryConversation(), transcript);
+        InboundConversationEvent event = firstEvent();
+        try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
+            var a = executor.submit(() -> orchestrator.process(event));
+            var b = executor.submit(() -> orchestrator.process(event));
+            assertThat(List.of(a.get(5, TimeUnit.SECONDS).status(), b.get(5, TimeUnit.SECONDS).status()))
+                    .containsExactlyInAnyOrder(ReceptionOrchestrator.TurnStatus.COMPLETED,
+                            ReceptionOrchestrator.TurnStatus.DUPLICATE);
+        }
+        assertThat(sessions.createdSessions).isEqualTo(2);
+        assertThat(sessions.chatCalls).isOne();
+        assertThat(transcript.messages).hasSize(2);
+    }
+
+    @Test
+    void uncertainSessionCreationGivesRecoveryAdviceWithoutReplayingOrReconcilingAnUnsentChat() {
+        FakeSessions sessions = new FakeSessions("unused") {
+            @Override public String createSession(String contactId) {
+                createdSessions++;
+                throw HermesSessionsException.fromTransport(new java.net.SocketTimeoutException());
+            }
+        };
+        MemoryTranscript transcript = new MemoryTranscript();
+        ReceptionOrchestrator orchestrator = firstContact(sessions, new MemoryConversation(), transcript);
+        var receipt = orchestrator.process(firstEvent());
+        assertThat(receipt.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.COMPLETED);
+        assertThat(receipt.output().message()).contains("reenvie", "aqui");
+        assertThat(orchestrator.process(firstEvent()).status()).isEqualTo(ReceptionOrchestrator.TurnStatus.DUPLICATE);
+        assertThat(sessions.createdSessions).isOne();
+        assertThat(sessions.chatCalls).isZero();
+        assertThat(transcript.messages).hasSize(2);
+    }
+
+    @Test
+    void humanTakeoverWhileCreatingSessionPreventsRetryAndAutomatedReply() {
+        MemoryConversation conversations = new MemoryConversation();
+        FakeSessions sessions = new FakeSessions("unused") {
+            @Override public String createSession(String contactId) {
+                createdSessions++;
+                conversations.save(conversations.value.requestHumanHandoff("ajuda", NOW));
+                throw HermesSessionsException.preDispatch("unreachable");
+            }
+        };
+        MemoryTranscript transcript = new MemoryTranscript();
+        var receipt = firstContact(sessions, conversations, transcript).process(firstEvent());
+        assertThat(receipt.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.BLOCKED_BY_HUMAN);
+        assertThat(receipt.output()).isNull();
+        assertThat(sessions.createdSessions).isOne();
+        assertThat(sessions.chatCalls).isZero();
+        assertThat(transcript.messages).hasSize(1);
+    }
+
+    @Test
+    void exhaustedConnectionRetryPromptsOnceWithoutDispatch() {
+        FakeSessions sessions = new FakeSessions("unused") {
+            @Override public String createSession(String contactId) {
+                createdSessions++;
+                throw HermesSessionsException.fromTransport(new java.net.ConnectException());
+            }
+        };
+        var orchestrator = firstContact(sessions, new MemoryConversation(), new MemoryTranscript());
+        assertThat(orchestrator.process(firstEvent()).output().message()).contains("reenvie");
+        assertThat(orchestrator.process(firstEvent()).status()).isEqualTo(ReceptionOrchestrator.TurnStatus.DUPLICATE);
+        assertThat(sessions.createdSessions).isEqualTo(2);
+        assertThat(sessions.chatCalls).isZero();
+    }
+
+    @Test
+    void successfulRetryDoesNotDispatchIfHumanTookOverDuringSessionCreation() {
+        MemoryConversation conversations = new MemoryConversation();
+        FakeSessions sessions = new FakeSessions("unused") {
+            @Override public String createSession(String contactId) {
+                if (++createdSessions == 1) throw HermesSessionsException.preDispatch("unreachable");
+                conversations.save(conversations.value.requestHumanHandoff("ajuda", NOW));
+                return "session-1";
+            }
+        };
+        var receipt = firstContact(sessions, conversations, new MemoryTranscript()).process(firstEvent());
+        assertThat(receipt.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.BLOCKED_BY_HUMAN);
+        assertThat(sessions.chatCalls).isZero();
+    }
+
+    private static ReceptionOrchestrator firstContact(FakeSessions sessions, MemoryConversation conversations,
+                                                       MemoryTranscript transcript) {
+        return new ReceptionOrchestrator(new HermesSessionService(sessions, new MemoryLinks()), conversations,
+                new MemoryFacts(), transcript, new MemoryTurns(), new CommercialPolicyService(),
+                new ReceptionTurnCoordinator(), java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC));
+    }
+
+    private static InboundConversationEvent firstEvent() {
+        return new InboundConversationEvent("first", "poc:ana",
+                br.com.urbana.connect.domain.reception.model.ReceptionMessageType.TEXT, "Quero pintar a sala", NOW);
+    }
 
     @Test
     void resumeChecksumUsesUtf8ForSupplementaryUnicodeInsteadOfEscapedSurrogates() throws Exception {
@@ -1100,8 +1211,14 @@ class ReceptionOrchestratorTest {
                 .extracting(ReceptionTurn::retryAllowed).isEqualTo(true);
     }
 
-    @Test
-    void acceptsAnExplicitInboundOnlyAfterDurableTermsPresentationEvidence() {
+    @ParameterizedTest
+    @CsvSource({
+            "Aceito os termos, '', false, OFFERED",
+            "Aceito, AVISOS SIM, true, GRANTED",
+            "Aceito, AVISOS NÃO, false, WITHDRAWN"
+    })
+    void acceptsAnExplicitInboundIndependentlyOfNoticeChoice(String text, String choice,
+                                                            boolean choiceFirst, NoticePreferenceStatus expected) {
         CommercialPolicyService policy = new CommercialPolicyService();
         MemoryConversation conversations = new MemoryConversation();
         ReceptionConversation presented = policy.presentTerms(
@@ -1125,26 +1242,46 @@ class ReceptionOrchestratorTest {
                 Clock.fixed(NOW, ZoneOffset.UTC));
         orchestrator.setTermsAcceptanceUseCase(new TermsAcceptanceUseCase(audits, conversations));
 
-        ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(new InboundConversationEvent(
-                "acceptance-event", "poc:ana", ReceptionMessageType.TEXT, "Aceito os termos", NOW.plusSeconds(1)));
+        NoticePreferenceService notices = new NoticePreferenceService(new MemoryPreferences(), conversations);
+        orchestrator.setNoticePreferenceService(notices);
+        notices.offer("poc:ana", "unit-1", "conversation-1", "presentation-1", "terms-outbound", NOW);
+        var acceptance = new InboundConversationEvent("acceptance-event", "poc:ana", ReceptionMessageType.TEXT,
+                text, NOW.plusSeconds(2));
+        List<InboundConversationEvent> events = new ArrayList<>();
+        events.add(acceptance);
+        if (!choice.isEmpty()) {
+            events.add(choiceFirst ? 0 : 1, new InboundConversationEvent("choice-event", "poc:ana",
+                    ReceptionMessageType.TEXT, choice, NOW.plusSeconds(choiceFirst ? 1 : 3)));
+        }
+        ReceptionOrchestrator.TurnReceipt receipt = orchestrator.processBatch(events);
+
+        assertThat(notices.find("poc:ana", "unit-1")).hasValueSatisfying(preference ->
+                assertThat(preference.status()).isEqualTo(expected));
 
         assertThat(receipt.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.COMPLETED);
         assertThat(conversations.value.termsStatus()).isEqualTo(TermsStatus.ACCEPTED);
         assertThat(audits.findByPresentationId("presentation-1")).hasValueSatisfying(audit -> {
             assertThat(audit.status()).isEqualTo(TermsConsentStatus.ACCEPTED);
             assertThat(audit.acceptanceEventId()).isEqualTo("acceptance-event");
-            assertThat(audit.acceptanceTextExact()).isEqualTo("Aceito os termos");
+            assertThat(audit.acceptanceTextExact()).isEqualTo(text);
         });
     }
 
-    @Test
-    void recordsTermsPresentationOnlyWhenSuccessfulInvocationResourceAppearsInPublishedText() {
+    @ParameterizedTest
+    @CsvSource({
+            "PREPARE_TERMS, url, '', false",
+            "PREPARE_TERMS, url, Quer avisos? Responda AVISOS SIM ou AVISOS NÃO., false",
+            "PREPARE_ORDER_PAYMENT, termsUrl, '', false",
+            "PREPARE_ORDER_PAYMENT, termsUrl, '', true"
+    })
+    void publishesTermsWithOneIndependentNoticeOffer(DomainToolName tool, String key, String agentOffer,
+                                                    boolean alreadyOffered) {
         CommercialPolicyService policy = new CommercialPolicyService();
         MemoryAudits audits = new MemoryAudits();
         MemoryInvocations invocations = new MemoryInvocations();
         DomainToolInvocation invocation = new DomainToolInvocation("invocation-1", "key-1", "any-turn", "session-1",
-                "poc:ana", DomainToolName.PREPARE_TERMS, "hash", DomainToolInvocationStatus.SUCCEEDED, "OK",
-                Map.of("url", policy.termsUrl("DECOR")), NOW, NOW.plusSeconds(1));
+                "poc:ana", tool, "hash", DomainToolInvocationStatus.SUCCEEDED, "OK",
+                Map.of(key, policy.termsUrl("DECOR")), NOW, NOW.plusSeconds(1));
         invocations.values.add(invocation);
         MemoryConversation conversations = new MemoryConversation();
         ReceptionConversation presented = ReceptionConversation.start("conversation-1", "poc:ana", NOW)
@@ -1154,15 +1291,31 @@ class ReceptionOrchestratorTest {
         conversations.value = presented;
         MemoryTranscript transcript = new MemoryTranscript();
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
-                new HermesSessionService(new FakeSessions("Confira os termos: " + policy.termsUrl("DECOR")),
+                new HermesSessionService(new FakeSessions("Confira os termos: " + policy.termsUrl("DECOR") + " " + agentOffer),
                         new MemoryLinks()), conversations, new MemoryFacts(), transcript, new MemoryTurns(), policy,
                 new ReceptionTurnCoordinator(), null, invocations, Clock.fixed(NOW.plusSeconds(2), ZoneOffset.UTC));
         orchestrator.setTermsAcceptanceUseCase(new TermsAcceptanceUseCase(audits, conversations));
 
+        MemoryPreferences preferences = new MemoryPreferences();
+        var notices = new NoticePreferenceService(preferences, conversations);
+        orchestrator.setNoticePreferenceService(notices);
+        if (alreadyOffered) {
+            notices.offer("poc:ana", "unit-1", "conversation-1", "first-terms", "first-message", NOW);
+        }
         ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(new InboundConversationEvent(
                 "terms-event", "poc:ana", ReceptionMessageType.TEXT, "Quero ver os termos", NOW.plusSeconds(2)));
 
         assertThat(receipt.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.COMPLETED);
+        if (alreadyOffered) {
+            assertThat(receipt.output().message()).doesNotContain("AVISOS SIM", "AVISOS NÃO");
+        } else {
+            assertThat(receipt.output().message()).containsOnlyOnce("AVISOS SIM").containsOnlyOnce("AVISOS NÃO");
+            if (agentOffer.isEmpty()) {
+                assertThat(receipt.output().message()).contains("opcional", "outra mensagem", "antes ou depois de Aceito");
+            }
+        }
+        assertThat(preferences.find("poc:ana", "unit-1")).hasValueSatisfying(offer ->
+                assertThat(offer.status()).isEqualTo(NoticePreferenceStatus.OFFERED));
         assertThat(conversations.value.activeTermsConsentId()).isNotBlank();
         assertThat(audits.findByPresentationId(conversations.value.activeTermsConsentId()))
                 .hasValueSatisfying(value -> assertThat(value.status()).isEqualTo(TermsConsentStatus.PRESENTED));

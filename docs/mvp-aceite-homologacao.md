@@ -49,3 +49,10 @@ sandbox.
 Para cada cenário, anotar SHA, data, serviço, meio de pagamento, resultado observado, evidência sanitizada, pendência e responsável. Marcar **passou**, **falhou** ou **não executado**. Não registrar links de acesso ao briefing, tokens, contatos, anexos ou dados do cliente como evidência.
 
 **Parecer da CEO:** pendente. **Homologação:** não executada. **Lançamento:** não autorizado por este documento.
+
+## Primeira mensagem e vínculo de sessão (#115)
+
+1. Usar um contato fictício inédito e outro sem vínculo ativo no MongoDB, com uma sessão antiga de mesmo título no Hermes. Preparar essa condição apenas com dados isolados. Não apagar históricos nem reativar vínculos por título.
+2. Conferir o vínculo ativo pelo identificador de sessão em ambos os sistemas. Se estiver ausente, a primeira mensagem deve criar uma sessão nova. O histórico antigo fica separado e intacto.
+3. Entregar simultaneamente duas cópias do mesmo evento. Confirmar um vínculo ativo, uma execução da primeira pergunta e uma resposta. Conferir que o segundo contato não recebeu conteúdo do primeiro.
+4. Simular recusa de conexão e depois indisponibilidade persistente. Verificar uma única nova tentativa segura e, em caso de falha, orientação para reenviar a pergunta. Se houver dúvida sobre o envio do chat, conferir reconciliação sem novo disparo. Repetir com atendimento humano assumido durante a criação e verificar silêncio da Urba.

@@ -10,6 +10,7 @@ import br.com.urbana.connect.domain.reception.port.out.ContractingOrderGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
@@ -30,8 +31,8 @@ import java.util.Set;
 public final class NoticePreferenceService {
     public static final String OFFER_TEXT =
             "Quer receber os avisos desta contratação no WhatsApp? "
-                    + "Essa escolha é separada dos termos e não muda a compra. "
-                    + "Responda AVISOS SIM ou AVISOS NÃO.";
+                    + "É opcional. Você pode seguir sem responder. "
+                    + "Se quiser, envie AVISOS SIM ou AVISOS NÃO em outra mensagem, antes ou depois de Aceito.";
     public static final String OPT_IN_REPLY_ID = "NOTICE_OPT_IN";
     public static final String OPT_OUT_REPLY_ID = "NOTICE_OPT_OUT";
 
@@ -70,8 +71,12 @@ public final class NoticePreferenceService {
         require(contractingUnitId, "contractingUnitId");
         require(conversationId, "conversationId");
         require(offerMessageId, "offerMessageId");
-        return preferences.offerIfAbsent(NoticePreference.offered(contactId, contractingUnitId,
+        NoticePreference offer = preferences.offerIfAbsent(NoticePreference.offered(contactId, contractingUnitId,
                 conversationId, termsPresentationId, offerMessageId, now));
+        for (ContractingOrderItem item : otherUnitsAtOffer(offer)) {
+            offerForUnit(offer, item);
+        }
+        return offer;
     }
 
     public NoticePreference recordChoice(String contactId, String contractingUnitId,
@@ -158,24 +163,38 @@ public final class NoticePreferenceService {
     private void recordForEveryUnitOfTheOrder(NoticePreference source,
                                               NoticePreferenceStatus decision, String messageId,
                                               String eventId, String exactText, Instant now) {
-        if (orders == null) {
-            return;
-        }
-        ContractingOrder order = orders.findByConversationId(source.conversationId()).orElse(null);
-        if (order == null) {
-            return;
-        }
-        for (ContractingOrderItem item : order.items()) {
-            if (item.contractingUnitId().equals(source.contractingUnitId())
-                    || item.addedAt().isAfter(source.offeredAt())) {
-                continue;
-            }
-            preferences.offerIfAbsent(NoticePreference.offered(source.contactId(),
-                    item.contractingUnitId(), source.conversationId(),
-                    item.termsPresentationId(), source.offerMessageId(), source.offeredAt()));
+        for (ContractingOrderItem item : otherUnitsAtOffer(source)) {
+            // Offers recorded before joint coverage was persisted may only exist on the first unit.
+            offerForUnit(source, item);
             recordChoice(source.contactId(), item.contractingUnitId(), decision, messageId,
                     eventId, exactText, now);
         }
+    }
+
+    private List<ContractingOrderItem> otherUnitsAtOffer(NoticePreference source) {
+        if (orders == null) {
+            return List.of();
+        }
+        ContractingOrder order = orders.findByConversationId(source.conversationId()).orElse(null);
+        if (order == null || !order.contactId().equals(source.contactId())
+                || order.items().stream().noneMatch(item -> item.contractingUnitId().equals(source.contractingUnitId()))) {
+            return List.of();
+        }
+        return order.items().stream()
+                .filter(item -> !item.contractingUnitId().equals(source.contractingUnitId()))
+                .filter(item -> !item.addedAt().isAfter(source.offeredAt()))
+                .toList();
+    }
+
+    private void offerForUnit(NoticePreference source, ContractingOrderItem item) {
+        preferences.offerIfAbsent(NoticePreference.offered(source.contactId(),
+                item.contractingUnitId(), source.conversationId(),
+                item.termsPresentationId(), source.offerMessageId(), source.offeredAt()));
+    }
+
+    public static boolean containsOffer(String text) {
+        String normalized = normalize(text);
+        return normalized.contains("AVISOS SIM") && normalized.contains("AVISOS NAO");
     }
 
     public static boolean isNoticeReply(String replyId, String text) {

@@ -13,7 +13,14 @@ public record FiscalFormRequest(
         Instant usedAt,
         Instant createdAt,
         Long orderRevision,
-        String orderId) {
+        String orderId,
+        PaymentMethod paymentMethod) {
+
+    public FiscalFormRequest(String id, String tokenHash, String contactId, String conversationId,
+                             Instant expiresAt, Instant usedAt, Instant createdAt, Long orderRevision,
+                             String orderId) {
+        this(id, tokenHash, contactId, conversationId, expiresAt, usedAt, createdAt, orderRevision, orderId, null);
+    }
 
     public FiscalFormRequest(String id, String tokenHash, String contactId, String conversationId,
                              Instant expiresAt, Instant usedAt, Instant createdAt) {
@@ -51,7 +58,7 @@ public record FiscalFormRequest(
             return this;
         }
         return new FiscalFormRequest(id, tokenHash, contactId, conversationId, expiresAt,
-                Objects.requireNonNull(now, "now"), createdAt, orderRevision, orderId);
+                Objects.requireNonNull(now, "now"), createdAt, orderRevision, orderId, paymentMethod);
     }
 
     private static String require(String value, String field) {

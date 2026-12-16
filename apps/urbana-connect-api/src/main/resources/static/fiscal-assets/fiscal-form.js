@@ -8,7 +8,92 @@ const success = document.getElementById('success');
 const successDetail = document.getElementById('success-detail');
 const status = document.getElementById('status');
 const pixForm = document.getElementById('pix-form');
+const access = document.getElementById('order-access');
+const summary = document.getElementById('order-summary');
+const currency = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 let pixCheckout = false;
+let alreadyRecorded = false;
+let paymentMethod;
+let total;
+
+const unavailable = 'Este link venceu ou o pedido mudou. Peça um novo link na conversa para continuar.';
+const invalidCode = 'Confira se o código recebido na conversa corresponde a este link.';
+const contact = 'Peça ajuda à equipe da Urbana na conversa, sem enviar documentos.';
+const resume = 'Após a revisão, retome este pedido pelo link com os mesmos dados. Se o link vencer, peça outro.';
+const errors = new Map([
+  ['FISCAL_REVIEW_REQUIRED', 'Recebemos seus dados. A equipe da Urbana precisa revisar o cadastro. Peça a revisão na conversa, sem enviar documentos. ' + resume],
+  ['FISCAL_PROFILE_LOCKED', 'O pedido já tem dados fiscais diferentes. ' + contact],
+  ['INVALID_FISCAL_DATA', 'Confira o documento, o nome, o e-mail e o endereço antes de salvar.'],
+  ['PROVIDER_UNAVAILABLE', 'O serviço está indisponível. Tente de novo em alguns minutos com os mesmos dados.'],
+  ['PROVIDER_AUTHORIZATION_FAILED', 'Não conseguimos acessar o serviço de pagamento. ' + contact],
+  ['INVALID_CODE', invalidCode],
+  ['FISCAL_FORM_UNAVAILABLE', unavailable],
+]);
+
+async function explain(response) {
+  const result = await response.json().catch(() => null);
+  if (errors.has(result?.error)) return errors.get(result.error);
+  if (response.status === 410) return unavailable;
+  if ([401, 403].includes(response.status)) return 'Acesso negado. ' + contact;
+  return 'Não conseguimos concluir agora. Tente novamente mais tarde.';
+}
+
+function renderSummary(order) {
+  paymentMethod = order.paymentMethod;
+  total = order.total;
+  const list = document.getElementById('order-items');
+  list.replaceChildren();
+  for (const item of order.items) {
+    const row = document.createElement('li');
+    const description = document.createElement('span');
+    description.textContent = [item.service, item.environment].filter(Boolean).join(' · ');
+    const value = document.createElement('strong');
+    value.textContent = currency.format(item.amount);
+    row.append(description, value);
+    list.append(row);
+  }
+  document.getElementById('order-total').textContent = 'Total de ' + currency.format(total);
+  const methods = { PIX: 'Pix', CREDIT_CARD: 'Cartão de crédito à vista' };
+  document.getElementById('order-method').textContent = methods[paymentMethod] ?? 'Meio de pagamento a confirmar na conversa.';
+  summary.hidden = false;
+  document.getElementById('summary-heading').focus();
+}
+
+access.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const button = access.querySelector('button');
+  const feedback = document.getElementById('access-status');
+  const code = access.elements.namedItem('verificationCode').value;
+  button.disabled = true;
+  feedback.textContent = 'Conferindo pedido…';
+  try {
+    const response = await fetch(api + '/summary', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ verificationCode: code }),
+      cache: 'no-store',
+    });
+    if (!response.ok) {
+      feedback.textContent = await explain(response);
+      return;
+    }
+    renderSummary(await response.json());
+    access.hidden = true;
+    access.reset();
+    if (alreadyRecorded) {
+      showRecorded(code);
+    } else {
+      const field = form.elements.namedItem('verificationCode');
+      field.value = code;
+      field.closest('label').hidden = true;
+      form.hidden = false;
+    }
+  } catch {
+    feedback.textContent = 'Não foi possível consultar seu pedido. Confira sua conexão e tente de novo.';
+  } finally {
+    button.disabled = false;
+  }
+});
 
 function showError(message) {
   loading.hidden = true;
@@ -27,12 +112,12 @@ async function load() {
     }
     const state = await response.json();
     pixCheckout = state.pixCheckout === true;
-    if (pixCheckout) {
-      document.title = 'Checkout — Urbana';
-      document.querySelector('h1').textContent = 'Checkout';
-    }
-    if (pixCheckout && state.status === 'USED') {
-      showRecorded();
+    if (pixCheckout && ['PENDING', 'USED'].includes(state.status)) {
+      document.title = 'Seu pedido | Urbana';
+      document.querySelector('h1').textContent = 'Seu pedido';
+      alreadyRecorded = state.status === 'USED';
+      loading.hidden = true;
+      access.hidden = false;
       return;
     }
     if (state.status !== 'PENDING') {
@@ -60,12 +145,13 @@ form.addEventListener('submit', async (event) => {
       body: JSON.stringify(body),
       cache: 'no-store',
     });
-    const result = await response.json().catch(() => ({}));
     if (!response.ok) {
-      status.textContent = 'Confira os dados e tente novamente.';
+      status.textContent = await explain(response);
       status.dataset.error = 'true';
       return;
     }
+    const result = await response.json();
+    form.reset();
     showRecorded(body.verificationCode);
     successDetail.textContent = result.taxIdMasked ? `Documento: ${result.taxIdMasked}` : '';
   } catch {
@@ -80,10 +166,14 @@ function showRecorded(code = '') {
   loading.hidden = true;
   form.hidden = true;
   success.hidden = false;
+  const pixSelected = pixCheckout && paymentMethod === 'PIX';
+  const cardSelected = pixCheckout && paymentMethod === 'CREDIT_CARD';
   document.getElementById('legacy-next-step').hidden = pixCheckout;
-  document.getElementById('card-next-step').hidden = !pixCheckout;
-  pixForm.hidden = !pixCheckout;
-  pixForm.elements.namedItem('verificationCode').value = code;
+  document.getElementById('card-next-step').hidden = !cardSelected;
+  pixForm.hidden = !pixSelected;
+  const field = pixForm.elements.namedItem('verificationCode');
+  field.value = code;
+  field.closest('label').hidden = Boolean(code);
 }
 
 pixForm.addEventListener('submit', async (event) => {
@@ -100,12 +190,16 @@ pixForm.addEventListener('submit', async (event) => {
       cache: 'no-store',
     });
     if (!response.ok) {
-      pixStatus.textContent = 'Não foi possível gerar o Pix. Confira o código e o estado do pedido.';
+      pixStatus.textContent = await explain(response);
       return;
     }
     const result = await response.json();
-    const amount = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
-    document.getElementById('pix-amount').textContent = `Pix de ${amount.format(result.amount)}`;
+    if (result.amount !== total) {
+      document.getElementById('pix-details').hidden = true;
+      pixStatus.textContent = 'O valor do Pix está diferente do pedido. Não pague. ' + contact;
+      return;
+    }
+    document.getElementById('pix-amount').textContent = `Pix de ${currency.format(result.amount)}`;
     if (result.qrCodeBase64) {
       const qr = document.getElementById('pix-qr');
       qr.src = `data:image/png;base64,${result.qrCodeBase64}`;

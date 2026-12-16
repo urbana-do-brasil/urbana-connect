@@ -83,10 +83,29 @@ public final class OpenOrderService {
 
     public OrderView get(String contactId) {
         ReceptionConversation conversation = requireConversation(contactId);
-        ContractingOrder order = orders.findByConversationId(conversation.id())
+        return view(reconcile(currentOrder(conversation), conversation, clock.instant()));
+    }
+
+    private ContractingOrder currentOrder(ReceptionConversation conversation) {
+        return orders.findByConversationId(conversation.id())
                 .orElseGet(() -> ContractingOrder.open(ORDER_PREFIX + conversation.id(),
-                        conversation.id(), contactId, clock.instant()));
-        return view(reconcile(order, conversation, clock.instant()));
+                        conversation.id(), conversation.contactId(), clock.instant()));
+    }
+
+    public enum OrderState { OPEN, PAYMENT_PENDING, PAID }
+
+    public record Consultation(OrderView order, OrderState state) { }
+
+    public Consultation consult(String contactId) {
+        ReceptionConversation conversation = requireConversation(contactId);
+        ContractingOrder order = currentOrder(conversation);
+        if (isOrderClosed(conversation, order)) {
+            return new Consultation(view(order), OrderState.PAID);
+        }
+        if (payments != null && payments.hasActivePayment(order)) {
+            return new Consultation(view(order), OrderState.PAYMENT_PENDING);
+        }
+        return new Consultation(view(reconcile(order, conversation, clock.instant())), OrderState.OPEN);
     }
 
     public OrderView addItem(String contactId, String serviceType, String serviceName,

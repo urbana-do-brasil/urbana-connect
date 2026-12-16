@@ -1,5 +1,7 @@
 package br.com.urbana.connect.application.payment;
 
+import br.com.urbana.connect.domain.payment.model.PaymentMethod;
+import br.com.urbana.connect.domain.payment.model.FiscalReviewRequiredException;
 import br.com.urbana.connect.domain.payment.model.FiscalAddress;
 import br.com.urbana.connect.domain.payment.model.FiscalFormRequest;
 import br.com.urbana.connect.domain.payment.model.FiscalPersonType;
@@ -120,5 +122,28 @@ class FiscalFormServiceTest {
         private java.util.Collection<FiscalFormRequest> values() {
             return values.values();
         }
+    }
+
+    @Test
+    void reviewKeepsTheSameLinkPendingWithItsMethodUntilSuccessOrExpiry() {
+        var link = service.open("contact-1", "conversation-1", "order-1", 2L, PaymentMethod.PIX);
+        FiscalProfile profile = mock(FiscalProfile.class);
+        when(profile.personType()).thenReturn(FiscalPersonType.INDIVIDUAL);
+        when(fiscalData.submit(any(), any()))
+                .thenThrow(new FiscalReviewRequiredException("review"))
+                .thenReturn(new FiscalDataResult(profile, true));
+        String token = link.token();
+        String code = link.verificationCode();
+        FiscalDataInput input = input();
+        assertThatThrownBy(() -> service.submit(token, code, input))
+                .isInstanceOf(FiscalReviewRequiredException.class);
+        assertThat(service.view(token).status()).isEqualTo("PENDING");
+        FiscalFormService later = new FiscalFormService(store, fiscalData,
+                Clock.fixed(link.expiresAt(), ZoneOffset.UTC), "", java.time.Duration.ofHours(1), "test-secret");
+        assertThatThrownBy(() -> later.verify(token, code))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(service.submit(token, code, input).status()).isEqualTo("ALREADY_RECORDED");
+        assertThat(service.verify(link.token(), link.verificationCode()).paymentMethod()).isEqualTo(PaymentMethod.PIX);
+        assertThat(service.view(link.token()).status()).isEqualTo("USED");
     }
 }

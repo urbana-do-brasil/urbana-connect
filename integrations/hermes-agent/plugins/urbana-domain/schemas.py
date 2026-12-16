@@ -89,13 +89,15 @@ class PrepareTermsInput:
 
 @dataclass(frozen=True)
 class CollectFiscalDataInput:
-    """No business fields: the model only asks the backend for a private link."""
+    """Allow only an explicit payment preference, never fiscal data."""
 
     @classmethod
     def from_payload(cls, payload: Mapping[str, Any]) -> "CollectFiscalDataInput":
         _reject_identifiers(payload)
-        if payload:
+        if set(payload) - {"paymentMethod"}:
             raise ValueError("fiscal data must be collected on the private form")
+        if "paymentMethod" in payload and payload["paymentMethod"] not in ("PIX", "CREDIT_CARD"):
+            raise ValueError("invalid payment method")
         return cls()
 
 

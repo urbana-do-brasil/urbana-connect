@@ -115,7 +115,6 @@ public class PocReceptionConfiguration {
                                                        ObjectProvider<FiscalDataService> fiscalData,
                                                        ObjectProvider<FiscalFormService> fiscalForms,
                                                        ObjectProvider<MinorConsentService> minorConsent,
-                                                       ObjectProvider<NoticePreferenceService> noticePreferences,
                                                         ObjectProvider<OpenOrderService> openOrders,
                                                         ObjectProvider<br.com.urbana.connect.domain.reception.port.out.HandoffConfirmationGateway> handoffConfirmations,
                                                         PrivateLinkDelivery privateLinks,
@@ -128,7 +127,6 @@ public class PocReceptionConfiguration {
         fiscalForms.ifAvailable(tools::setFiscalFormService);
         minorConsent.ifAvailable(tools::setMinorConsentService);
         tools.setPrivateLinkDelivery(privateLinks);
-        noticePreferences.ifAvailable(tools::setNoticePreferenceService);
         openOrders.ifAvailable(tools::setOpenOrderService);
         tools.setHumanHandoffNotificationGateway(handoffNotifications);
         handoffConfirmations.ifAvailable(tools::setHandoffConfirmationGateway);

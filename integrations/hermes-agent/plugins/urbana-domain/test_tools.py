@@ -104,12 +104,26 @@ class PluginToolsTest(unittest.TestCase):
         self.assertEqual(add["parameters"]["required"], ["serviceType", "environment"])
         self.assertEqual(add["parameters"]["properties"]["orderIntent"]["enum"],
                          ["ADD_TO_OPEN_ORDER", "NEW_CONTRACT"])
+        read = next(item["schema"] for item in registered if item["name"] == "get_open_order")
+        self.assertIn("PAID", read["description"])
+        self.assertIn("NEW_CONTRACT", read["description"])
         self.assertIn("ambígua", add["description"].lower())
         self.assertEqual(change["parameters"]["required"], ["itemNumber"])
         self.assertEqual(remove["parameters"]["required"], ["itemNumber"])
         self.assertEqual(pay["parameters"]["properties"]["method"]["enum"], ["PIX", "CARD"])
         self.assertTrue(all(item["schema"]["parameters"]["additionalProperties"] is False
                             for item in registered))
+
+    def test_terms_leave_the_single_notice_offer_to_the_backend(self):
+        terms = {"status": "PRESENTED", "url": "https://example.org/terms"}
+
+        def opener(req, timeout):
+            return FakeResponse({"ok": True, "result": terms})
+
+        result = dispatch_tool("prepare_terms", {"serviceType": "DECOR_PINTURA"},
+                               {"task_id": "session-1"}, PluginClient("http://internal", "token", opener))
+
+        self.assertEqual(json.loads(result), {"ok": True, "result": terms})
 
     def test_order_dispatch_forwards_only_the_number_and_business_fields(self):
         requests = []
@@ -160,7 +174,7 @@ class PluginToolsTest(unittest.TestCase):
         }, {"task_id": "session-1"}, None)
         self.assertFalse(json.loads(invalid)["ok"])
 
-    def test_fiscal_schema_opens_private_form_without_model_fields(self):
+    def test_fiscal_schema_allows_only_the_payment_preference(self):
         registered = []
 
         class Context:
@@ -172,7 +186,7 @@ class PluginToolsTest(unittest.TestCase):
                       if item["name"] == "collect_fiscal_data")
 
         self.assertEqual(fiscal["parameters"]["required"], [])
-        self.assertEqual(fiscal["parameters"]["properties"], {})
+        self.assertEqual(fiscal["parameters"]["properties"]["paymentMethod"]["enum"], ["PIX", "CREDIT_CARD"])
         self.assertIn("link privado", fiscal["description"].lower())
         self.assertIn("não passam pelo modelo", fiscal["description"].lower())
 
@@ -190,6 +204,20 @@ class PluginToolsTest(unittest.TestCase):
         self.assertIn("só informe o envio quando a ferramenta confirmá-lo", collapsed)
         self.assertNotIn("envie ao responsável legal o link", collapsed)
         self.assertNotIn("envie o link, peça que a pessoa preencha", collapsed)
+
+    def test_fiscal_dispatch_only_accepts_explicit_method(self):
+        requests = []
+
+        def opener(req, timeout):
+            requests.append(json.loads(req.data.decode("utf-8")))
+            return FakeResponse({"ok": True, "result": {"status": "PENDING"}})
+
+        for arguments in ({"paymentMethod": "PIX"}, {"paymentMethod": "CREDIT_CARD"},
+                          {"paymentMethod": "unknown"}, {"paymentMethod": "PIX", "taxId": "private"}):
+            dispatch_tool("collect_fiscal_data", arguments, {"task_id": "session-1"},
+                          PluginClient("http://internal", "token", opener))
+        self.assertEqual([req["arguments"] for req in requests],
+                         [{"paymentMethod": "PIX"}, {"paymentMethod": "CREDIT_CARD"}])
 
     def test_fiscal_dispatch_forwards_no_personal_data(self):
         requests = []
@@ -237,7 +265,7 @@ class PluginToolsTest(unittest.TestCase):
         self.assertIn("sem pagar novamente", collapsed)
         self.assertIn("projeto executivo é o desenho técnico detalhado", collapsed)
         self.assertIn("art/rrt é a responsabilidade técnica", collapsed)
-        self.assertIn("apresente a lista completa somente quando a pergunta for sobre o que recebe ou como funciona",
+        self.assertIn("apresente a lista completa somente se pedirem as entregas",
                       collapsed)
         self.assertIn("responda apenas esse ponto, sem listar todas as entregas nem o processo", collapsed)
         self.assertIn("uma pergunta de perfil por vez", collapsed)
@@ -250,9 +278,33 @@ class PluginToolsTest(unittest.TestCase):
         self.assertNotIn("terms_not_accepted", normalized)
 
 
-    def test_service_detail_list_is_limited_to_deliverables_or_how_it_works_questions(self):
+    def test_optional_profile_examples_and_skip_preserve_required_steps(self):
+        text = (Path(__file__).resolve().parents[2] / "profile" / "SOUL.md").read_text()
+        profile = text.split("## Perfil durante a contratação")[1].split("## ")[0]
+        for question in ("Como prefere", "É sua primeira vez", "Com o que você trabalha"):
+            with self.subTest(question=question):
+                example = profile.split("`" + question, 1)[1].split("`", 1)[0]
+                self.assertIn("opcional", example.lower())
+                self.assertIn("pular perfil", example.lower())
+        normalized = " ".join(text.lower().split())
+        self.assertIn("recusa antecipada", normalized)
+        self.assertIn("recusa só da ocupação", normalized)
+        self.assertIn("preserve as respostas voluntárias", normalized)
+        self.assertIn("pular o perfil não dispensa", normalized)
+        self.assertIn("responsável legal", normalized)
+        self.assertIn("o sistema inclui a oferta de avisos", normalized)
+
+    def test_prompt_instructions_cover_undefined_scope_and_disputed_terms(self):
+        text = (Path(__file__).resolve().parents[2] / "profile" / "SOUL.md").read_text()
+        normalized = " ".join(text.lower().split())
+        self.assertIn("sem exigir a ficha", normalized)
+        self.assertIn("com total indefinido, não prepare termos nem cobrança", normalized)
+        self.assertIn("não presuma autorização de divulgação", normalized)
+        self.assertIn("antes do aceite, use `request_human_handoff`", normalized)
+
+    def test_service_detail_list_is_limited_to_deliverables_questions(self):
         description = plugin._schema("list_available_services")["description"].lower()
-        self.assertIn("quando a pergunta sobre um serviço identificado for sobre o que recebe ou como funciona",
+        self.assertIn("somente se pedirem as entregas",
                       description)
         self.assertIn("responda somente esse ponto, sem listar todas as entregas", description)
 

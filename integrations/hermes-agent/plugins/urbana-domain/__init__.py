@@ -26,29 +26,32 @@ TOOL_DESCRIPTIONS = {
         "catálogo rico; responda à dúvida sem iniciar termos, pagamento ou handoff por esse motivo. "
         "Ao recomendar, comece pelo que resolve, preço por ambiente e condição decisiva, com uma "
         "pergunta curta; deixe a lista completa de entregas sob demanda e evite respostas longas "
-        "que escondem informações atrás de “Ler mais”. Quando a pergunta sobre um serviço "
-        "identificado for sobre o que recebe ou como funciona, explique que é uma consultoria "
-        "online e mencione processo, Manual do Espaço em PDF, Tour Virtual, 3 opções, até 2 rodadas "
+        "que escondem informações atrás de “Ler mais”. Explique como funciona a consultoria "
+        "online em até três frases curtas. Somente se pedirem as entregas, detalhe "
+        "Manual do Espaço em PDF, Tour Virtual, 3 opções, até 2 rodadas "
         "de ajustes e suporte; para uma dúvida sobre um detalhe específico, responda somente esse "
         "ponto, sem listar todas as entregas. Use os materiais obrigatórios e opcionais e a ordem "
         "pagamento → ficha → revisão → agenda → produção retornados pelo catálogo."
     ),
     "prepare_terms": (
         "Prepara os termos de um serviço já escolhido para uma intenção clara de contratação. "
-        "Use somente nesse momento; não use para dúvidas, explicações ou comparação de serviços."
+        "Use somente nesse momento; não use para dúvidas, explicações ou comparação de serviços. "
+        "Peça apenas o aceite. A pergunta sobre avisos é acrescentada pelo sistema."
     ),
     "collect_fiscal_data": (
         "Abre um link privado para o cliente preencher os dados fiscais do pedido. Use depois "
-        "dos aceites aplicáveis e antes de gerar Pix ou link de cartão. O backend envia o link "
+        "dos aceites aplicáveis e antes de gerar Pix ou link de cartão. Informe paymentMethod "
+        "apenas com a escolha explícita do cliente (PIX ou CREDIT_CARD). O backend envia o link "
         "e o código em mensagens separadas. Não peça, envie ou repita o link ou o código; só "
         "informe o envio se a ferramenta confirmar. Aguarde a confirmação do preenchimento. "
         "Não peça CPF, CNPJ, e-mail ou endereço no chat: esses dados não passam pelo modelo. "
         "O mesmo tomador vale para a cobrança conjunta. Não prometa emissão automática de nota fiscal."
     ),
     "get_open_order": (
-        "Consulta o pedido em aberto da conversa com a lista numerada de serviço, ambiente, "
+        "Consulta o último pedido da conversa com a lista numerada de serviço, ambiente, "
         "preço e total. Use sempre que a pessoa pedir o resumo ou antes de alterar um item. "
-        "Não invente itens, números ou preços."
+        "PAID indica pedido quitado. Para nova compra explícita use add_order_item com NEW_CONTRACT. "
+        "Em PAYMENT_PENDING não solicite novo pagamento. Não invente itens, números ou preços."
     ),
     "add_order_item": (
         "Adiciona um par serviço/ambiente ao pedido em aberto e devolve a lista numerada "
@@ -125,7 +128,7 @@ def _schema(tool_name: str) -> dict:
         parameters["properties"] = {"serviceType": {"type": "string"}}
         parameters["required"] = ["serviceType"]
     elif tool_name == "collect_fiscal_data":
-        parameters["properties"] = {}
+        parameters["properties"] = {"paymentMethod": {"type": "string", "enum": ["PIX", "CREDIT_CARD"]}}
         parameters["required"] = []
     elif tool_name == "add_order_item":
         parameters["properties"] = {

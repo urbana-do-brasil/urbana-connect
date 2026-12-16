@@ -80,7 +80,7 @@ class ServiceCatalogItemTest {
                     .anyMatch(value -> value.contains("vídeo é opcional no primeiro envio"))
                     .anyMatch(value -> value.contains("correção apenas dos itens devolvidos"))
                     .anyMatch(value -> value.contains("Google Meet"))
-                    .anyMatch(value -> value.contains("produção de 7 dias úteis"))
+                    .anyMatch(value -> value.contains("produção em até 7 dias úteis"))
                     .anyMatch(value -> value.contains("e-mail"));
             assertThat(item.process()).contains(
                     "resumo e aceite dos termos item a item",
@@ -100,7 +100,7 @@ class ServiceCatalogItemTest {
                             "agendamento pelo link de disponibilidade somente após a aprovação da ficha; o link não confirma reserva até a escolha no Google Agenda"));
             assertThat(item.process().indexOf(
                             "agendamento pelo link de disponibilidade somente após a aprovação da ficha; o link não confirma reserva até a escolha no Google Agenda"))
-                    .isLessThan(item.process().indexOf("produção de 7 dias úteis a partir do início da produção"));
+                    .isLessThan(item.process().indexOf("produção em até 7 dias úteis após pagamento integral confirmado, validação da ficha e dos materiais e realização da reunião online"));
             assertThat(item.responsibilities()).isNotEmpty();
             assertThat(item.exclusions()).isNotEmpty();
             assertThat(item.support()).contains("3 meses").containsIgnoringCase("sem visita");

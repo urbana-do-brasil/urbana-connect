@@ -48,7 +48,8 @@ class HandoffConfirmationTest {
         orchestrator.ensureHandoffConfirmation(human);
 
         HandoffConfirmation first = orchestrator.claimHandoffConfirmation("poc:ana").orElseThrow();
-        assertThat(first.text()).isEqualTo(StatefulDomainToolService.HUMAN_HANDOFF_ACK);
+        assertThat(first.text()).isEqualTo(StatefulDomainToolService.HUMAN_HANDOFF_ACK)
+                .contains("sem previsão", "Acompanhe por aqui");
         assertThat(first.delivered()).isFalse();
         assertThat(orchestrator.claimHandoffConfirmation("poc:ana")).isEmpty();
 

@@ -1,5 +1,6 @@
 package br.com.urbana.connect.application.payment;
 
+import br.com.urbana.connect.domain.payment.model.FiscalReviewRequiredException;
 import br.com.urbana.connect.domain.payment.model.AsaasCustomer;
 import br.com.urbana.connect.domain.payment.model.AsaasCustomerRequest;
 import br.com.urbana.connect.domain.payment.model.FiscalDataLockedException;
@@ -153,7 +154,8 @@ class FiscalDataServiceTest {
 
         service.submit(CONTACT_ID, input("Ana Souza", "52998224725"));
 
-        assertThatThrownBy(() -> service.submit(CONTACT_ID, input("Outra Pessoa", "11144477735")))
+        var otherPerson = input("Outra Pessoa", "11144477735");
+        assertThatThrownBy(() -> service.submit(CONTACT_ID, otherPerson))
                 .isInstanceOf(FiscalDataLockedException.class);
     }
 
@@ -232,5 +234,28 @@ class FiscalDataServiceTest {
             store.put(profile.conversationId(), profile);
             return profile;
         }
+    }
+
+    @Test
+    void pendingReviewLocksIdentityAndResumesOnceWithoutACharge() {
+        when(asaas.ensureCustomer(any()))
+                .thenThrow(new FiscalReviewRequiredException("review"))
+                .thenReturn(new AsaasCustomer("cus_1", "Ana Souza", "52998224725"));
+        var original = input("Ana Souza", "52998224725");
+
+        assertThatThrownBy(() -> service.submit(CONTACT_ID, original))
+                .isInstanceOf(FiscalReviewRequiredException.class);
+        var pending = profiles.store.values().iterator().next();
+        assertThat(pending.asaasCustomerId()).isNull();
+        var otherPerson = input("Outra Pessoa", "11144477735");
+        assertThatThrownBy(() -> service.submit(CONTACT_ID, otherPerson))
+                .isInstanceOf(FiscalDataLockedException.class);
+        var resumed = service.submit(CONTACT_ID, original);
+        assertThat(resumed.duplicate()).isTrue();
+        assertThat(resumed.profile().id()).isEqualTo(pending.id());
+        assertThat(resumed.profile().asaasCustomerId()).isEqualTo("cus_1");
+        assertThat(profiles.store).hasSize(1);
+        verify(asaas, never()).createPixCharge(any());
+        verify(asaas, never()).createCardCheckout(any());
     }
 }
