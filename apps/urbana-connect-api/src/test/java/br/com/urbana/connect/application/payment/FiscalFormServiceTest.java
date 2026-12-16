@@ -132,14 +132,17 @@ class FiscalFormServiceTest {
         when(fiscalData.submit(any(), any()))
                 .thenThrow(new FiscalReviewRequiredException("review"))
                 .thenReturn(new FiscalDataResult(profile, true));
-        assertThatThrownBy(() -> service.submit(link.token(), link.verificationCode(), input()))
+        String token = link.token();
+        String code = link.verificationCode();
+        FiscalDataInput input = input();
+        assertThatThrownBy(() -> service.submit(token, code, input))
                 .isInstanceOf(FiscalReviewRequiredException.class);
-        assertThat(service.view(link.token()).status()).isEqualTo("PENDING");
+        assertThat(service.view(token).status()).isEqualTo("PENDING");
         FiscalFormService later = new FiscalFormService(store, fiscalData,
                 Clock.fixed(link.expiresAt(), ZoneOffset.UTC), "", java.time.Duration.ofHours(1), "test-secret");
-        assertThatThrownBy(() -> later.verify(link.token(), link.verificationCode()))
+        assertThatThrownBy(() -> later.verify(token, code))
                 .isInstanceOf(IllegalStateException.class);
-        assertThat(service.submit(link.token(), link.verificationCode(), input()).status()).isEqualTo("ALREADY_RECORDED");
+        assertThat(service.submit(token, code, input).status()).isEqualTo("ALREADY_RECORDED");
         assertThat(service.verify(link.token(), link.verificationCode()).paymentMethod()).isEqualTo(PaymentMethod.PIX);
         assertThat(service.view(link.token()).status()).isEqualTo("USED");
     }

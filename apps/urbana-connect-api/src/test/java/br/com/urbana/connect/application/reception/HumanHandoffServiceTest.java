@@ -91,8 +91,6 @@ class HumanHandoffServiceTest {
         ReceptionConversation prepared = new ReceptionConversation("conversation-proof", "poc:ana",
                 ReceptionMode.AI, CommercialStage.PAYMENT, "DECOR_INTERIORES", TermsStatus.ACCEPTED,
                 PaymentStatus.PREPARED, null, NOW, NOW, 4);
-        ReceptionConversation human = prepared.requestHumanHandoff(
-                "comprovante de pagamento aguardando validação da arquiteta", NOW);
         java.util.concurrent.atomic.AtomicReference<ReceptionConversation> stored =
                 new java.util.concurrent.atomic.AtomicReference<>(prepared);
         when(conversations.findByContactId("poc:ana"))

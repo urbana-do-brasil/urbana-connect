@@ -154,7 +154,8 @@ class FiscalDataServiceTest {
 
         service.submit(CONTACT_ID, input("Ana Souza", "52998224725"));
 
-        assertThatThrownBy(() -> service.submit(CONTACT_ID, input("Outra Pessoa", "11144477735")))
+        var otherPerson = input("Outra Pessoa", "11144477735");
+        assertThatThrownBy(() -> service.submit(CONTACT_ID, otherPerson))
                 .isInstanceOf(FiscalDataLockedException.class);
     }
 
@@ -246,7 +247,8 @@ class FiscalDataServiceTest {
                 .isInstanceOf(FiscalReviewRequiredException.class);
         var pending = profiles.store.values().iterator().next();
         assertThat(pending.asaasCustomerId()).isNull();
-        assertThatThrownBy(() -> service.submit(CONTACT_ID, input("Outra Pessoa", "11144477735")))
+        var otherPerson = input("Outra Pessoa", "11144477735");
+        assertThatThrownBy(() -> service.submit(CONTACT_ID, otherPerson))
                 .isInstanceOf(FiscalDataLockedException.class);
         var resumed = service.submit(CONTACT_ID, original);
         assertThat(resumed.duplicate()).isTrue();

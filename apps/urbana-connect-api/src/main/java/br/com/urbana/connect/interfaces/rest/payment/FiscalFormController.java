@@ -31,6 +31,7 @@ import java.util.Map;
 @RequestMapping(FiscalFormService.BASE_PATH)
 @ConditionalOnProperty(name = "urbana.payments.asaas.enabled", havingValue = "true")
 public class FiscalFormController {
+    private static final String ERROR_FIELD = "error";
     private final FiscalFormService service;
     private final PrivatePixCheckout checkout;
 
@@ -89,13 +90,13 @@ public class FiscalFormController {
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<Map<String, String>> invalid() {
         return ResponseEntity.badRequest().cacheControl(CacheControl.noStore())
-                .body(Map.of("error", "INVALID_FISCAL_DATA"));
+                .body(Map.of(ERROR_FIELD, "INVALID_FISCAL_DATA"));
     }
 
     @ExceptionHandler(IllegalStateException.class)
     public ResponseEntity<Map<String, String>> unavailable() {
         return ResponseEntity.status(HttpStatus.GONE).cacheControl(CacheControl.noStore())
-                .body(Map.of("error", "FISCAL_FORM_UNAVAILABLE"));
+                .body(Map.of(ERROR_FIELD, "FISCAL_FORM_UNAVAILABLE"));
     }
 
     @JsonIgnoreProperties(ignoreUnknown = false)
@@ -140,7 +141,7 @@ public class FiscalFormController {
 
     private static ResponseEntity<Map<String, String>> error(HttpStatus status, String code) {
         return ResponseEntity.status(status).cacheControl(CacheControl.noStore())
-                .body(Map.of("error", code));
+                .body(Map.of(ERROR_FIELD, code));
     }
 
     @PostMapping(value = "/{token}/api/summary", consumes = MediaType.APPLICATION_JSON_VALUE,

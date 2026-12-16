@@ -468,7 +468,8 @@ class HttpAsaasPaymentGatewayTest {
                 "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test");
         server.expect(method(HttpMethod.GET)).andRespond(withSuccess(json, MediaType.APPLICATION_JSON));
 
-        assertThatThrownBy(() -> gateway.ensureCustomer(request())).isInstanceOf(FiscalReviewRequiredException.class);
+        AsaasCustomerRequest customer = request();
+        assertThatThrownBy(() -> gateway.ensureCustomer(customer)).isInstanceOf(FiscalReviewRequiredException.class);
         server.verify();
     }
 }

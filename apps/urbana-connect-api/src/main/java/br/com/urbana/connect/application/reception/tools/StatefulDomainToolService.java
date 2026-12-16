@@ -69,6 +69,8 @@ public final class StatefulDomainToolService implements DomainToolService {
     private static final String PAYMENT_MODE = "paymentMode";
     private static final String PAYMENT_MODE_PROVIDER = "PROVIDER";
     private static final String PAYMENT_MODE_LEGACY_PROOF = "LEGACY_PROOF";
+    private static final String PAYMENT_METHOD_FIELD = "paymentMethod";
+    private static final String NEXT_ACCEPTANCE_FIELD = "nextAcceptanceItemNumber";
     private static final List<String> FISCAL_FIELDS = List.of("personType", "name", "taxId",
             "email", "postalCode", "street", "number", "district", "city", "state");
     public static final String HUMAN_HANDOFF_ACK =
@@ -525,9 +527,10 @@ public final class StatefulDomainToolService implements DomainToolService {
         ReceptionConversation conversation = conversation(contactId);
         OpenOrderService.OrderView order = openOrders == null ? null : openOrders.get(contactId);
         boolean checkout = order != null && !order.items().isEmpty() && order.allAccepted();
+        PaymentMethod paymentMethod = args.containsKey(PAYMENT_METHOD_FIELD)
+                ? PaymentMethod.from(stringArg(args, PAYMENT_METHOD_FIELD)) : null;
         FiscalFormService.Link link = checkout
-                ? fiscalForms.open(contactId, conversation.id(), order.orderId(), order.revision(),
-                        args.containsKey("paymentMethod") ? PaymentMethod.from(stringArg(args, "paymentMethod")) : null)
+                ? fiscalForms.open(contactId, conversation.id(), order.orderId(), order.revision(), paymentMethod)
                 : fiscalForms.open(contactId, conversation.id());
         privateLinks.send(conversation, PrivateLinkDelivery.Kind.FISCAL,
                 link.pageUrl(), link.verificationCode(), link.expiresAt());
@@ -617,7 +620,7 @@ public final class StatefulDomainToolService implements DomainToolService {
         }
         payload.put("serviceType", conversation.selectedService());
         payload.put("amount", result.amount().toPlainString());
-        putIfNotNull(payload, "paymentMethod", result.billingType());
+        putIfNotNull(payload, PAYMENT_METHOD_FIELD, result.billingType());
         putIfNotNull(payload, "paymentUrl", result.invoiceUrl());
         putIfNotNull(payload, "pixPayload", result.pixPayload());
         putIfNotNull(payload, "pixExpiresAt", result.pixExpiresAt() == null ? null
@@ -677,14 +680,14 @@ public final class StatefulDomainToolService implements DomainToolService {
         OpenOrderService.OrderView order = consultation.order();
         Map<String, Object> payload = orderPayload(consultation.state().name(), order);
         if (consultation.state() == OpenOrderService.OrderState.PAID) {
-            payload.remove("nextAcceptanceItemNumber");
+            payload.remove(NEXT_ACCEPTANCE_FIELD);
             payload.put("nextAction", "OFFER_NEW_CONTRACT");
             payload.put(CUSTOMER_MESSAGE,
                     "Esse pedido já foi pago. Uma nova contratação fica em outro pedido, sem alterar o anterior.");
             return payload;
         }
         if (consultation.state() == OpenOrderService.OrderState.PAYMENT_PENDING) {
-            payload.remove("nextAcceptanceItemNumber");
+            payload.remove(NEXT_ACCEPTANCE_FIELD);
             payload.put("nextAction", "CHECK_PAYMENT_STATUS");
             payload.put(CUSTOMER_MESSAGE,
                     "Já existe uma cobrança para esse pedido. Vamos conferir a situação antes de prosseguir. Não pague novamente.");
@@ -807,7 +810,7 @@ public final class StatefulDomainToolService implements DomainToolService {
         putIfNotNull(payload, "providerChargeId", payment.providerChargeId());
         putIfNotNull(payload, "amount", payment.amount() == null ? null
                 : payment.amount().toPlainString());
-        putIfNotNull(payload, "paymentMethod", payment.billingType());
+        putIfNotNull(payload, PAYMENT_METHOD_FIELD, payment.billingType());
         putIfNotNull(payload, "paymentUrl", payment.invoiceUrl());
         putIfNotNull(payload, "pixPayload", payment.pixPayload());
         putIfNotNull(payload, "pixExpiresAt", payment.pixExpiresAt() == null ? null
@@ -848,7 +851,7 @@ public final class StatefulDomainToolService implements DomainToolService {
         payload.put("total", order.total().toPlainString());
         payload.put("allAccepted", order.allAccepted());
         payload.put("revision", order.revision());
-        putIfNotNull(payload, "nextAcceptanceItemNumber", order.nextAcceptanceItemNumber());
+        putIfNotNull(payload, NEXT_ACCEPTANCE_FIELD, order.nextAcceptanceItemNumber());
         payload.put("items", order.items().stream().map(item -> {
             Map<String, Object> value = new LinkedHashMap<>();
             value.put("number", item.number());

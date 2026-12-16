@@ -74,6 +74,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * the resulting turn against Urbana's deterministic state.
  */
 public final class ReceptionOrchestrator {
+    private static final String OUTBOUND_EVENT_SUFFIX = ":outbound";
     private static final Logger LOGGER = LoggerFactory.getLogger(ReceptionOrchestrator.class);
     private static final int RESUME_CONTRACT_VERSION = 1;
     private static final String SAFE_RESUME_FAILURE = "RESUME_UNAVAILABLE";
@@ -1061,7 +1062,7 @@ public final class ReceptionOrchestrator {
         AgentOutput output = new AgentOutput(
                 "Não consegui iniciar o atendimento. Por favor, reenvie sua mensagem por aqui em alguns instantes.",
                 AgentNextAction.AWAIT_CUSTOMER);
-        appendOutbound(current, last.eventId() + ":outbound", turn.correlationId(), output.message());
+        appendOutbound(current, last.eventId() + OUTBOUND_EVENT_SUFFIX, turn.correlationId(), output.message());
         ReceptionTurn completed = turn.complete(AgentUsage.empty(), clock.instant(), output);
         turns.save(completed);
         metrics.recordTurn(completed);
@@ -1131,7 +1132,7 @@ public final class ReceptionOrchestrator {
         if (canonical.isHuman()) {
             notifyHumanHandoff(canonical, turn.id());
         }
-        appendOutbound(canonical, last.eventId() + ":outbound", correlationId, decision.output().message());
+        appendOutbound(canonical, last.eventId() + OUTBOUND_EVENT_SUFFIX, correlationId, decision.output().message());
         ReceptionTurn completed = turn.complete(AgentUsage.empty(), clock.instant(), decision.output());
         turns.save(completed);
         metrics.recordTurn(completed);
@@ -1334,7 +1335,7 @@ public final class ReceptionOrchestrator {
             return new TurnReceipt(last.eventId(), turn.correlationId(), TurnStatus.FAILED_SAFE_TO_RETRY,
                     null, "STALE_INBOUND_BEFORE_PUBLICATION");
         }
-        ReceptionMessage outbound = appendOutbound(canonical, last.eventId() + ":outbound", turn.correlationId(), customerMessage);
+        ReceptionMessage outbound = appendOutbound(canonical, last.eventId() + OUTBOUND_EVENT_SUFFIX, turn.correlationId(), customerMessage);
         canonical = recordTermsPresentationIfNeeded(canonical, ledger, turn, outbound);
         ReceptionTurn completed = turn.complete(chat.usage(), clock.instant(), output);
         turns.save(completed);
