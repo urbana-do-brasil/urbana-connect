@@ -74,8 +74,8 @@ public final class StatefulDomainToolService implements DomainToolService {
             "email", "postalCode", "street", "number", "district", "city", "state");
     public static final String HUMAN_HANDOFF_ACK =
             "Encaminhei sua conversa para a arquiteta. Ela continua o atendimento por aqui, neste mesmo WhatsApp. "
-                    + "Ainda sem previsão de horário para a resposta. Acompanhe por aqui; "
-                    + "o pedido segue como estava e nenhuma nova cobrança foi feita.";
+                    + "Ainda sem previsão de horário para a resposta. Acompanhe por aqui enviando “status do atendimento”. "
+                    + "O pedido segue como estava e nenhuma nova cobrança foi feita.";
     public static final String PAYMENT_PROOF_HANDOFF_ACK =
             "Recebi o comprovante. Encaminhei sua conversa para a arquiteta, que vai conferir o pagamento "
                     + "por aqui, neste mesmo WhatsApp. O pedido segue como estava e nenhuma nova cobrança foi feita.";
