@@ -146,6 +146,7 @@ public final class OpenOrderService {
             order = existing.orElseGet(() -> ContractingOrder.open(
                     ORDER_PREFIX + conversation.id(), conversation.id(), contactId, now));
         }
+        FacadeScope.requireUnit(item.serviceType(), item.environmentLabel());
         try {
             order = order.addItem(UUID.randomUUID().toString(), item.serviceType(), item.serviceName(),
                     item.environmentLabel(), item.environmentSourceMessageId(), item.contractingUnitId(),
@@ -218,6 +219,7 @@ public final class OpenOrderService {
         String nextSource = environmentSourceMessageId == null
                 ? previous.environmentSourceMessageId() : environmentSourceMessageId;
         String nextUnit = contractingUnitId == null ? previous.contractingUnitId() : contractingUnitId;
+        FacadeScope.requireUnit(nextServiceType, nextEnvironment);
         BigDecimal nextAmount = price(nextServiceType);
         try {
             order = order.changeItem(itemNumber, nextServiceType, nextServiceName,
@@ -290,6 +292,7 @@ public final class OpenOrderService {
         if (isOrderClosed(conversation, order)) {
             throw OrderToolException.orderAlreadyPaid();
         }
+        order.items().forEach(item -> FacadeScope.requireUnit(item.serviceType(), item.environmentLabel()));
         PaymentMethod paymentMethod = paymentMethod(method);
         ContractingOrder repriced = refreshPrices(order, conversation, now);
         boolean priceChanged = repriced != order;
@@ -343,6 +346,9 @@ public final class OpenOrderService {
         String message = "Antes de pagar, preciso do seu aceite dos termos do item " + number
                 + " (" + item.serviceName() + " — " + item.environmentLabel() + "). "
                 + "Leia em " + url + " e responda Aceito para este item.";
+        if (order.items().stream().anyMatch(line -> FacadeScope.applies(line.serviceType()))) {
+            message = order.summary() + "\n\n" + message;
+        }
         return new TermsPresentation(number, url, message);
     }
 

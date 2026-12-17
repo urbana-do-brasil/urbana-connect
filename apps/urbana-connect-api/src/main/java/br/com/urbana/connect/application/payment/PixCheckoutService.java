@@ -1,5 +1,6 @@
 package br.com.urbana.connect.application.payment;
 
+import br.com.urbana.connect.application.reception.FacadeScope;
 import br.com.urbana.connect.application.security.ExclusiveOperation;
 import br.com.urbana.connect.domain.payment.port.out.JointChargeGateway;
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
@@ -146,6 +147,9 @@ public class PixCheckoutService {
         requireConfigured(properties.getAsaas().getApiKey(), "apiKey");
 
         CurrentTerms terms = requireCurrentTerms(conversation);
+        if (FacadeScope.unresolved(conversation.selectedService(), conversation.environmentLabel())) {
+            throw new TermsNotAcceptedException("facade requires a confirmed unit");
+        }
         CommercialPolicyService.ServiceFixture service = policy.service(conversation.selectedService());
         BigDecimal amount = service.price();
         if (amount == null || amount.signum() <= 0) {
