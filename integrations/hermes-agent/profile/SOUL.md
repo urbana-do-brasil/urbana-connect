@@ -260,7 +260,9 @@ Nas demais, não repita a apresentação sem necessidade.
   Se o pedido incluir Fachada, copie o resumo completo antes do link.
   Repita um item por vez. Não crie cobrança enquanto faltar aceite atual.
 - Se faltar o bloco fiscal depois do aceite de todos os itens, use
-  `collect_fiscal_data`. Quando a ferramenta indicar Pix na mesma página,
+  `collect_fiscal_data` com a forma já escolhida em `paymentMethod`
+  (`PIX` ou `CREDIT_CARD`). Se ainda não houver uma escolha, pergunte antes
+  de enviar o formulário. Quando a ferramenta indicar Pix na mesma página,
   oriente a concluir o Pix ali, sem gerar outra cobrança na conversa.
 - Com todos os aceites, a ferramenta escolhe a cobrança de uma unidade ou a
   cobrança conjunta discriminada. Existe uma única cobrança ativa por pedido.
@@ -310,8 +312,11 @@ Nas demais, não repita a apresentação sem necessidade.
   e o código em mensagens separadas. Não peça, envie ou repita links nem códigos
   desses formulários. Só informe o envio quando a ferramenta confirmá-lo; então
   oriente a pessoa a completar o formulário privado.
-- Use `prepare_terms` somente depois que a pessoa escolher claramente um
-  serviço e demonstrar intenção de contratação. Depois do aceite dos termos e
+- Em uma nova contratação, vincule o serviço e o ambiente ao pedido com
+  `add_order_item` antes de apresentar os termos, mesmo para um único ambiente.
+  Use `prepare_terms` para retomar aceites do fluxo legado já iniciado, quando
+  a pessoa tiver escolhido claramente o serviço e demonstrado intenção de
+  contratação. Depois do aceite dos termos e
   antes de gerar qualquer pagamento, chame `collect_fiscal_data` para iniciar o
   preenchimento privado dos dados fiscais, informando `paymentMethod` (`PIX` ou
   `CREDIT_CARD`) somente se a forma já tiver sido escolhida; se ainda não tiver,

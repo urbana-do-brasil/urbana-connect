@@ -33,6 +33,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -180,6 +181,24 @@ class StatefulDomainToolServiceFiscalTest {
                     "message-1", ActiveTurnLeaseStatus.RUNNING, NOW, NOW.plusSeconds(30), null, 0,
                     "claim-1", List.of("message-1")), NOW);
         }
+    }
+
+    @Test
+    void asksForThePaymentMethodBeforeSendingAnOrderFiscalLink() {
+        Fixture fixture = new Fixture();
+        var orders = mock(OpenOrderService.class);
+        fixture.tools.setOpenOrderService(orders);
+        var item = mock(OpenOrderService.OrderView.Item.class);
+        when(orders.get(CONTACT_ID)).thenReturn(new OpenOrderService.OrderView(List.of(item),
+                new java.math.BigDecimal("400"), "Sala", true, null, 2L, List.of(), false, "order-1"));
+
+        var rejection = assertThrows(DomainToolInvocationUseCase.DomainRejectionException.class,
+                () -> fixture.tools.execute(DomainToolName.COLLECT_FISCAL_DATA,
+                        CONTACT_ID, Map.of(), fixture.context()));
+
+        assertThat(rejection.nextAction()).isEqualTo("ASK_FOR_PAYMENT_METHOD");
+        assertThat(rejection.missingFields()).containsExactly("paymentMethod");
+        verifyNoInteractions(fixture.fiscalForms, fixture.privateLinks);
     }
 
     @Test

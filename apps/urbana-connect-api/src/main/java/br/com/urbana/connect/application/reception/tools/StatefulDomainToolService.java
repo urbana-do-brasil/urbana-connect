@@ -518,6 +518,9 @@ public final class StatefulDomainToolService implements DomainToolService {
         boolean checkout = order != null && !order.items().isEmpty() && order.allAccepted();
         PaymentMethod paymentMethod = args.containsKey(PAYMENT_METHOD_FIELD)
                 ? PaymentMethod.from(stringArg(args, PAYMENT_METHOD_FIELD)) : null;
+        if (checkout && paymentMethod == null) {
+            throw paymentMethodRejection(List.of(PAYMENT_METHOD_FIELD));
+        }
         FiscalFormService.Link link = checkout
                 ? fiscalForms.open(contactId, conversation.id(), order.orderId(), order.revision(), paymentMethod)
                 : fiscalForms.open(contactId, conversation.id());
@@ -526,11 +529,19 @@ public final class StatefulDomainToolService implements DomainToolService {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("status", "PENDING");
         payload.put("nextAction", "COMPLETE_FISCAL_FORM");
-        payload.put(CUSTOMER_MESSAGE, checkout
-                ? "Enviei o link e o código em duas mensagens nesta conversa. Confira o pedido no link antes de preencher os dados fiscais. "
-                    + "Se você escolheu Pix, pode gerar o QR Code e o Copia e Cola na mesma página."
-                : "O link e o código já foram enviados em mensagens separadas. Os dados fiscais "
-                    + "não passam pelo atendimento automático; depois do envio, posso gerar o Pix ou o link de cartão.");
+        if (checkout) {
+            payload.put(PAYMENT_METHOD_FIELD, paymentMethod.providerBillingType());
+            String nextStep = paymentMethod == PaymentMethod.PIX
+                    ? "Você pode gerar o QR Code e o Copia e Cola na mesma página."
+                    : "Depois de registrar os dados, volte a esta conversa para receber o link de cartão.";
+            payload.put(CUSTOMER_MESSAGE,
+                    "Enviei o link e o código em duas mensagens nesta conversa. Confira o pedido no link "
+                            + "antes de preencher os dados fiscais. " + nextStep);
+        } else {
+            payload.put(CUSTOMER_MESSAGE,
+                    "O link e o código já foram enviados em mensagens separadas. Os dados fiscais "
+                            + "não passam pelo atendimento automático; depois do envio, posso gerar o Pix ou o link de cartão.");
+        }
         return payload;
     }
 
