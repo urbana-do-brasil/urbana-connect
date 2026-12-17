@@ -14,6 +14,10 @@ const videoInput = document.getElementById('video-input');
 const uploadPhoto = document.getElementById('upload-photo');
 const uploadVideo = document.getElementById('upload-video');
 const saveButton = form.querySelector('button[type="submit"]');
+const publication = document.getElementById('publication');
+const publicationState = document.getElementById('publication-state');
+const publicationYes = document.getElementById('publication-yes');
+const publicationNo = document.getElementById('publication-no');
 const submitSection = document.getElementById('submit-section');
 const submitTitle = document.getElementById('submit-title');
 const submitHint = document.getElementById('submit-hint');
@@ -261,6 +265,7 @@ function applyEditing() {
     || (correctionAvailable()
       && [...CONTENT_CORRECTION_FIELDS].some((field) => correctionFields().includes(field)));
 
+  publicationYes.disabled = publicationNo.disabled = busy || saving;
   photoInput.disabled = !allows('PHOTOS');
   videoInput.disabled = !allows('VIDEO');
   uploadPhoto.disabled = !allows('PHOTOS') || busy;
@@ -322,6 +327,44 @@ function renderReview(state) {
         : 'A Urba precisa orientar quais itens podem ser corrigidos antes do reenvio.';
 }
 
+function renderPublication(choice) {
+  publication.hidden = !choice?.photos?.length
+    || choice.termsVersion !== document.getElementById('publication-version').textContent;
+  if (publication.hidden) return;
+  publicationNo.textContent = choice.authorized ? 'Retirar autorização' : 'Não, manter privadas';
+  setStatus(publicationState, choice.authorized
+    ? 'Divulgação autorizada para as fotos atuais.'
+    : 'Fotos privadas. Divulgação não autorizada.');
+}
+
+async function decidePublication(authorized) {
+  if (busy || saving || publication.hidden) return;
+  const { termsVersion, photos, version } = currentState.photoPublication;
+  busy = true;
+  applyEditing();
+  setStatus(publicationState, 'Registrando escolha…');
+  try {
+    const response = await fetch(`${apiBase}/photo-publication`, {
+      method: 'PUT',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ authorized, termsVersion, photos, version }),
+    });
+    if (!response.ok) throw new Error('Publication decision not confirmed');
+    currentState.photoPublication = await response.json();
+    renderPublication(currentState.photoPublication);
+  } catch {
+    setStatus(publicationState,
+      'Não foi possível confirmar a escolha. Recarregue a ficha e confira ou peça ajuda pelo WhatsApp.', true);
+  } finally {
+    busy = false;
+    applyEditing();
+  }
+}
+
+publicationYes.addEventListener('click', () => void decidePublication(true));
+publicationNo.addEventListener('click', () => void decidePublication(false));
+
 function render(state) {
   currentState = state;
   const draft = state.draft ?? {};
@@ -341,6 +384,7 @@ function render(state) {
   }
   renderAttachments(state.attachments ?? []);
   renderReview(state);
+  renderPublication(state.photoPublication);
   applyEditing();
   loading.hidden = true;
   errorBox.hidden = true;
@@ -651,7 +695,10 @@ function collectAnswers() {
 
 function scheduleSave() {
   clearTimeout(autosaveTimer);
-  autosaveTimer = setTimeout(() => void saveDraft(true), 700);
+  autosaveTimer = setTimeout(() => {
+    if (busy) scheduleSave();
+    else void saveDraft(true);
+  }, 700);
 }
 
 async function load() {

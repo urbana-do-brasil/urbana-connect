@@ -97,6 +97,17 @@ public class BriefingCustomerController {
         return ok(StateResponse.from(token, state));
     }
 
+    public record PublicationRequest(Boolean authorized, String termsVersion, List<String> photos, Long version) {}
+
+    @PutMapping("/briefing/{token}/api/photo-publication")
+    public ResponseEntity<BriefingDraftService.PublicationView> decidePublication(
+            @PathVariable String token,
+            @CookieValue(value = BriefingCookies.NAME, required = false) String browser,
+            @RequestBody PublicationRequest request) {
+        return ok(service.decidePublication(access.requireSession(token, browser), request.authorized(),
+                request.termsVersion(), request.photos(), request.version()));
+    }
+
     @PostMapping("/briefing/{token}/api/submission")
     public ResponseEntity<StateResponse> submit(
             @PathVariable String token,
@@ -179,6 +190,7 @@ public class BriefingCustomerController {
                                 List<String> correctionFields, List<String> correctionQuestionIds,
                                 long revision, boolean readyForScheduling,
                                 DraftResponse draft, Map<String, List<String>> answers,
+                                BriefingDraftService.PublicationView photoPublication,
                                 List<AttachmentResponse> attachments,
                                 RequirementsResponse requirements) {
         static StateResponse from(String token, BriefingDraftService.StateView view) {
@@ -190,6 +202,7 @@ public class BriefingCustomerController {
                     new DraftResponse(draft.environmentName(), draft.widthMeters(), draft.lengthMeters(),
                             draft.ceilingMeters(), draft.notes(), draft.updatedAt()),
                     draft.answers(),
+                    view.publication(),
                     view.attachments().stream().map(attachment -> AttachmentResponse.from(token, attachment))
                             .toList(),
                     RequirementsResponse.from(view.requirements()));

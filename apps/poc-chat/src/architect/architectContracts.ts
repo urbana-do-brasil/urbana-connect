@@ -116,6 +116,7 @@ export interface ArchitectBriefing {
   missingItems: string[];
   correctionFields: CorrectionField[];
   correctionQuestionIds: string[];
+  photoPublication?: { authorized: boolean; termsVersion: string };
   revision: number;
   readyForScheduling: boolean;
   duplicate: boolean;

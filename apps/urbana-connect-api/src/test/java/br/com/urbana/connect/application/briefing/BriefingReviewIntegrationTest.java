@@ -1203,6 +1203,52 @@ class BriefingReviewIntegrationTest {
                 .andExpect(jsonPath("$.revision").value(2));
     }
 
+    @Test
+    void publicationIsPrivateByDefaultAndRevocableAfterSubmission() throws Exception {
+        String token = "photo-publication-token";
+        releasedCharge("poc:ana", "unit-photo-publication", token);
+        Cookie browser = verifiedBrowser(token);
+        saveDraft(token, browser, "Sala", 3.5, 4.2, null);
+        upload(token, browser, "PHOTO", "medidas.jpg", "image/jpeg", jpeg());
+        String api = briefingPath(token) + "/api";
+        mvc.perform(get(api + "/session").cookie(browser))
+                .andExpect(jsonPath("$.photoPublication.photos").isEmpty());
+        mvc.perform(multipart(api + "/files")
+                        .file(new MockMultipartFile("file", "sala.jpg", "image/jpeg", jpeg()))
+                        .param("kind", "PHOTO").cookie(browser))
+                .andExpect(status().isCreated());
+        var session = mvc.perform(get(api + "/session").cookie(browser))
+                .andExpect(jsonPath("$.photoPublication.authorized").value(false))
+                .andExpect(jsonPath("$.photoPublication.photos.length()").value(1))
+                .andExpect(jsonPath("$.photoPublication.termsVersion").value("fotos-2026-12-17"))
+                .andReturn().getResponse();
+        var request = objectMapper.readTree(session.getContentAsByteArray()).path("photoPublication");
+        var choice = objectMapper.createObjectNode().put("authorized", true)
+                .put("version", request.path("version").asLong()).put("termsVersion", "obsolete");
+        choice.set("photos", request.path("photos"));
+        String url = api + "/photo-publication";
+        mvc.perform(put(url).contentType(MediaType.APPLICATION_JSON).content(choice.toString()))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(put(url).cookie(browser).contentType(MediaType.APPLICATION_JSON).content(choice.toString()))
+                .andExpect(status().isBadRequest());
+        choice.put("termsVersion", "fotos-2026-12-17");
+        mvc.perform(put(url).cookie(browser).contentType(MediaType.APPLICATION_JSON).content(choice.toString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.authorized").value(true))
+                .andExpect(jsonPath("$.decidedAt").isNotEmpty());
+        var sent = submit(token, browser)
+                .andExpect(jsonPath("$.photoPublication.authorized").value(true))
+                .andReturn().getResponse();
+        var version = objectMapper.readTree(sent.getContentAsByteArray()).at("/photoPublication/version");
+        var revoke = choice.deepCopy().put("authorized", false).put("version", version.asLong());
+        mvc.perform(put(url).cookie(browser).contentType(MediaType.APPLICATION_JSON).content(revoke.toString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.authorized").value(false));
+        mvc.perform(put(url).cookie(browser).contentType(MediaType.APPLICATION_JSON).content(choice.toString()))
+                .andExpect(status().isConflict());
+        mvc.perform(get(api + "/session").cookie(browser))
+                .andExpect(jsonPath("$.status").value("AWAITING_REVIEW"))
+                .andExpect(jsonPath("$.photoPublication.authorized").value(false));
+    }
+
     private ResultActions submit(String token, Cookie browser) throws Exception {
         return mvc.perform(post(briefingPath(token) + "/api/submission").cookie(browser));
     }
