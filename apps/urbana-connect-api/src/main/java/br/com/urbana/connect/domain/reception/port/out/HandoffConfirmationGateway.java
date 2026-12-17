@@ -9,6 +9,8 @@ import java.util.Optional;
 public interface HandoffConfirmationGateway {
     Optional<HandoffConfirmation> findById(String id);
 
+    Optional<HandoffConfirmation> latestForConversation(String conversationId);
+
     HandoffConfirmation createIfAbsent(HandoffConfirmation confirmation);
 
     /** Atomically reserves an unclaimed, undelivered confirmation for one sender. */

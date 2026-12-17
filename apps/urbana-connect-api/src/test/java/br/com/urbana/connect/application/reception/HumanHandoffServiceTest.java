@@ -46,6 +46,36 @@ class HumanHandoffServiceTest {
     private static final Instant NOW = Instant.parse("2026-08-05T12:00:00Z");
 
     @Test
+    void explicitStatusQueryKeepsHumanOwnershipAndDoesNotRepeatTheTransfer() {
+        HermesSessionService hermes = mock(HermesSessionService.class);
+        ReceptionConversationGateway conversations = mock(ReceptionConversationGateway.class);
+        ReceptionTranscriptGateway transcript = mock(ReceptionTranscriptGateway.class);
+        ReceptionTurnGateway turns = mock(ReceptionTurnGateway.class);
+        ReceptionConversation human = ReceptionConversation.start("conversation-1", "poc:ana", NOW)
+                .requestHumanHandoff("cliente pediu uma pessoa", NOW);
+        when(conversations.findByContactId("poc:ana")).thenReturn(Optional.of(human));
+        when(transcript.appendIfAbsent(any(ReceptionMessage.class))).thenReturn(true);
+        when(transcript.findByEventId(StatefulDomainToolService.handoffAckEventId(human)))
+                .thenReturn(Optional.of(mock(ReceptionMessage.class)));
+        ReceptionOrchestrator service = new ReceptionOrchestrator(hermes, conversations,
+                mock(CustomerFactGateway.class), transcript, turns, new CommercialPolicyService(),
+                new ReceptionTurnCoordinator(), Clock.fixed(NOW, ZoneOffset.UTC));
+        service.ensureHandoffConfirmation(human);
+        assertThat(service.process(new InboundConversationEvent("early", "poc:ana", ReceptionMessageType.TEXT,
+                "status do atendimento", NOW)).output()).isNull();
+        service.markHandoffConfirmationSent(service.claimHandoffConfirmation("poc:ana").orElseThrow());
+        var updated = human.selectService("DECOR_FACHADA", NOW.plusSeconds(1));
+        assertThat(updated.version()).isGreaterThan(human.version());
+        when(conversations.findByContactId("poc:ana")).thenReturn(Optional.of(updated));
+        var result = service.process(new InboundConversationEvent("query", "poc:ana", ReceptionMessageType.TEXT,
+                "Qual o status do atendimento?", NOW));
+        assertThat(result.output().message()).contains("continua com a equipe", "não há previsão");
+        assertThat(service.claimHandoffConfirmation("poc:ana")).isEmpty();
+        verifyNoInteractions(hermes);
+        verify(conversations, org.mockito.Mockito.never()).save(any());
+    }
+
+    @Test
     void humanModePersistsInboundPublishesTheSingleHandoffAckAndBlocksHermes() {
         HermesSessionService hermes = mock(HermesSessionService.class);
         ReceptionConversationGateway conversations = mock(ReceptionConversationGateway.class);

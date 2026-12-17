@@ -865,11 +865,21 @@ public final class ReceptionOrchestrator {
         // it before the human and paid-inference gates so a paused conversation
         // or exhausted balance can never preserve stale notice permission.
         boolean withdrawalRecorded = recordNoticeWithdrawalBeforeGates(events, now);
-        // Human handoff is an exclusive mode. Persist this inbound message,
-        // record a blocked turn for audit, and return without resolving a
-        // Hermes session, acquiring a lease, invoking tools, or publishing an
-        // automated outbound message.
+        // An explicit queue query is a deterministic receipt. Hermes stays paused.
         if (conversation.mode() == ReceptionMode.HUMAN) {
+            if (events.size() == 1 && isHandoffStatusQuery(conversation, last)) {
+                AgentOutput status = new AgentOutput(
+                        "Seu atendimento continua com a equipe neste WhatsApp. Ainda não há previsão de resposta. "
+                                + "Não precisa repetir seu pedido.", AgentNextAction.NONE);
+                ReceptionTurn query = new ReceptionTurn(UUID.randomUUID().toString(), correlationId,
+                        first.contactId(), "human:" + conversation.id(), List.of(inboundMessages.getFirst().id()),
+                        ReceptionTurnStatus.QUEUED, null, null, AgentUsage.empty(), null)
+                        .start(now).complete(AgentUsage.empty(), clock.instant(), status);
+                turns.save(query);
+                appendOutbound(conversation, last.eventId() + OUTBOUND_EVENT_SUFFIX, correlationId, status.message());
+                metrics.recordTurn(query);
+                return new TurnReceipt(last.eventId(), correlationId, TurnStatus.COMPLETED, status, null);
+            }
             String acknowledgement = events.stream().anyMatch(InboundConversationEvent::isPaymentProof)
                     ? SAFE_PAYMENT_PROOF_HANDOFF_MESSAGE : StatefulDomainToolService.HUMAN_HANDOFF_ACK;
             if (!withdrawalRecorded && !AiFundsHandoff.isQueued(conversation)) {
@@ -890,6 +900,18 @@ public final class ReceptionOrchestrator {
         }
 
         return startTurn(events, conversation, inboundMessages, correlationId, now);
+    }
+
+    private boolean isHandoffStatusQuery(ReceptionConversation conversation, InboundConversationEvent event) {
+        if (event.type() != ReceptionMessageType.TEXT || AiFundsHandoff.isQueued(conversation)
+                || !event.conversationalText().strip().matches("(?iu)(qual o )?status do atendimento[?]?")) {
+            return false;
+        }
+        String ack = StatefulDomainToolService.handoffAckEventId(conversation);
+        return handoffConfirmations.findById(ack)
+                .or(() -> handoffConfirmations.latestForConversation(conversation.id()))
+                .map(HandoffConfirmation::delivered)
+                .orElseGet(() -> transcript.findByEventId(ack).isPresent());
     }
 
     /**
