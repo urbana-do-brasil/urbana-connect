@@ -222,6 +222,29 @@ class FiscalDataServiceTest {
     }
 
     private static final class InMemoryProfiles implements FiscalProfileGateway {
+        private String flagged;
+
+        public void flagReview(String id) {
+            flagged = id;
+        }
+
+        public boolean pendingReview(String id) {
+            return id.equals(flagged);
+        }
+
+        public java.util.List<FiscalProfile> pendingReviews() {
+            return store.values().stream().filter(profile -> pendingReview(profile.id())).toList();
+        }
+
+        public boolean bindCustomer(FiscalProfile profile, boolean reviewed) {
+            if (pendingReview(profile.id()) != reviewed) {
+                return false;
+            }
+            flagged = null;
+            save(profile);
+            return true;
+        }
+
         private final Map<String, FiscalProfile> store = new LinkedHashMap<>();
 
         @Override
@@ -250,6 +273,10 @@ class FiscalDataServiceTest {
         var otherPerson = input("Outra Pessoa", "11144477735");
         assertThatThrownBy(() -> service.submit(CONTACT_ID, otherPerson))
                 .isInstanceOf(FiscalDataLockedException.class);
+        assertThatThrownBy(() -> service.submit(CONTACT_ID, original))
+                .isInstanceOf(FiscalReviewRequiredException.class);
+        verify(asaas).ensureCustomer(any());
+        profiles.bindCustomer(pending.withAsaasCustomer("cus_1", NOW), true);
         var resumed = service.submit(CONTACT_ID, original);
         assertThat(resumed.duplicate()).isTrue();
         assertThat(resumed.profile().id()).isEqualTo(pending.id());

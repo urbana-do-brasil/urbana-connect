@@ -1,6 +1,11 @@
 package br.com.urbana.connect.application.payment;
 
 import br.com.urbana.connect.application.security.PrivateLinkCode;
+import br.com.urbana.connect.application.reception.ReceptionTurnCoordinator;
+import br.com.urbana.connect.domain.conversation.port.out.WhatsAppMessageGateway;
+import br.com.urbana.connect.domain.reception.port.out.ChannelAddressGateway;
+import br.com.urbana.connect.domain.reception.port.out.ReceptionTranscriptGateway;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import br.com.urbana.connect.application.security.ExclusiveOperation;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.MongoExclusiveOperation;
 import org.springframework.core.env.Environment;
@@ -82,6 +87,16 @@ public class PaymentConfiguration {
     public JointChargeGateway jointChargeGateway(SpringDataJointChargeRepository repository,
                                                  MongoTemplate template) {
         return new MongoJointChargeGateway(repository, template);
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = {"hermes.poc.enabled", "urbana.payments.asaas.enabled"}, havingValue = "true")
+    public FiscalReviewService fiscalReviewService(FiscalProfileGateway profiles, FiscalDataService fiscal,
+            AsaasPaymentGateway asaas, ReceptionConversationGateway conversations,
+            ReceptionTurnCoordinator turns, ChannelAddressGateway addresses, ReceptionTranscriptGateway transcript,
+            WhatsAppMessageGateway whatsapp, Clock paymentClock) {
+        var notice = new FiscalReleaseNotice(addresses, transcript, whatsapp, paymentClock);
+        return new FiscalReviewService(profiles, fiscal, asaas, conversations, turns, notice, paymentClock);
     }
 
     @Bean

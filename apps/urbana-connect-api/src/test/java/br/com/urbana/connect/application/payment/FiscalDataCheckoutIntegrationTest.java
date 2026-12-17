@@ -44,6 +44,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -53,6 +54,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * contacted; the gateway is a controlled fake and no invoice is issued.
  */
 @SpringBootTest(properties = {
+        "hermes.poc.enabled=true",
+        "hermes.poc.batch-flush-interval=24h",
+        "urbana.payments.finance-token=test-finance-token",
         "urbana.payments.asaas.enabled=true",
         "urbana.payments.asaas.transport=fake",
         "urbana.payments.asaas.customer-id=cus_legacy_not_used",
@@ -107,6 +111,40 @@ class FiscalDataCheckoutIntegrationTest {
         mongoTemplate.remove(new Query(), "terms_consent_audits");
         mongoTemplate.remove(new Query(), "reception_conversations");
         asaas.reset();
+    }
+
+    @Test
+    void onlyFinanceMayReleaseTheExistingProfileOnceWithoutCharging() throws Exception {
+        seedAcceptedConversation("ana", "terms-ana", "unit-ana", "sala", "DECOR_INTERIORES",
+                NOW.minusSeconds(20), NOW.minusSeconds(10));
+        asaas.ambiguous = true;
+        submitFiscal("ana", "52998224725", "Ana Souza").andExpect(status().is5xxServerError());
+        var profile = fiscalProfiles.pendingReviews().getFirst();
+        assertThat(profile.asaasCustomerId()).isNull();
+        String path = "/internal/finance/fiscal-reviews";
+        String bearer = "Bearer test-finance-token";
+        mvc.perform(get(path).header("Authorization", "Bearer " + POC_TOKEN))
+                .andExpect(status().isForbidden());
+        mvc.perform(get(path).header("Authorization", bearer))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].profileId").value(profile.id()))
+                .andExpect(jsonPath("$[0].taxId").doesNotExist());
+        String review = path + "/" + profile.id();
+        mvc.perform(get(review).header("Authorization", bearer))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[1]").value("cus_b"));
+        mvc.perform(post(review).header("Authorization", bearer).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"customerId\":\"cus_wrong\"}")).andExpect(status().isConflict());
+        String selection = "{\"customerId\":\"cus_b\"}";
+        mvc.perform(post(review).header("Authorization", bearer).contentType(MediaType.APPLICATION_JSON)
+                .content(selection)).andExpect(status().isOk()).andExpect(jsonPath("$.notification").value("SIMULATED"));
+        mvc.perform(post(review).header("Authorization", bearer).contentType(MediaType.APPLICATION_JSON)
+                .content(selection)).andExpect(status().isConflict());
+        assertThat(fiscalProfiles.pendingReviews()).isEmpty();
+        assertThat(fiscalProfiles.bindCustomer(profile.withAsaasCustomer("cus_a", Instant.now()), true)).isFalse();
+        submitFiscal("ana", "52998224725", "Ana Souza").andExpect(status().isOk());
+        assertThat(asaas.pixRequests).isEmpty();
+        assertThat(asaas.cardRequests).isEmpty();
+        createUnit("ana", "PIX").andExpect(status().isCreated());
+        assertThat(asaas.pixRequests).singleElement().satisfies(r -> assertThat(r.customerId()).isEqualTo("cus_b"));
     }
 
     @Test
@@ -291,6 +329,12 @@ class FiscalDataCheckoutIntegrationTest {
         private final List<PixChargeRequest> pixRequests = new ArrayList<>();
         private final List<HostedCardCheckoutRequest> cardRequests = new ArrayList<>();
         private int sequence;
+        private boolean ambiguous;
+
+        @Override
+        public List<String> matchingCustomerIds(String taxId) {
+            return List.of("cus_a", "cus_b");
+        }
 
         @Override
         public boolean available() {
@@ -299,6 +343,9 @@ class FiscalDataCheckoutIntegrationTest {
 
         @Override
         public AsaasCustomer ensureCustomer(AsaasCustomerRequest request) {
+            if (ambiguous) {
+                throw new br.com.urbana.connect.domain.payment.model.FiscalReviewRequiredException("duplicate");
+            }
             customerRequests.add(request);
             return customers.computeIfAbsent(request.taxId(), taxId -> {
                 sequence++;
@@ -327,6 +374,7 @@ class FiscalDataCheckoutIntegrationTest {
         }
 
         void reset() {
+            ambiguous = false;
             customerRequests.clear();
             customers.clear();
             pixRequests.clear();

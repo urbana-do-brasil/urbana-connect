@@ -23,6 +23,28 @@ public final class MongoFiscalProfileGateway implements FiscalProfileGateway {
         return toDomain(repository.save(toDocument(profile)));
     }
 
+    @Override
+    public void flagReview(String id) {
+        repository.flagReview(id);
+    }
+
+    @Override
+    public boolean pendingReview(String id) {
+        return repository.existsByIdAndReviewPendingTrue(id);
+    }
+
+    @Override
+    public java.util.List<FiscalProfile> pendingReviews() {
+        return repository.findByReviewPendingTrueOrderByCreatedAtAsc().stream().map(this::toDomain).toList();
+    }
+
+    @Override
+    public boolean bindCustomer(FiscalProfile profile, boolean reviewed) {
+        return (reviewed
+                ? repository.release(profile.id(), profile.asaasCustomerId(), profile.updatedAt())
+                : repository.link(profile.id(), profile.asaasCustomerId(), profile.updatedAt())) == 1;
+    }
+
     private FiscalProfileDocument toDocument(FiscalProfile profile) {
         FiscalProfileDocument document = new FiscalProfileDocument();
         document.setId(profile.id());

@@ -21,7 +21,7 @@ const invalidCode = 'Confira se o código recebido na conversa corresponde a est
 const contact = 'Peça ajuda à equipe da Urbana na conversa, sem enviar documentos.';
 const resume = 'Após a revisão, retome este pedido pelo link com os mesmos dados. Se o link vencer, peça outro.';
 const errors = new Map([
-  ['FISCAL_REVIEW_REQUIRED', 'Recebemos seus dados. A equipe da Urbana precisa revisar o cadastro. Peça a revisão na conversa, sem enviar documentos. ' + resume],
+  ['FISCAL_REVIEW_REQUIRED', 'Recebemos seus dados. O financeiro da Urbana vai revisar o cadastro. Acompanhe pelo WhatsApp, sem enviar documentos. ' + resume],
   ['FISCAL_PROFILE_LOCKED', 'O pedido já tem dados fiscais diferentes. ' + contact],
   ['INVALID_FISCAL_DATA', 'Confira o documento, o nome, o e-mail e o endereço antes de salvar.'],
   ['PROVIDER_UNAVAILABLE', 'O serviço está indisponível. Tente de novo em alguns minutos com os mesmos dados.'],
