@@ -1,6 +1,7 @@
 package br.com.urbana.connect.application.payment;
 
 import java.text.Normalizer;
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.Set;
 
@@ -11,6 +12,8 @@ import java.util.Set;
  */
 public final class BriefingLinkRequestDetector {
     private static final Set<String> BRIEFING_WORDS = Set.of("briefing", "questionario");
+    private static final Set<String> SCHEDULING_WORDS = Set.of(
+            "agenda", "agendar", "agendamento");
     private static final Set<String> LINK_WORDS = Set.of("link", "url", "endereco", "acesso");
     private static final Set<String> RESEND_WORDS = Set.of(
             "reenviar", "reenvie", "manda", "mandar", "perdi", "recuperar", "receber");
@@ -22,7 +25,8 @@ public final class BriefingLinkRequestDetector {
         String normalized = normalize(text);
         if (normalized.isEmpty()
                 || normalized.contains("nao quero")
-                || normalized.contains("nao preciso")) {
+                || normalized.contains("nao preciso")
+                || Arrays.stream(normalized.split(" ")).anyMatch(SCHEDULING_WORDS::contains)) {
             return false;
         }
         boolean briefing = containsAny(normalized, BRIEFING_WORDS);

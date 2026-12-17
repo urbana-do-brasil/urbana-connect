@@ -41,8 +41,10 @@ de atendimento.
   `AVISOS SIM` / `AVISOS NÃO`. Um “sim” isolado, silêncio, reação ou aceite dos
   termos não altera a decisão.
 - A retirada (`WITHDRAWN`) é durável e verificada novamente imediatamente antes
-  do envio. Uma retirada cancela o aviso pendente; não pausa a compra, o
-  pagamento, o briefing ou o agendamento.
+  do envio de avisos sujeitos à preferência. A entrega do link de agendamento
+  (`BRIEFING_APPROVED`) é uma etapa obrigatória do serviço e segue mesmo sem
+  opt-in ou após a retirada ([#126](https://github.com/urbana-do-brasil/urbana-connect/issues/126)).
+  O link continua sujeito à aprovação da ficha e à disponibilidade do canal.
 - Uma retirada explícita é registrada antes dos gates de atendimento humano e de
   saldo de inferência. Assim, uma conversa pausada ou um saldo esgotado não
   preserva uma autorização antiga. Esse registro não gera resposta automática,
@@ -70,7 +72,8 @@ Dentro da janela, o aviso usa texto livre. Fora dela, o envio só ocorre quando
 2. nome, idioma e categoria do modelo preenchidos;
 3. `approved=true` (aprovação já validada pela operação junto à Meta);
 4. `cost-verified=true`, custo positivo e moeda preenchidos;
-5. autorização registrada pelo cliente (`GRANTED`) para a unidade.
+5. autorização registrada pelo cliente (`GRANTED`) para a unidade, quando o
+   envio estiver sujeito à preferência de avisos.
 
 Sem qualquer uma delas, o aviso permanece pendente com `WAITING_WINDOW` e é
 reenviado como texto livre quando um novo inbound reabrir a janela. Nenhum nome

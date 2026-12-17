@@ -6,6 +6,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class BriefingLinkRequestDetectorTest {
     @Test
+    void doesNotTreatAnAppointmentLinkRequestAsABriefingResend() {
+        assertThat(BriefingLinkRequestDetector.matches("Pode mandar o link do agendamento?")).isFalse();
+        assertThat(BriefingLinkRequestDetector.matches("Me manda o link da agenda após aprovar o briefing?"))
+                .isFalse();
+    }
+
+    @Test
     void recognizesExplicitRequestsForTheBriefingLocator() {
         assertThat(BriefingLinkRequestDetector.matches("Qual é o link do briefing?")).isTrue();
         assertThat(BriefingLinkRequestDetector.matches("Pode reenviar o link do briefing?")).isTrue();
