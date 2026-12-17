@@ -1,5 +1,6 @@
 package br.com.urbana.connect.application.payment;
 
+import br.com.urbana.connect.application.reception.FacadeScope;
 import br.com.urbana.connect.application.security.ExclusiveOperation;
 import br.com.urbana.connect.domain.payment.port.out.PaymentChargeGateway;
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
@@ -410,6 +411,9 @@ public class JointChargeService {
         if (latest.isPresent() && !latest.orElseThrow().presentationId().equals(presentationId)) {
             throw new TermsNotAcceptedException(
                     "a newer terms acceptance exists for this contracting unit");
+        }
+        if (FacadeScope.unresolved(audit.serviceType(), audit.environmentLabelSnapshot())) {
+            throw new TermsNotAcceptedException("facade requires a confirmed unit");
         }
         CommercialPolicyService.ServiceFixture service = policy.service(audit.serviceType());
         if (!service.termsUrl().equals(audit.termsResource())) {

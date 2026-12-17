@@ -1,5 +1,6 @@
 package br.com.urbana.connect.application.reception.tools;
 
+import br.com.urbana.connect.application.reception.FacadeScope;
 import br.com.urbana.connect.application.funds.AiFundsHandoff;
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
 import br.com.urbana.connect.application.reception.OpenOrderService;
@@ -482,6 +483,10 @@ public final class StatefulDomainToolService implements DomainToolService {
         }
         String requested = stringArg(args, "serviceType");
         String canonicalRequested = policy.service(requested).serviceType();
+        if (FacadeScope.applies(canonicalRequested)) {
+            throw new OrderToolException("FACADE_ORDER_REQUIRED", "GET_OPEN_ORDER", List.of(),
+                    "Vamos confirmar as unidades de Fachada e o total no resumo do pedido antes do aceite.");
+        }
         if (conversation.selectedService() == null) {
             conversation = conversations.save(policy.selectService(conversation, canonicalRequested, now));
         } else if (!conversation.selectedService().equalsIgnoreCase(canonicalRequested)) {

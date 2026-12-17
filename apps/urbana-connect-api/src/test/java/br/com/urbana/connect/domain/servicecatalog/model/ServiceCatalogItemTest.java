@@ -155,9 +155,9 @@ class ServiceCatalogItemTest {
         assertThat(byType.get(ServiceType.DECOR_FACHADA).scope())
                 .containsIgnoringCase("fachada")
                 .contains("externa")
-                .contains("por ambiente contratado")
-                .contains("não confirma automaticamente o total")
-                .contains("Exemplo: parede e muro")
+                .contains("unidades separadas")
+                .contains("total antes do aceite")
+                .contains("dúvida de escopo")
                 .doesNotContain("20 m²");
         assertThat(byType.get(ServiceType.DECOR_REFORMA).scope())
                 .containsIgnoringCase("reforma")
