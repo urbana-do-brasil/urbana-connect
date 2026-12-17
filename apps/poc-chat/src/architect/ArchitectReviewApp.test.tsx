@@ -268,6 +268,7 @@ describe('painel de revisão de briefings', () => {
     await waitFor(() => expect(api.views).toEqual(['briefing-1']));
 
     expect(await screen.findByRole('heading', { name: /briefing — sala/i })).toBeVisible();
+    expect(screen.getByText(/divulgação de fotos não autorizada/i)).toBeVisible();
     expect(screen.getByText('3.5 m')).toBeVisible();
     expect(screen.getByText('4.2 m')).toBeVisible();
     expect(screen.getByText('A porta fica à direita da janela.')).toBeVisible();
@@ -319,11 +320,14 @@ describe('painel de revisão de briefings', () => {
   it('mostra as respostas oficiais e libera a correção de um item específico', async () => {
     const user = userEvent.setup();
     const api = new FakeApi();
+    api.currentBriefing.photoPublication = { authorized: true, termsVersion: 'fotos-2026-12-17' };
     render(<ArchitectReviewApp createApi={() => api} initialToken="arch-token" />);
 
     await user.click(await screen.findByRole('button', { name: /Sala · Decor Interiores/i }));
 
     const answers = await screen.findByRole('region', { name: /respostas da ficha oficial/i });
+    expect(screen.getByText(/cliente autorizou apenas fotos do ambiente/i)).toBeVisible();
+    expect(screen.getByText(/incluída na autorização fotos-2026-12-17/i)).toBeVisible();
     expect(within(answers).getByText(/quais destes estilos mais lhe agradam/i)).toBeVisible();
     expect(within(answers).getByText('Clássico · Moderno')).toBeVisible();
     expect(within(answers).getByText(/você gosta de mistura de estilos/i)).toBeVisible();

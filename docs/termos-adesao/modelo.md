@@ -1,6 +1,6 @@
 # Termo de Adesão {{SERVIÇO}}
 
-Versão editorial 2026-12-01 · Minuta para conferência no MVP
+Versão {{VERSÃO}} · Vigência a partir de {{DATA}}
 
 Pelo presente instrumento, Yohanna Teresa Barbosa Pereira Agra, no município de Campina Grande/PB, na condição de decoradora, é denominada “Contratada”. A pessoa física ou jurídica identificada no pedido é denominada “Contratante”.
 
@@ -16,7 +16,7 @@ A Contratante compromete-se a enviar os insumos em 1 (um) dia útil após a soli
 
 ## Cláusula Terceira. Do valor do serviço
 
-A Contratante pagará {{VALOR}} por ambiente contratado. O pagamento integral será feito no checkout, via Pix ou cartão de crédito à vista. A confirmação é feita pelo provedor de pagamento. O briefing é liberado após a confirmação do pagamento integral.
+A Contratante pagará {{VALOR}} por unidade contratada. O pagamento integral será feito no checkout, via Pix ou cartão de crédito à vista. A confirmação é feita pelo provedor de pagamento. O briefing é liberado após a confirmação do pagamento integral.
 
 ## Cláusula Quarta. Da comunicação
 
@@ -38,7 +38,7 @@ O tratamento de dados pessoais de menores de 18 anos dependerá da apresentaçã
 
 ## Cláusula Oitava. Direitos autorais e propriedade intelectual
 
-A Contratada declara ser detentora dos direitos autorais e de propriedade intelectual sobre os materiais e elementos utilizados na execução do serviço. A Contratante autoriza expressamente a utilização de imagens e fotografias do ambiente antes e após a execução do serviço, para fins de divulgação do trabalho da Contratada em seu portfólio, site, redes sociais e afins, sem pagamento de direitos adicionais e com menção da autoria à Contratada.
+A Contratada declara ser detentora dos direitos autorais e de propriedade intelectual sobre os materiais e elementos utilizados na execução do serviço. A divulgação de fotos do ambiente no portfólio, site e redes sociais da Contratada depende de autorização separada e opcional na ficha. As fotos permanecem privadas por padrão. A recusa não altera preço, prazo ou atendimento. Só podem ser divulgadas fotos do ambiente sem pessoas, endereço ou dados pessoais. A Contratante pode retirar a autorização pela ficha ou pelo WhatsApp. Nesse caso, a Contratada interromperá novas divulgações e removerá as fotos dos canais próprios onde for possível.
 
 ## Cláusula Nona. Do foro
 

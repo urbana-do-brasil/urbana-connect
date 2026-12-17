@@ -32,5 +32,7 @@ public class FiscalProfileDocument {
     @Indexed(sparse = true)
     private String asaasCustomerId;
     private Instant createdAt;
+    private boolean reviewPending;
+    private Instant reviewedAt;
     private Instant updatedAt;
 }

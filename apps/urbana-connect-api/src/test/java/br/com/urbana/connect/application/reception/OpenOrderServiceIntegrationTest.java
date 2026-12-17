@@ -80,6 +80,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -139,6 +140,51 @@ class OpenOrderServiceIntegrationTest {
         service.setPixCheckoutService(pixCheckout);
         webhook = new AsaasWebhookService(events, unitCharges, conversations, policy, notices, clock,
                 jointCharges, asaas);
+    }
+
+    @Test
+    void facadeRequiresSeparateUnitsAndItemizedAcceptanceBeforeCharging() {
+        assertThatThrownBy(() -> facade("parede e muro", 0))
+                .isInstanceOf(OrderToolException.class).hasMessageContaining("uma unidade por item");
+        assertThatThrownBy(() -> facade("parede", 0))
+                .isInstanceOf(OrderToolException.class).hasMessageContaining("parede externa");
+        facade("parede externa", 1);
+        facade("muro", 2);
+        assertThatThrownBy(() -> service.changeItem(CONTACT, 2, null, null, "a definir",
+                "event", "unit", NOW.plusSeconds(3))).isInstanceOf(OrderToolException.class);
+        var first = service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(4));
+        assertThat(first.customerMessage()).contains("parede externa — R$ 350,00",
+                "muro — R$ 350,00", "2 × R$ 350,00 = R$ 700,00", "Total: R$ 700,00", first.termsUrl());
+        acceptPresentedItem("first", NOW.plusSeconds(5));
+        var second = service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(6));
+        assertThat(second.customerMessage()).contains(first.order().summary(), "item 2");
+        assertThat(second.payment()).isNull();
+        acceptPresentedItem("second", NOW.plusSeconds(7));
+        assertThat(service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(8)).payment().amount())
+                .isEqualByComparingTo("700.00");
+    }
+
+    @Test
+    void additionalFacadeUnitRequiresFreshAcceptanceAndLeavesPaidOrderIntact() {
+        facade("fachada", 0);
+        service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(1));
+        acceptPresentedItem("initial", NOW.plusSeconds(2));
+        var paid = service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(3)).payment();
+        assertThat(receivePixCapture("evt-paid", paid.providerChargeId(), paid.chargeId(), paid.amount()))
+                .isEqualTo(AsaasWebhookService.Result.RELEASED);
+        facade("muro", 4);
+        var extra = service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(5));
+        assertThat(extra.customerMessage()).contains("muro", "Total: R$ 350,00");
+        assertThat(extra.payment()).isNull();
+        assertThat(asaas.pixRequests).hasSize(1);
+        assertThat(orders.findAllByConversationId(CONVERSATION)).hasSize(2);
+        assertThat(asaas.canceledProviderIds).isEmpty();
+    }
+
+    private void facade(String environment, int seconds) {
+        String source = "message-" + seconds;
+        service.addItem(CONTACT, "DECOR_FACHADA", "Decor Fachada", environment,
+                source, unit(source, environment), NOW.plusSeconds(seconds));
     }
 
     @Test
@@ -279,6 +325,7 @@ class OpenOrderServiceIntegrationTest {
         var profiles = mock(FiscalProfileGateway.class);
         when(formStore.save(any())).thenAnswer(call -> call.getArgument(0));
         when(profiles.save(any())).thenAnswer(call -> call.getArgument(0));
+        when(profiles.bindCustomer(any(), anyBoolean())).thenReturn(true);
         var fiscalData = new FiscalDataService(profiles, asaas, conversations, checkoutClock);
         fiscalData.setContractingOrders(orders);
         var forms = new FiscalFormService(formStore, fiscalData, checkoutClock, "", Duration.ofHours(1), "test-secret");

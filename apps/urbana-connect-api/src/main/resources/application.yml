@@ -84,6 +84,7 @@ urbana:
   private-links:
     code-secret: ${PRIVATE_LINK_CODE_SECRET:}
   payments:
+    finance-token: ${URBANA_FINANCE_TOKEN:}
     # Browser-facing POC ingress; override with the public HTTPS URL for a
     # sandbox provider callback. The backend port is not the public page.
     briefing-base-url: ${BRIEFING_BASE_URL:http://localhost:3000}

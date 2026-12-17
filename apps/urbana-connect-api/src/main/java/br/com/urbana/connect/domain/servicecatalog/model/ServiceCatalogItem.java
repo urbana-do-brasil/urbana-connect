@@ -145,7 +145,7 @@ public record ServiceCatalogItem(
                         ServiceType.DECOR_FACHADA,
                         "Decor Fachada",
                         "🏡",
-                        "Fachada, muro ou parede externa; pode considerar revestimentos, portão, iluminação e paisagismo conforme decisão da arquiteta. O valor é por ambiente contratado e não confirma automaticamente o total para parede e muro: quando os dois fizerem parte da mesma frente, a arquiteta avalia se entram como um conjunto ou se exigem contratações separadas. Exemplo: parede e muro da mesma frente podem ser avaliados juntos ou ter um segundo ambiente confirmado só depois dessa avaliação; o total só é fechado após essa definição.",
+                        "Fachada, muro ou parede externa; pode considerar revestimentos, portão, iluminação e paisagismo conforme decisão da arquiteta. Fachada, muro e parede externa são unidades separadas. Confirme a quantidade e o total antes do aceite. Se houver dúvida de escopo, a arquiteta avalia pelo WhatsApp antes do pagamento.",
                         new BigDecimal("350.00"),
                         AreaRule.UNLIMITED_BY_CATALOG,
                         "decor-fachada"),

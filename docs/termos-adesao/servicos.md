@@ -10,7 +10,7 @@ A Contratada prestará consultoria online de pintura para cada ambiente contrata
 
 ## Decor Fachada
 
-A Contratada prestará consultoria online de decoração para cada fachada, muro ou parede externa contratada. A solução poderá considerar revestimentos, portão, iluminação e paisagismo, conforme avaliação da arquiteta. Não inclui execução de obra, compra de materiais ou contratação de profissionais.
+A Contratada prestará consultoria online de decoração para cada fachada, muro ou parede externa contratada. Cada fachada, muro ou parede externa conta como uma unidade separada, conforme resumo aprovado antes da contratação. A solução poderá considerar revestimentos, portão, iluminação e paisagismo, conforme avaliação da arquiteta. Não inclui execução de obra, compra de materiais ou contratação de profissionais.
 
 ## Decor Reforma
 

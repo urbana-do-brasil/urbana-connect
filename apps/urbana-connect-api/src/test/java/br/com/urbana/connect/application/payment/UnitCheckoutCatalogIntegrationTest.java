@@ -159,7 +159,7 @@ class UnitCheckoutCatalogIntegrationTest {
             assertThat(request.items()).singleElement().satisfies(line -> {
                 assertThat(line.value()).isEqualByComparingTo(item.price());
                 assertThat(line.name()).isEqualTo(item.name());
-                assertThat(line.description()).contains(item.name(), "sala");
+                assertThat(line.description()).contains(item.name(), environment(item));
             });
             assertThat(request.externalReference()).isEqualTo(charge.get("chargeId").asText());
             assertThat(request.customerId()).isEqualTo("cus_fiscal_1");
@@ -389,12 +389,16 @@ class UnitCheckoutCatalogIntegrationTest {
                 .orElseThrow();
     }
 
+    private static String environment(ServiceCatalogItem item) {
+        return item.type().name().equals("DECOR_FACHADA") ? "muro" : "sala";
+    }
+
     private void seedAcceptedConversation(String alias, ServiceCatalogItem item) {
         String contactId = "poc:" + alias;
         String presentationId = "terms-" + alias;
         ReceptionConversation conversation = conversations.save(ReceptionConversation.start(
                 "conversation-" + alias, contactId, NOW));
-        conversation = conversations.save(conversation.bindContractingUnit("unit-" + alias, "sala",
+        conversation = conversations.save(conversation.bindContractingUnit("unit-" + alias, environment(item),
                 "environment-message-" + alias, NOW.plusSeconds(1)));
         conversation = conversations.save(conversation.selectService(item.type().name(),
                 NOW.plusSeconds(2)));

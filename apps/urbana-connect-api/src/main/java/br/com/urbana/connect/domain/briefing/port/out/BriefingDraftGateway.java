@@ -1,6 +1,7 @@
 package br.com.urbana.connect.domain.briefing.port.out;
 
 import br.com.urbana.connect.domain.briefing.model.BriefingDraft;
+import br.com.urbana.connect.domain.briefing.model.PhotoPublication;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -54,6 +55,8 @@ public interface BriefingDraftGateway {
     Optional<BriefingDraft> recordReview(String id, String decision, String reviewerId,
                                          List<String> missingItems, List<String> correctionFields,
                                          List<String> correctionQuestionIds, Instant now);
+
+    Optional<BriefingDraft> decidePublication(String id, long expectedVersion, PhotoPublication choice);
 
     /** Exact removal used only after a matching retention tombstone wins. */
     void deleteById(String id);

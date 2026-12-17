@@ -1344,7 +1344,10 @@ public final class ReceptionOrchestrator {
             return new TurnReceipt(last.eventId(), currentTurn.correlationId(),
                     turnStatus(currentTurn.status()), currentTurn.output(), currentTurn.failureClass());
         }
-        String customerMessage = ensureInitialPresentation(canonical, output.message());
+        var terms = TermsPresentationResources.latest(ledger);
+        String quoted = TermsPresentationResources.withQuote(
+                terms.isPresent() ? terms.get().resultPayload() : null, output.message());
+        String customerMessage = ensureInitialPresentation(canonical, quoted);
         if (noticePreferences != null && noticeOfferForTurn(canonical, ledger, customerMessage)
                 && !NoticePreferenceService.containsOffer(customerMessage)) {
             customerMessage = customerMessage + "\n\n" + NoticePreferenceService.OFFER_TEXT;
@@ -1612,19 +1615,10 @@ public final class ReceptionOrchestrator {
                 || message == null) {
             return false;
         }
-        return termsInvocation(ledger)
+        return TermsPresentationResources.latest(ledger)
                 .map(invocation -> TermsPresentationResources.resource(invocation.resultPayload()))
                 .filter(message::contains)
                 .isPresent() && noticePreferences.find(conversation.contactId(), conversation.contractingUnitId()).isEmpty();
-    }
-
-    private static Optional<br.com.urbana.connect.domain.reception.model.DomainToolInvocation> termsInvocation(
-            List<br.com.urbana.connect.domain.reception.model.DomainToolInvocation> ledger) {
-        return ledger.stream()
-                .filter(value -> value.toolName() == DomainToolName.PREPARE_TERMS
-                        || value.toolName() == DomainToolName.PREPARE_ORDER_PAYMENT)
-                .filter(value -> value.status() == br.com.urbana.connect.domain.reception.model.DomainToolInvocationStatus.SUCCEEDED)
-                .reduce((first, last) -> last);
     }
 
     private ReceptionConversation recordTermsPresentationIfNeeded(ReceptionConversation conversation,
@@ -1635,12 +1629,13 @@ public final class ReceptionOrchestrator {
                 || conversation.environmentLabel() == null || conversation.environmentSourceMessageId() == null) {
             return conversation;
         }
-        var invocation = termsInvocation(ledger);
+        var invocation = TermsPresentationResources.latest(ledger);
         if (invocation.isEmpty()) return conversation;
         Object payload = invocation.get().resultPayload();
         String resource = TermsPresentationResources.resource(payload);
-        if (resource == null || resource.isBlank()
-                || outbound.text() == null || !outbound.text().contains(resource)) return conversation;
+        if (!TermsPresentationResources.disclosed(payload, conversation.selectedService(), outbound.text())) {
+            return conversation;
+        }
         String presentationId = "terms:" + conversation.id() + ":" + conversation.contractingUnitId()
                 + ":" + invocation.get().id();
         TermsConsentAudit audit = new TermsConsentAudit(presentationId, conversation.id(), conversation.contactId(),

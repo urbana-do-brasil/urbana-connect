@@ -233,18 +233,12 @@ public final class HttpAsaasPaymentGateway implements AsaasPaymentGateway {
                 .toList();
     }
 
-    /**
-     * Reuses a provider customer with the same CPF/CNPJ or creates one from the
-     * fiscal profile collected by Urbana. No fiscal data is trusted from the
-     * payer's browser.
-     */
-    @Override
-    public AsaasCustomer ensureCustomer(AsaasCustomerRequest request) {
+    private CustomerListResponse lookup(String taxId) {
         CustomerListResponse existing;
         try {
             existing = client.get()
                     .uri(builder -> builder.path("/v3/customers")
-                            .queryParam("cpfCnpj", request.taxId())
+                            .queryParam("cpfCnpj", taxId)
                             .queryParam("limit", 100)
                             .build())
                     .retrieve()
@@ -259,6 +253,26 @@ public final class HttpAsaasPaymentGateway implements AsaasPaymentGateway {
                 || existing.totalCount() != null && existing.totalCount() > existing.data().size()) {
             throw new FiscalReviewRequiredException("ambiguous customer lookup");
         }
+        return existing;
+    }
+
+    @Override
+    public List<String> matchingCustomerIds(String taxId) {
+        return lookup(taxId).data().stream()
+                .filter(customer -> customer != null && taxId.equals(digits(customer.cpfCnpj())))
+                .map(CustomerResponse::id)
+                .filter(id -> id != null && !id.isBlank())
+                .distinct().toList();
+    }
+
+    /**
+     * Reuses a provider customer with the same CPF/CNPJ or creates one from the
+     * fiscal profile collected by Urbana. No fiscal data is trusted from the
+     * payer's browser.
+     */
+    @Override
+    public AsaasCustomer ensureCustomer(AsaasCustomerRequest request) {
+        CustomerListResponse existing = lookup(request.taxId());
         List<CustomerResponse> matches = existing.data().stream()
                 .filter(customer -> customer != null && customer.id() != null
                         && !customer.id().isBlank()
