@@ -421,6 +421,9 @@ export default function ArchitectReviewApp({
 
               <section className="briefing-files" aria-label="Arquivos do briefing">
                 <h3>Arquivos privados</h3>
+                <p>{briefing.photoPublication?.authorized
+                  ? 'Cliente autorizou apenas fotos do ambiente, sem pessoas, endereço ou dados pessoais. Confira a autorização atual e a validação contratual antes de publicar.'
+                  : 'Divulgação de fotos não autorizada.'}</p>
                 {briefing.attachments.length === 0 ? (
                   <p className="operator-empty">Nenhum arquivo enviado.</p>
                 ) : (
@@ -431,6 +434,10 @@ export default function ArchitectReviewApp({
                           onClick={() => void openFile(attachment.id)} disabled={busy !== null}>
                           Abrir {fileLabel(attachment.kind)} {index + 1}
                         </button>
+                        {briefing.photoPublication?.authorized && attachment.kind === 'PHOTO'
+                          && attachment.questionId === null && (
+                            <span> Incluída na autorização {briefing.photoPublication.termsVersion}</span>
+                          )}
                       </li>
                     ))}
                   </ul>

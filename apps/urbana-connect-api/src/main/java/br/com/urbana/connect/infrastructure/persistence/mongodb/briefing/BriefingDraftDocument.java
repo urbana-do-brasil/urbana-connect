@@ -1,5 +1,6 @@
 package br.com.urbana.connect.infrastructure.persistence.mongodb.briefing;
 
+import br.com.urbana.connect.domain.briefing.model.PhotoPublication;
 import lombok.Data;
 import org.springframework.data.annotation.Id;
 import org.springframework.data.mongodb.core.index.CompoundIndex;
@@ -43,4 +44,5 @@ public class BriefingDraftDocument {
     private Instant createdAt;
     private Instant updatedAt;
     private long version;
+    private PhotoPublication photoPublication;
 }

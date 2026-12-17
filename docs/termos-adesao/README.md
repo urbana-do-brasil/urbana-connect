@@ -1,7 +1,7 @@
 # Termos de Adesão Decor — revisão para o MVP
 
 Versão editorial: `2026-12-01`. Estes PDFs são minutas para conferência no
-MVP. Os originais do Drive foram preservados. Fontes editáveis:
+MVP. Os originais do Drive foram preservados. As fontes editáveis abaixo são a proposta da #114, pendente de aprovação pela Yohanna e pelo jurídico. Antes de gerar novos PDFs, preencher versão e vigência reais, validar cada preço e conservar os documentos anteriores para os aceites já registrados.
 [modelo comum](modelo.md) e [objeto por serviço](servicos.md).
 
 | Serviço | Preço por ambiente | PDF revisado | PDF usado no formulário |
