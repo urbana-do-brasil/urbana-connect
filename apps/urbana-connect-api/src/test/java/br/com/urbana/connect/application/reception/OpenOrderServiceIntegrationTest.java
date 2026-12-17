@@ -80,6 +80,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -279,6 +280,7 @@ class OpenOrderServiceIntegrationTest {
         var profiles = mock(FiscalProfileGateway.class);
         when(formStore.save(any())).thenAnswer(call -> call.getArgument(0));
         when(profiles.save(any())).thenAnswer(call -> call.getArgument(0));
+        when(profiles.bindCustomer(any(), anyBoolean())).thenReturn(true);
         var fiscalData = new FiscalDataService(profiles, asaas, conversations, checkoutClock);
         fiscalData.setContractingOrders(orders);
         var forms = new FiscalFormService(formStore, fiscalData, checkoutClock, "", Duration.ofHours(1), "test-secret");
