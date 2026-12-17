@@ -208,6 +208,15 @@ public record ContractingOrder(
                     .append(" — ").append(item.environmentLabel())
                     .append(" — R$ ").append(format(item.amount()));
         }
+        List<BigDecimal> facadePrices = items.stream()
+                .filter(item -> "DECOR_FACHADA".equals(item.serviceType()))
+                .map(ContractingOrderItem::amount).toList();
+        if (!facadePrices.isEmpty() && facadePrices.stream().distinct().count() == 1) {
+            BigDecimal price = facadePrices.getFirst();
+            summary.append("\nDecor Fachada: ").append(facadePrices.size()).append(" × R$ ")
+                    .append(format(price)).append(" = R$ ")
+                    .append(format(price.multiply(BigDecimal.valueOf(facadePrices.size()))));
+        }
         summary.append("\nTotal: R$ ").append(format(total()));
         return summary.toString();
     }
