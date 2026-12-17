@@ -20,8 +20,7 @@ public record FiscalReviewService(FiscalProfileGateway profiles, FiscalDataServi
     }
 
     private FiscalProfile requirePending(String id) {
-        return profiles.pendingReviews().stream().filter(p -> p.id().equals(id))
-                .findFirst().orElseThrow(Conflict::new);
+        return profiles.findPendingReview(id).orElseThrow(Conflict::new);
     }
 
     public List<String> candidates(String id) {

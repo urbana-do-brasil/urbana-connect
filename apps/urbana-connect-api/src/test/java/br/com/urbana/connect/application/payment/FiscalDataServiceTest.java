@@ -228,6 +228,10 @@ class FiscalDataServiceTest {
             flagged = id;
         }
 
+        public Optional<FiscalProfile> findPendingReview(String id) {
+            return pendingReviews().stream().filter(p -> p.id().equals(id)).findFirst();
+        }
+
         public boolean pendingReview(String id) {
             return id.equals(flagged);
         }

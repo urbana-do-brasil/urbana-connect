@@ -1,5 +1,6 @@
 package br.com.urbana.connect.application.payment;
 
+import br.com.urbana.connect.application.reception.WhatsAppCustomerWindow;
 import br.com.urbana.connect.domain.conversation.port.out.WhatsAppMessageGateway;
 import br.com.urbana.connect.domain.payment.model.FiscalProfile;
 import br.com.urbana.connect.domain.reception.model.ReceptionEventIds;
@@ -11,7 +12,6 @@ import br.com.urbana.connect.domain.reception.port.out.ChannelAddressGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionTranscriptGateway;
 
 import java.time.Clock;
-import java.time.Duration;
 import java.util.UUID;
 
 public record FiscalReleaseNotice(ChannelAddressGateway addresses, ReceptionTranscriptGateway transcript,
@@ -35,12 +35,7 @@ public record FiscalReleaseNotice(ChannelAddressGateway addresses, ReceptionTran
         var now = clock.instant();
         boolean simulated = profile.contactId().startsWith("poc:");
         if (!simulated) {
-            var cutoff = now.minus(Duration.ofHours(24));
-            boolean open = transcript.findByConversationId(profile.conversationId()).stream()
-                    .anyMatch(message -> message.direction() == ReceptionMessageDirection.INBOUND
-                            && message.senderType() == ReceptionMessageSender.CONTACT
-                            && message.createdAt().isAfter(cutoff) && !message.createdAt().isAfter(now));
-            if (!open) {
+            if (!WhatsAppCustomerWindow.isOpen(transcript.findByConversationId(profile.conversationId()), now)) {
                 return Status.WINDOW_CLOSED;
             }
             var address = addresses.findAddress(profile.contactId())

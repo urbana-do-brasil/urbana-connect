@@ -9,6 +9,8 @@ import java.util.List;
 import java.util.Optional;
 
 public interface SpringDataFiscalProfileRepository extends MongoRepository<FiscalProfileDocument, String> {
+    Optional<FiscalProfileDocument> findByIdAndReviewPendingTrue(String id);
+
     boolean existsByIdAndReviewPendingTrue(String id);
 
     List<FiscalProfileDocument> findByReviewPendingTrueOrderByCreatedAtAsc();

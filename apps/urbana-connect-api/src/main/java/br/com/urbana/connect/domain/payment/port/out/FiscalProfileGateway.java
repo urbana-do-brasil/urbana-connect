@@ -12,6 +12,8 @@ public interface FiscalProfileGateway {
 
     void flagReview(String id);
 
+    Optional<FiscalProfile> findPendingReview(String id);
+
     boolean pendingReview(String id);
 
     java.util.List<FiscalProfile> pendingReviews();
