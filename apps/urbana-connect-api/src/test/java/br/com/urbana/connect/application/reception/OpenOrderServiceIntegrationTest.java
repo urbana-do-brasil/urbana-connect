@@ -145,6 +145,8 @@ class OpenOrderServiceIntegrationTest {
     void facadeRequiresSeparateUnitsAndItemizedAcceptanceBeforeCharging() {
         assertThatThrownBy(() -> facade("parede e muro", 0))
                 .isInstanceOf(OrderToolException.class).hasMessageContaining("uma unidade por item");
+        assertThatThrownBy(() -> facade("parede", 0))
+                .isInstanceOf(OrderToolException.class).hasMessageContaining("parede externa");
         facade("parede externa", 1);
         facade("muro", 2);
         assertThatThrownBy(() -> service.changeItem(CONTACT, 2, null, null, "a definir",

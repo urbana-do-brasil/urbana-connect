@@ -5,7 +5,7 @@ import java.util.regex.Pattern;
 
 public final class FacadeScope {
     private static final Pattern UNIT = Pattern.compile(
-            "(?:fachada|muro|parede(?: externa)?)(?: (?:frontal|lateral|direit[ao]|esquerd[ao]|dos fundos|de frente|de trás))?(?: [1-9][0-9]*)?",
+            "(?:fachada|muro|parede externa)(?: (?:frontal|lateral|direit[ao]|esquerd[ao]|dos fundos|de frente|de trás))?(?: [1-9][0-9]*)?",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
     private FacadeScope() { }
