@@ -64,6 +64,9 @@ class HumanHandoffServiceTest {
         assertThat(service.process(new InboundConversationEvent("early", "poc:ana", ReceptionMessageType.TEXT,
                 "status do atendimento", NOW)).output()).isNull();
         service.markHandoffConfirmationSent(service.claimHandoffConfirmation("poc:ana").orElseThrow());
+        var updated = human.selectService("DECOR_FACHADA", NOW.plusSeconds(1));
+        assertThat(updated.version()).isGreaterThan(human.version());
+        when(conversations.findByContactId("poc:ana")).thenReturn(Optional.of(updated));
         var result = service.process(new InboundConversationEvent("query", "poc:ana", ReceptionMessageType.TEXT,
                 "Qual o status do atendimento?", NOW));
         assertThat(result.output().message()).contains("continua com a equipe", "não há previsão");

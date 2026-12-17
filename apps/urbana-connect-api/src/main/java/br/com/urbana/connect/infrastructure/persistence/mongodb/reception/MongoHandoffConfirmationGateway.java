@@ -32,6 +32,11 @@ public final class MongoHandoffConfirmationGateway implements HandoffConfirmatio
     }
 
     @Override
+    public Optional<HandoffConfirmation> latestForConversation(String conversationId) {
+        return repository.findFirstByConversationIdOrderByCreatedAtDesc(conversationId).map(this::toDomain);
+    }
+
+    @Override
     public HandoffConfirmation createIfAbsent(HandoffConfirmation confirmation) {
         Optional<HandoffConfirmation> existing = findById(confirmation.id());
         if (existing.isPresent()) {

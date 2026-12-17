@@ -908,8 +908,10 @@ public final class ReceptionOrchestrator {
             return false;
         }
         String ack = StatefulDomainToolService.handoffAckEventId(conversation);
-        return transcript.findByEventId(ack).isPresent()
-                && handoffConfirmations.findById(ack).map(HandoffConfirmation::delivered).orElse(true);
+        return handoffConfirmations.findById(ack)
+                .or(() -> handoffConfirmations.latestForConversation(conversation.id()))
+                .map(HandoffConfirmation::delivered)
+                .orElseGet(() -> transcript.findByEventId(ack).isPresent());
     }
 
     /**

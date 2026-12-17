@@ -19,6 +19,12 @@ public final class InMemoryHandoffConfirmationGateway implements HandoffConfirma
     }
 
     @Override
+    public Optional<HandoffConfirmation> latestForConversation(String conversationId) {
+        return values.values().stream().filter(value -> value.conversationId().equals(conversationId))
+                .max(java.util.Comparator.comparing(HandoffConfirmation::createdAt));
+    }
+
+    @Override
     public HandoffConfirmation createIfAbsent(HandoffConfirmation confirmation) {
         return values.computeIfAbsent(confirmation.id(), ignored -> confirmation);
     }
