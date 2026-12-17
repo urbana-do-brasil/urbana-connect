@@ -16,6 +16,7 @@ import br.com.urbana.connect.domain.reception.port.out.ContractingOrderGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 import org.springframework.dao.DuplicateKeyException;
 
+import br.com.urbana.connect.domain.payment.model.FiscalReviewRequiredException;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Objects;
@@ -129,15 +130,28 @@ public class FiscalDataService implements PaymentReadinessGate {
         if (profile.asaasCustomerId() != null && !profile.asaasCustomerId().isBlank()) {
             return profile;
         }
-        AsaasCustomer customer = asaas.ensureCustomer(new AsaasCustomerRequest(profile.name(),
+        if (profiles.pendingReview(profile.id())) {
+            throw new FiscalReviewRequiredException("awaiting finance");
+        }
+        AsaasCustomer customer;
+        try {
+            customer = asaas.ensureCustomer(new AsaasCustomerRequest(profile.name(),
                 profile.taxId(), profile.email(), profile.personType().asaasValue(),
                 profile.address().postalCode(), profile.address().street(), profile.address().number(),
                 profile.address().complement(), profile.address().district(), profile.address().city(),
                 profile.address().state(), profile.address().country()));
-        return profiles.save(profile.withAsaasCustomer(customer.customerId(), now));
+        } catch (FiscalReviewRequiredException review) {
+            profiles.flagReview(profile.id());
+            throw review;
+        }
+        FiscalProfile resolved = profile.withAsaasCustomer(customer.customerId(), now);
+        if (!profiles.bindCustomer(resolved, false)) {
+            throw new FiscalReviewRequiredException("customer changed, retry");
+        }
+        return resolved;
     }
 
-    private void requireTermsAccepted(ReceptionConversation conversation) {
+    void requireTermsAccepted(ReceptionConversation conversation) {
         if (conversation.termsStatus() != TermsStatus.ACCEPTED
                 || conversation.activeTermsConsentId() == null
                 || conversation.contractingUnitId() == null) {

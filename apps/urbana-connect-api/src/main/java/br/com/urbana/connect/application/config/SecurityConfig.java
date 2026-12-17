@@ -49,6 +49,7 @@ public class SecurityConfig {
                 // The controller performs the bearer-token check; only its
                 // intended HTTP method is reachable anonymously.
                 auth.requestMatchers(HttpMethod.POST, "/internal/poc/domain-tools/**").permitAll();
+                auth.requestMatchers("/internal/finance/fiscal-reviews/**").permitAll();
                 if (pocEnabled) {
                     auth.requestMatchers("/api/poc/conversations/**").permitAll();
                     if (environment.acceptsProfiles(Profiles.of("poc & !hml & !prod"))) {

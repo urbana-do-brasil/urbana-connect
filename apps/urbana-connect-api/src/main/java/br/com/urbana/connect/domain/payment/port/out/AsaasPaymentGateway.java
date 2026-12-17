@@ -16,6 +16,10 @@ import java.util.List;
 public interface AsaasPaymentGateway {
     boolean available();
 
+    default List<String> matchingCustomerIds(String taxId) {
+        return List.of();
+    }
+
     AsaasPixCharge createPixCharge(PixChargeRequest request);
 
     default AsaasPixDetails findPixDetails(String providerChargeId) {

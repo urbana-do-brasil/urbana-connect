@@ -389,6 +389,23 @@ class HttpAsaasPaymentGatewayTest {
     }
 
     @Test
+    void financeOnlySeesDistinctMatchesForTheFiscalIdentity() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        HttpAsaasPaymentGateway gateway = new HttpAsaasPaymentGateway(builder,
+                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test");
+        server.expect(requestTo("https://api-sandbox.asaas.com/v3/customers?cpfCnpj=52998224725&limit=100"))
+                .andRespond(withSuccess("""
+                        {"hasMore":false,"totalCount":3,
+                         "data":[{"id":"cus_1","cpfCnpj":"529.982.247-25"},
+                                 {"id":"cus_1","cpfCnpj":"52998224725"},
+                                 {"id":"cus_2","cpfCnpj":"11144477735"}]}
+                        """, MediaType.APPLICATION_JSON));
+        assertThat(gateway.matchingCustomerIds("52998224725")).containsExactly("cus_1");
+        server.verify();
+    }
+
+    @Test
     void rejectsACustomerResponseWithADifferentTaxId() {
         RestClient.Builder builder = RestClient.builder();
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();

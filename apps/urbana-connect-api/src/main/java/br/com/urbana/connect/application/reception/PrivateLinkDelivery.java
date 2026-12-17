@@ -44,12 +44,7 @@ public final class PrivateLinkDelivery {
                     List.of(message(conversation, linkMessage, now), message(conversation, codeMessage, now))));
             return;
         }
-        Instant cutoff = now.minus(Duration.ofHours(24));
-        boolean windowOpen = transcript.findByConversationId(conversation.id()).stream()
-                .anyMatch(message -> message.direction() == ReceptionMessageDirection.INBOUND
-                        && message.senderType() == ReceptionMessageSender.CONTACT
-                        && message.createdAt().isAfter(cutoff) && !message.createdAt().isAfter(now));
-        if (!windowOpen) {
+        if (!WhatsAppCustomerWindow.isOpen(transcript.findByConversationId(conversation.id()), now)) {
             throw new IllegalStateException("private links require an open WhatsApp customer window");
         }
         String recipient = addresses.findAddress(conversation.contactId())
