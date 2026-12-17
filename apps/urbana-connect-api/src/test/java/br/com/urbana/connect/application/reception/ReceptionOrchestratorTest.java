@@ -1311,7 +1311,8 @@ class ReceptionOrchestratorTest {
         } else {
             assertThat(receipt.output().message()).containsOnlyOnce("AVISOS SIM").containsOnlyOnce("AVISOS NÃO");
             if (agentOffer.isEmpty()) {
-                assertThat(receipt.output().message()).contains("opcional", "outra mensagem", "antes ou depois de Aceito");
+                assertThat(receipt.output().message()).contains("avisos opcionais", "outra mensagem", "antes ou depois de Aceito",
+                        "link de agendamento faz parte da contratação");
             }
         }
         assertThat(preferences.find("poc:ana", "unit-1")).hasValueSatisfying(offer ->
@@ -1467,7 +1468,8 @@ class ReceptionOrchestratorTest {
         assertThat(transcript.messages).filteredOn(message ->
                 message.direction() == ReceptionMessageDirection.OUTBOUND)
                 .singleElement()
-                .satisfies(message -> assertThat(message.text()).contains("não receberá os avisos"));
+                .satisfies(message -> assertThat(message.text())
+                        .contains("avisos opcionais", "link de agendamento faz parte da contratação"));
         assertThat(sessions.chatCalls).isZero();
     }
 

@@ -30,8 +30,8 @@ import java.util.Set;
  */
 public final class NoticePreferenceService {
     public static final String OFFER_TEXT =
-            "Quer receber os avisos desta contratação no WhatsApp? "
-                    + "É opcional. Você pode seguir sem responder. "
+            "Quer receber avisos opcionais desta contratação no WhatsApp? "
+                    + "Você pode seguir sem responder. O link de agendamento faz parte da contratação. "
                     + "Se quiser, envie AVISOS SIM ou AVISOS NÃO em outra mensagem, antes ou depois de Aceito.";
     public static final String OPT_IN_REPLY_ID = "NOTICE_OPT_IN";
     public static final String OPT_OUT_REPLY_ID = "NOTICE_OPT_OUT";

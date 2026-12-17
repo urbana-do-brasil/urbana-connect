@@ -8,8 +8,16 @@ class BriefingLinkRequestDetectorTest {
     @Test
     void doesNotTreatAnAppointmentLinkRequestAsABriefingResend() {
         assertThat(BriefingLinkRequestDetector.matches("Pode mandar o link do agendamento?")).isFalse();
+        assertThat(BriefingLinkRequestDetector.matches("Pode mandar o link para eu concluir meu agendamento?"))
+                .isFalse();
         assertThat(BriefingLinkRequestDetector.matches("Me manda o link da agenda após aprovar o briefing?"))
                 .isFalse();
+    }
+
+    @Test
+    void keepsABriefingResendWhenSchedulingIsMentionedAsContext() {
+        assertThat(BriefingLinkRequestDetector.matches(
+                "Pode reenviar o link do briefing para eu preencher antes do agendamento?")).isTrue();
     }
 
     @Test
