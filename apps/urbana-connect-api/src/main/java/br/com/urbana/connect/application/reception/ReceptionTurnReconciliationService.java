@@ -5,8 +5,6 @@ import br.com.urbana.connect.application.funds.AiFundsHandoff;
 import br.com.urbana.connect.domain.reception.model.AgentNextAction;
 import br.com.urbana.connect.domain.reception.model.AgentOutput;
 import br.com.urbana.connect.domain.reception.model.DomainToolInvocation;
-import br.com.urbana.connect.domain.reception.model.DomainToolInvocationStatus;
-import br.com.urbana.connect.domain.reception.model.DomainToolName;
 import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
 import br.com.urbana.connect.domain.reception.model.ReceptionEventIds;
 import br.com.urbana.connect.domain.reception.model.ReceptionMessage;
@@ -161,7 +159,11 @@ public final class ReceptionTurnReconciliationService {
             return Optional.empty();
         }
         AgentOutput safeOutput = reconcileOutput(output, conversation);
-        String customerMessage = ensureInitialPresentation(conversation, safeOutput.message());
+        Optional<DomainToolInvocation> terms = invocations == null || conversation.termsStatus() != TermsStatus.PRESENTED
+                ? Optional.empty() : TermsPresentationResources.latest(invocations.findByTurnId(turn.id()));
+        String quoted = TermsPresentationResources.withQuote(
+                terms.isPresent() ? terms.get().resultPayload() : null, safeOutput.message());
+        String customerMessage = ensureInitialPresentation(conversation, quoted);
         safeOutput = new AgentOutput(customerMessage, safeOutput.nextAction(), safeOutput.handoffReason());
         if (hasNewerInbound(conversation, turn)) {
             turns.save(turn.failSafeToRetry("STALE_INBOUND_BEFORE_RECONCILIATION", clock.instant()));
@@ -174,7 +176,7 @@ public final class ReceptionTurnReconciliationService {
                 ReceptionMessageSender.URBA, ReceptionMessageType.TEXT, customerMessage, null, null, clock.instant());
         transcript.appendIfAbsent(outbound);
         ReceptionMessage persistedOutbound = transcript.findByEventId(eventId).orElse(outbound);
-        conversation = recordTermsPresentationIfNeeded(conversation, turn, persistedOutbound);
+        conversation = recordTermsPresentationIfNeeded(conversation, turn, persistedOutbound, terms);
         // A second fence closes the common publication race where an inbound
         // is persisted while the outbound append is in flight. The transcript
         // append is idempotent; the turn is deliberately left retryable so the
@@ -247,22 +249,19 @@ public final class ReceptionTurnReconciliationService {
 
     private ReceptionConversation recordTermsPresentationIfNeeded(ReceptionConversation conversation,
                                                                    ReceptionTurn turn,
-                                                                   ReceptionMessage outbound) {
+                                                                   ReceptionMessage outbound,
+                                                                   Optional<DomainToolInvocation> invocation) {
         if (termsAcceptance == null || invocations == null || conversation.termsStatus() != TermsStatus.PRESENTED
                 || conversation.activeTermsConsentId() != null || conversation.contractingUnitId() == null
                 || conversation.environmentLabel() == null || conversation.environmentSourceMessageId() == null) {
             return conversation;
         }
-        Optional<DomainToolInvocation> invocation = invocations.findByTurnId(turn.id()).stream()
-                .filter(value -> value.toolName() == DomainToolName.PREPARE_TERMS
-                        || value.toolName() == DomainToolName.PREPARE_ORDER_PAYMENT)
-                .filter(value -> value.status() == DomainToolInvocationStatus.SUCCEEDED)
-                .reduce((first, last) -> last);
         if (invocation.isEmpty()) return conversation;
         Object payload = invocation.get().resultPayload();
         String resource = TermsPresentationResources.resource(payload);
-        if (resource == null || resource.isBlank() || outbound.text() == null
-                || !outbound.text().contains(resource)) return conversation;
+        if (!TermsPresentationResources.disclosed(payload, conversation.selectedService(), outbound.text())) {
+            return conversation;
+        }
         String presentationId = "terms:" + conversation.id() + ":" + conversation.contractingUnitId()
                 + ":" + invocation.get().id();
         TermsConsentAudit audit = new TermsConsentAudit(presentationId, conversation.id(), conversation.contactId(),

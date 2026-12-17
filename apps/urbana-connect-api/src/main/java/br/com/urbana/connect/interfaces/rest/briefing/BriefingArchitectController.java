@@ -165,6 +165,7 @@ public class BriefingArchitectController {
                                 List<String> correctionQuestionIds, long revision,
                                 boolean readyForScheduling, boolean duplicate, DraftResponse draft,
                                 Map<String, List<String>> answers, BriefingFormDefinition form,
+                                BriefingDraftService.PublicationView photoPublication,
                                 List<AttachmentResponse> attachments, RequirementsResponse requirements,
                                 String deliveryDate, String supportEndsOn, String retentionStatus) {
         static StateResponse from(String briefingId, BriefingDraftService.StateView view,
@@ -178,6 +179,7 @@ public class BriefingArchitectController {
                     new DraftResponse(draft.environmentName(), draft.widthMeters(), draft.lengthMeters(),
                             draft.ceilingMeters(), draft.notes(), draft.updatedAt()),
                     draft.answers(), view.form(),
+                    view.publication(),
                     view.attachments().stream().map(attachment -> AttachmentResponse.from(briefingId, attachment))
                             .toList(),
                     RequirementsResponse.from(view.requirements()),

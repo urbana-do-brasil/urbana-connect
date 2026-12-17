@@ -41,7 +41,22 @@ public record BriefingDraft(
         long revision,
         Instant createdAt,
         Instant updatedAt,
-        long version) {
+        long version,
+        PhotoPublication photoPublication) {
+
+    public BriefingDraft(String id, String chargeId, String contractingUnitId, String conversationId,
+                         String contactId, String serviceType, String formVersion, String architectId,
+                         String environmentName, BigDecimal widthMeters, BigDecimal lengthMeters,
+                         BigDecimal ceilingMeters, String notes, Map<String, List<String>> answers,
+                         String status, Instant submittedAt, Instant reviewedAt, String reviewedBy,
+                         List<String> missingItems, List<String> correctionFields,
+                         List<String> correctionQuestionIds, long revision, Instant createdAt,
+                         Instant updatedAt, long version) {
+        this(id, chargeId, contractingUnitId, conversationId, contactId, serviceType, formVersion,
+                architectId, environmentName, widthMeters, lengthMeters, ceilingMeters, notes, answers,
+                status, submittedAt, reviewedAt, reviewedBy, missingItems, correctionFields,
+                correctionQuestionIds, revision, createdAt, updatedAt, version, null);
+    }
 
     public static final String DRAFT = "DRAFT";
     public static final String AWAITING_REVIEW = "AWAITING_REVIEW";
@@ -136,7 +151,7 @@ public record BriefingDraft(
                 formVersion, architectId, blankToNull(environmentName), widthMeters, lengthMeters,
                 ceilingMeters, blankToNull(notes), answers, status, submittedAt, reviewedAt, reviewedBy,
                 missingItems, correctionFields, correctionQuestionIds, revision, createdAt, now,
-                version + 1);
+                version + 1, photoPublication);
     }
 
     /** One deliberate customer submission from a draft. */
@@ -147,7 +162,7 @@ public record BriefingDraft(
         return new BriefingDraft(id, chargeId, contractingUnitId, conversationId, contactId, serviceType,
                 formVersion, architectId, environmentName, widthMeters, lengthMeters, ceilingMeters,
                 notes, answers, AWAITING_REVIEW, now, null, null, List.of(), List.of(), List.of(),
-                revision + 1, createdAt, now, version + 1);
+                revision + 1, createdAt, now, version + 1, photoPublication);
     }
 
     /**
@@ -179,7 +194,7 @@ public record BriefingDraft(
         return new BriefingDraft(id, chargeId, contractingUnitId, conversationId, contactId, serviceType,
                 formVersion, architectId, correctedEnvironment, widthMeters, lengthMeters, ceilingMeters,
                 correctedNotes, answers, status, submittedAt, reviewedAt, reviewedBy, missingItems,
-                correctionFields, correctionQuestionIds, revision, createdAt, now, version + 1);
+                correctionFields, correctionQuestionIds, revision, createdAt, now, version + 1, photoPublication);
     }
 
     /** Explicit customer resubmission after correcting the requested items. */
@@ -193,7 +208,7 @@ public record BriefingDraft(
         return new BriefingDraft(id, chargeId, contractingUnitId, conversationId, contactId, serviceType,
                 formVersion, architectId, environmentName, widthMeters, lengthMeters, ceilingMeters,
                 notes, answers, AWAITING_REVIEW, now, null, null, List.of(), List.of(), List.of(),
-                revision + 1, createdAt, now, version + 1);
+                revision + 1, createdAt, now, version + 1, photoPublication);
     }
 
     public BriefingDraft reviewed(String decision, String reviewerId, List<String> missing,
@@ -208,7 +223,7 @@ public record BriefingDraft(
         return new BriefingDraft(id, chargeId, contractingUnitId, conversationId, contactId, serviceType,
                 formVersion, architectId, environmentName, widthMeters, lengthMeters, ceilingMeters,
                 notes, answers, decision, submittedAt, now, require(reviewerId, "reviewerId"), missing,
-                releasedFields, releasedQuestionIds, revision, createdAt, now, version + 1);
+                releasedFields, releasedQuestionIds, revision, createdAt, now, version + 1, photoPublication);
     }
 
     public boolean isEditable() {

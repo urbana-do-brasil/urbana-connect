@@ -3,14 +3,15 @@ package br.com.urbana.connect.application.briefing;
 import br.com.urbana.connect.application.notice.OperationalNoticeService;
 import br.com.urbana.connect.application.payment.BriefingPageService;
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
+import br.com.urbana.connect.domain.briefing.model.BriefingArchitectPrincipal;
 import br.com.urbana.connect.domain.briefing.model.BriefingAttachment;
 import br.com.urbana.connect.domain.briefing.model.BriefingAttachmentKind;
-import br.com.urbana.connect.domain.briefing.model.BriefingArchitectPrincipal;
 import br.com.urbana.connect.domain.briefing.model.BriefingCorrectionField;
 import br.com.urbana.connect.domain.briefing.model.BriefingDraft;
 import br.com.urbana.connect.domain.briefing.model.BriefingFormDefinition;
 import br.com.urbana.connect.domain.briefing.model.BriefingFormRequirements;
 import br.com.urbana.connect.domain.briefing.model.BriefingRetention;
+import br.com.urbana.connect.domain.briefing.model.PhotoPublication;
 import br.com.urbana.connect.domain.briefing.port.out.BriefingAttachmentGateway;
 import br.com.urbana.connect.domain.briefing.port.out.BriefingDraftGateway;
 import br.com.urbana.connect.domain.briefing.port.out.BriefingFileStorage;
@@ -88,6 +89,25 @@ public final class BriefingDraftService {
         assertContentAvailable(access.contractingUnitId());
         return viewAfterWrite(ensureDraft(access));
     }
+
+    public PublicationView decidePublication(BriefingPageService.BriefingAccess access, Boolean authorized,
+                                             String termsVersion, List<String> photos, Long version) {
+        StateView state = state(access);
+        PublicationView offer = state.publication();
+        if (authorized == null || !offer.termsVersion().equals(termsVersion) || offer.photos().isEmpty()) {
+            throw BriefingException.invalid("Invalid photo publication choice");
+        }
+        if (version == null || version != offer.version() || !offer.photos().equals(photos)) {
+            throw BriefingException.fileChanged();
+        }
+        PhotoPublication decision = new PhotoPublication(authorized, termsVersion, offer.photos(), clock.instant());
+        BriefingDraft updated = drafts.decidePublication(state.draft().id(), version, decision)
+                .orElseThrow(BriefingException::fileChanged);
+        return viewAfterWrite(updated).publication();
+    }
+
+    public record PublicationView(boolean authorized, String termsVersion, List<String> photos,
+                                  long version, Instant decidedAt) {}
 
     public StateView save(BriefingPageService.BriefingAccess access, DraftContent content) {
         Objects.requireNonNull(content, "content");
@@ -1045,6 +1065,14 @@ public final class BriefingDraftService {
     public record StateView(BriefingDraft draft, String serviceName,
                             BriefingFormRequirements requirements, List<BriefingAttachment> attachments,
                             BriefingFormDefinition form) {
+        public PublicationView publication() {
+            List<String> photos = PhotoPublication.scope(attachments);
+            PhotoPublication choice = draft.photoPublication();
+            return new PublicationView(choice != null && choice.appliesTo(photos),
+                    PhotoPublication.VERSION, photos, draft.version(),
+                    choice == null ? null : choice.decidedAt());
+        }
+
         public StateView {
             attachments = attachments == null ? List.of() : List.copyOf(attachments);
         }

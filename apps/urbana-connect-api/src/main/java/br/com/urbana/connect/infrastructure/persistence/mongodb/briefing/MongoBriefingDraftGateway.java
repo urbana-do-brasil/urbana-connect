@@ -1,6 +1,7 @@
 package br.com.urbana.connect.infrastructure.persistence.mongodb.briefing;
 
 import br.com.urbana.connect.domain.briefing.model.BriefingDraft;
+import br.com.urbana.connect.domain.briefing.model.PhotoPublication;
 import br.com.urbana.connect.domain.briefing.port.out.BriefingDraftGateway;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.FindAndModifyOptions;
@@ -41,6 +42,15 @@ public final class MongoBriefingDraftGateway implements BriefingDraftGateway {
                 .and("architectId").is(architectId));
         query.with(Sort.by(Sort.Direction.ASC, "submittedAt"));
         return template.find(query, BriefingDraftDocument.class).stream().map(this::toDomain).toList();
+    }
+
+    @Override
+    public Optional<BriefingDraft> decidePublication(String id, long expectedVersion, PhotoPublication choice) {
+        Query query = Query.query(Criteria.where("_id").is(id).and("version").is(expectedVersion));
+        Update update = new Update().set("photoPublication", choice).inc("version", 1);
+        return Optional.ofNullable(template.findAndModify(query, update,
+                FindAndModifyOptions.options().returnNew(true), BriefingDraftDocument.class))
+                .map(this::toDomain);
     }
 
     @Override
@@ -190,6 +200,7 @@ public final class MongoBriefingDraftGateway implements BriefingDraftGateway {
         document.setCreatedAt(draft.createdAt());
         document.setUpdatedAt(draft.updatedAt());
         document.setVersion(draft.version());
+        document.setPhotoPublication(draft.photoPublication());
         return document;
     }
 
@@ -207,6 +218,6 @@ public final class MongoBriefingDraftGateway implements BriefingDraftGateway {
                 document.getCorrectionQuestionIds() == null ? List.of()
                         : document.getCorrectionQuestionIds(),
                 document.getRevision(), document.getCreatedAt(), document.getUpdatedAt(),
-                document.getVersion());
+                document.getVersion(), document.getPhotoPublication());
     }
 }
