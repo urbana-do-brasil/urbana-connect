@@ -1209,10 +1209,17 @@ class BriefingReviewIntegrationTest {
         releasedCharge("poc:ana", "unit-photo-publication", token);
         Cookie browser = verifiedBrowser(token);
         saveDraft(token, browser, "Sala", 3.5, 4.2, null);
-        upload(token, browser, "PHOTO", "sala.jpg", "image/jpeg", jpeg());
+        upload(token, browser, "PHOTO", "medidas.jpg", "image/jpeg", jpeg());
         String api = briefingPath(token) + "/api";
+        mvc.perform(get(api + "/session").cookie(browser))
+                .andExpect(jsonPath("$.photoPublication.photos").isEmpty());
+        mvc.perform(multipart(api + "/files")
+                        .file(new MockMultipartFile("file", "sala.jpg", "image/jpeg", jpeg()))
+                        .param("kind", "PHOTO").cookie(browser))
+                .andExpect(status().isCreated());
         var session = mvc.perform(get(api + "/session").cookie(browser))
                 .andExpect(jsonPath("$.photoPublication.authorized").value(false))
+                .andExpect(jsonPath("$.photoPublication.photos.length()").value(1))
                 .andExpect(jsonPath("$.photoPublication.termsVersion").value("fotos-2026-12-17"))
                 .andReturn().getResponse();
         var request = objectMapper.readTree(session.getContentAsByteArray()).path("photoPublication");
