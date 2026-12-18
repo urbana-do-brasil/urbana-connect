@@ -8,6 +8,7 @@ import br.com.urbana.connect.domain.notice.model.NoticeDeliveryOutcome;
 import br.com.urbana.connect.domain.notice.model.NoticeDeliveryReceipt;
 import br.com.urbana.connect.domain.notice.model.NoticeKind;
 import br.com.urbana.connect.domain.notice.model.NoticePreference;
+import br.com.urbana.connect.domain.notice.model.NoticePreferenceStatus;
 import br.com.urbana.connect.domain.notice.model.NoticeStatus;
 import br.com.urbana.connect.domain.notice.model.OperationalNotice;
 import br.com.urbana.connect.domain.notice.model.OutboundNotice;
@@ -437,13 +438,9 @@ public final class OperationalNoticeService {
         if (safety != null) {
             return Gate.wait(safety);
         }
-        NoticePreference preference = preferences.find(notice.contactId(),
-                notice.contractingUnitId()).orElse(null);
-        if (preference == null || preference.status() == br.com.urbana.connect.domain.notice.model.NoticePreferenceStatus.OFFERED) {
-            return Gate.wait(WAITING_CONSENT);
-        }
-        if (preference.isWithdrawn()) {
-            return Gate.wait(CONSENT_WITHDRAWN);
+        String preferenceBlock = preferenceBlock(notice);
+        if (preferenceBlock != null) {
+            return Gate.wait(preferenceBlock);
         }
         ReceptionConversation conversation = conversations.findByContactId(notice.contactId())
                 .orElse(null);
@@ -480,19 +477,26 @@ public final class OperationalNoticeService {
         return Gate.wait(WAITING_WINDOW);
     }
 
+    private String preferenceBlock(OperationalNotice notice) {
+        if (notice.kind() == NoticeKind.BRIEFING_APPROVED) {
+            return null;
+        }
+        NoticePreference preference = preferences.find(notice.contactId(),
+                notice.contractingUnitId()).orElse(null);
+        if (preference == null || preference.status() == NoticePreferenceStatus.OFFERED) {
+            return WAITING_CONSENT;
+        }
+        return preference.isWithdrawn() ? CONSENT_WITHDRAWN : null;
+    }
+
     private String finalGate(OperationalNotice notice) {
         String safety = safetyReason(notice);
         if (safety != null) {
             return safety;
         }
-        NoticePreference preference = preferences.find(notice.contactId(),
-                notice.contractingUnitId()).orElse(null);
-        if (preference == null
-                || preference.status() == br.com.urbana.connect.domain.notice.model.NoticePreferenceStatus.OFFERED) {
-            return WAITING_CONSENT;
-        }
-        if (preference.isWithdrawn()) {
-            return CONSENT_WITHDRAWN;
+        String preferenceBlock = preferenceBlock(notice);
+        if (preferenceBlock != null) {
+            return preferenceBlock;
         }
         ReceptionConversation conversation = conversations.findByContactId(notice.contactId())
                 .orElse(null);

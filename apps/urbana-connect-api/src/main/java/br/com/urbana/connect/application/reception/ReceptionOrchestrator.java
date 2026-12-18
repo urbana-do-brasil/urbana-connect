@@ -1195,10 +1195,9 @@ public final class ReceptionOrchestrator {
                     var decision = NoticePreferenceService.decisionFor(
                             choice.interactiveReplyId(), choice.conversationalText()).orElse(null);
                     String ack = decision == br.com.urbana.connect.domain.notice.model.NoticePreferenceStatus.GRANTED
-                            ? "Pronto! Você receberá os avisos desta contratação no WhatsApp. "
-                            + "A compra e os termos seguem como você escolheu."
-                            : "Pronto! Você não receberá os avisos desta contratação no WhatsApp. "
-                            + "A compra e os termos seguem como você escolheu.";
+                            ? "Você receberá os avisos opcionais desta contratação pelo WhatsApp."
+                            : "Você dispensou os avisos opcionais. O link de agendamento faz parte da contratação "
+                            + "e será encaminhado após a aprovação da ficha.";
                     ReceptionConversation canonical = conversations.findByContactId(first.contactId())
                             .orElse(initial);
                     appendOutbound(canonical, last.eventId() + ":notice-choice",

@@ -228,6 +228,28 @@ class OperationalNoticeServiceTest {
     }
 
     @Test
+    void approvedBriefingSendsTheBookingLinkAfterOptOut() {
+        grantConsent();
+        inboundAt(NOW.minus(Duration.ofMinutes(5)));
+        new NoticePreferenceService(preferences, conversations).recordChoice(CONTACT, UNIT,
+                NoticePreferenceStatus.WITHDRAWN, "message-no", "event-no", "AVISOS NÃO",
+                NOW.plusSeconds(1));
+        String bookingUrl = "https://calendar.app.google/test-booking";
+        OperationalNotice notice = OperationalNotice.briefingApproved("handoff-1", "briefing-1",
+                2, CHARGE, UNIT, "conv", CONTACT, "DECOR_INTERIORES", "Decor Interiores", "Sala",
+                bookingUrl, NOW);
+        notices.insertIfAbsent(notice);
+
+        assertThat(service.dispatch(notice.id()).sent()).isTrue();
+        service.dispatch(notice.id());
+
+        assertThat(transport.sent).singleElement().satisfies(outbound -> {
+            assertThat(outbound.kind()).isEqualTo(NoticeKind.BRIEFING_APPROVED);
+            assertThat(outbound.body()).contains(bookingUrl);
+        });
+    }
+
+    @Test
     void staleApprovalIsCancelledBeforeUsingTheBookingUrl() {
         grantConsent();
         inboundAt(NOW.minus(Duration.ofMinutes(5)));
