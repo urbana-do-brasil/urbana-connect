@@ -341,6 +341,13 @@ class PluginToolsTest(unittest.TestCase):
         self.assertIsInstance(payload["error"], dict)
         self.assertEqual(payload["error"]["code"], "TEMPORARILY_UNAVAILABLE")
 
+    def test_minor_consent_precedes_terms_in_both_checkout_flows(self):
+        soul = (Path(__file__).resolve().parents[2] / "profile" / "SOUL.md").read_text()
+        normalized = " ".join(soul.lower().split())
+        self.assertIn("antes de chamar `prepare_order_payment` ou `prepare_terms`", normalized)
+        self.assertIn("aguarde o aceite registrado do responsável antes de apresentar "
+                      "os termos gerais ou gerar cobrança", normalized)
+
     def test_open_minor_consent_has_no_model_arguments_and_is_dispatchable(self):
         def opener(_req, timeout):
             return FakeResponse({"ok": True, "result": {"status": "PENDING"}})
