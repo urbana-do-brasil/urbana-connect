@@ -416,6 +416,40 @@ class AsaasWebhookServiceTest {
     }
 
     @Test
+    void releasesCardPaymentConfirmedBeforeCheckoutPaidWhenReferenceIsOmitted() {
+        PaymentChargeGateway charges = mock(PaymentChargeGateway.class);
+        PaymentCharge charge = cardCharge();
+        when(charges.findByProviderChargeId("pay-1")).thenReturn(Optional.empty());
+        when(charges.findByProviderChargeId("checkout-1")).thenReturn(Optional.of(charge));
+        when(charges.markReleased(charge.id(), "CONFIRMED", NOW)).thenReturn(true);
+        AsaasWebhookEvent event = new AsaasWebhookEvent("evt-confirmed", "PAYMENT_CONFIRMED",
+                new AsaasWebhookEvent.Payment("pay-1", "cus_test", new BigDecimal("400.00"),
+                        "CREDIT_CARD", "CONFIRMED", null, false, "checkout-1"));
+
+        assertThat(service(charges, firstDelivery(), null, null).process(event, "payload-hash"))
+                .isEqualTo(AsaasWebhookService.Result.RELEASED);
+        verify(charges).markReleased(charge.id(), "CONFIRMED", NOW);
+        verify(charges, never()).save(any());
+    }
+
+    @Test
+    void keepsCardPaymentConfirmedWithoutReferenceUnderReviewWhenAmountDiffers() {
+        PaymentChargeGateway charges = mock(PaymentChargeGateway.class);
+        PaymentCharge charge = cardCharge();
+        when(charges.findByProviderChargeId("pay-1")).thenReturn(Optional.empty());
+        when(charges.findByProviderChargeId("checkout-1")).thenReturn(Optional.of(charge));
+        when(charges.save(any(PaymentCharge.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        AsaasWebhookEvent event = new AsaasWebhookEvent("evt-confirmed", "PAYMENT_CONFIRMED",
+                new AsaasWebhookEvent.Payment("pay-1", "cus_test", new BigDecimal("399.00"),
+                        "CREDIT_CARD", "CONFIRMED", null, false, "checkout-1"));
+
+        assertThat(service(charges, firstDelivery(), null, null).process(event, "payload-hash"))
+                .isEqualTo(AsaasWebhookService.Result.REVIEW_REQUIRED);
+        verify(charges).save(argThat(reviewed -> "AMOUNT_MISMATCH".equals(reviewed.reviewReason())));
+        verify(charges, never()).markReleased(anyString(), anyString(), any());
+    }
+
+    @Test
     void aCheckoutPaymentWithADifferentAmountRequiresReview() {
         PaymentEventGateway events = firstDelivery();
         PaymentChargeGateway charges = mock(PaymentChargeGateway.class);
