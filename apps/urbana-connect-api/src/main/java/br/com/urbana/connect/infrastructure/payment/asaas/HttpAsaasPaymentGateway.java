@@ -281,9 +281,7 @@ public final class HttpAsaasPaymentGateway implements AsaasPaymentGateway {
     public AsaasCustomer ensureCustomer(AsaasCustomerRequest request) {
         CustomerListResponse existing = lookup(request.taxId());
         List<CustomerResponse> matches = existing.data().stream()
-                .filter(customer -> customer != null && customer.id() != null
-                        && !customer.id().isBlank()
-                        && request.taxId().equals(digits(customer.cpfCnpj())))
+                .filter(customer -> matchesTaxId(customer, request.taxId()))
                 .toList();
         if (matches.size() > 1) {
             throw new FiscalReviewRequiredException(
@@ -293,14 +291,50 @@ public final class HttpAsaasPaymentGateway implements AsaasPaymentGateway {
             throw new FiscalReviewRequiredException("inconsistent customer lookup");
         }
         if (matches.size() == 1) {
-            CustomerResponse customer = matches.getFirst();
-            ensureCustomerPhone(customer, request.phone());
-            return new AsaasCustomer(customer.id(),
-                    customer.name() == null || customer.name().isBlank()
-                            ? request.name() : customer.name(),
-                    request.taxId());
+            return reuseCustomer(matches.getFirst(), request);
         }
+        return createCustomer(request);
+    }
 
+    private static boolean matchesTaxId(CustomerResponse customer, String taxId) {
+        return customer != null && customer.id() != null && !customer.id().isBlank()
+                && taxId.equals(digits(customer.cpfCnpj()));
+    }
+
+    private AsaasCustomer reuseCustomer(CustomerResponse customer, AsaasCustomerRequest request) {
+        ensureCustomerPhone(customer, request.phone());
+        return customerResult(customer, request);
+    }
+
+    private AsaasCustomer createCustomer(AsaasCustomerRequest request) {
+        CustomerResponse created;
+        try {
+            created = client.post()
+                    .uri("/v3/customers")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(customerBody(request))
+                    .retrieve()
+                    .body(CustomerResponse.class);
+        } catch (RestClientException failure) {
+            throw customerFailure(failure);
+        }
+        if (created == null || created.id() == null || created.id().isBlank()) {
+            throw new PaymentProviderUnavailableException("Asaas returned no customer id");
+        }
+        if (!request.taxId().equals(digits(created.cpfCnpj()))) {
+            throw new PaymentProviderUnavailableException(
+                    "Asaas returned a customer with a different tax id");
+        }
+        return customerResult(created, request);
+    }
+
+    private static AsaasCustomer customerResult(CustomerResponse customer, AsaasCustomerRequest request) {
+        String name = customer.name() == null || customer.name().isBlank()
+                ? request.name() : customer.name();
+        return new AsaasCustomer(customer.id(), name, request.taxId());
+    }
+
+    private static Map<String, Object> customerBody(AsaasCustomerRequest request) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("name", request.name());
         body.put("cpfCnpj", request.taxId());
@@ -322,28 +356,7 @@ public final class HttpAsaasPaymentGateway implements AsaasPaymentGateway {
                 body.put("mobilePhone", request.phone());
             }
         }
-
-        CustomerResponse created;
-        try {
-            created = client.post()
-                    .uri("/v3/customers")
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .body(body)
-                    .retrieve()
-                    .body(CustomerResponse.class);
-        } catch (RestClientException failure) {
-            throw customerFailure(failure);
-        }
-        if (created == null || created.id() == null || created.id().isBlank()) {
-            throw new PaymentProviderUnavailableException("Asaas returned no customer id");
-        }
-        if (!request.taxId().equals(digits(created.cpfCnpj()))) {
-            throw new PaymentProviderUnavailableException(
-                    "Asaas returned a customer with a different tax id");
-        }
-        return new AsaasCustomer(created.id(),
-                created.name() == null || created.name().isBlank() ? request.name() : created.name(),
-                request.taxId());
+        return body;
     }
 
     @Override
@@ -459,17 +472,19 @@ public final class HttpAsaasPaymentGateway implements AsaasPaymentGateway {
         if (phone == null) {
             return;
         }
-        boolean missingPhone = customer.phone() == null || customer.phone().isBlank();
-        boolean missingMobile = phone.length() == 11
-                && (customer.mobilePhone() == null || customer.mobilePhone().isBlank());
-        if (!missingPhone && !missingMobile) {
+        String customerPhone = AsaasCustomerRequest.normalizeBrazilianPhone(customer.phone());
+        String customerMobile = AsaasCustomerRequest.normalizeBrazilianPhone(customer.mobilePhone());
+        boolean updatePhone = customerPhone == null || !customerPhone.equals(phone);
+        boolean updateMobile = phone.length() == 11
+                && (customerMobile == null || !customerMobile.equals(phone));
+        if (!updatePhone && !updateMobile) {
             return;
         }
         Map<String, Object> update = new LinkedHashMap<>();
-        if (missingPhone) {
+        if (updatePhone) {
             update.put("phone", phone);
         }
-        if (missingMobile) {
+        if (updateMobile) {
             update.put("mobilePhone", phone);
         }
         try {

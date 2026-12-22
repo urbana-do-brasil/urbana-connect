@@ -1386,13 +1386,17 @@ public final class ReceptionOrchestrator {
             case AWAITING_PROVIDER -> new AgentOutput(SAFE_PAYMENT_PROVIDER_MESSAGE,
                     AgentNextAction.AWAIT_PAYMENT_CONFIRMATION);
             case NOT_STARTED, REJECTED -> new AgentOutput(
-                    conversation.paymentStatus() == PaymentStatus.NOT_STARTED
-                            ? (fiscalFormSent ? SAFE_FISCAL_FORM_SENT_MESSAGE : SAFE_PAYMENT_PREPARATION_MESSAGE)
-                            : SAFE_COMMERCIAL_RECOVERY_MESSAGE,
-                    AgentNextAction.AWAIT_CUSTOMER);
+                    safeRecoveryMessage(conversation, fiscalFormSent), AgentNextAction.AWAIT_CUSTOMER);
             case CONFIRMED -> new AgentOutput(SAFE_COMMERCIAL_RECOVERY_MESSAGE,
                     AgentNextAction.AWAIT_CUSTOMER);
         };
+    }
+
+    private static String safeRecoveryMessage(ReceptionConversation conversation, boolean fiscalFormSent) {
+        if (conversation.paymentStatus() != PaymentStatus.NOT_STARTED) {
+            return SAFE_COMMERCIAL_RECOVERY_MESSAGE;
+        }
+        return fiscalFormSent ? SAFE_FISCAL_FORM_SENT_MESSAGE : SAFE_PAYMENT_PREPARATION_MESSAGE;
     }
 
     private HermesSessionsGateway.HermesChatResult chatWithDelayTracking(

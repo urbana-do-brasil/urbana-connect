@@ -10,6 +10,9 @@ public interface FiscalProfileGateway {
 
     FiscalProfile save(FiscalProfile profile);
 
+    /** Updates only the mutable contact phone, preserving fiscal review state. */
+    boolean updatePhone(String profileId, String phone, java.time.Instant now);
+
     void flagReview(String id);
 
     Optional<FiscalProfile> findPendingReview(String id);

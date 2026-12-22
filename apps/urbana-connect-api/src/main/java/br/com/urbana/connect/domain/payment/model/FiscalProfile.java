@@ -77,7 +77,16 @@ public record FiscalProfile(
                 phone, address, next, createdAt, Objects.requireNonNull(now, "now"));
     }
 
-    /** True when only non-fiscal metadata (provider id or timestamps) differs. */
+    public FiscalProfile withPhone(String value, Instant now) {
+        String normalized = optionalPhone(value);
+        if (Objects.equals(phone, normalized)) {
+            return this;
+        }
+        return new FiscalProfile(id, conversationId, contactId, personType, name, taxId, email,
+                normalized, address, asaasCustomerId, createdAt, Objects.requireNonNull(now, "now"));
+    }
+
+    /** True when only non-fiscal metadata (phone, provider id or timestamps) differs. */
     public boolean fiscalContentEquals(FiscalProfile other) {
         if (other == null) {
             return false;
@@ -86,7 +95,6 @@ public record FiscalProfile(
                 && name.equals(other.name)
                 && taxId.equals(other.taxId)
                 && email.equals(other.email)
-                && Objects.equals(phone, other.phone)
                 && address.equals(other.address);
     }
 

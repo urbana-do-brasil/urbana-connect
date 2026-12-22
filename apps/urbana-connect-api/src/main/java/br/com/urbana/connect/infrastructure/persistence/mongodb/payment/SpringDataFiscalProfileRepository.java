@@ -19,6 +19,10 @@ public interface SpringDataFiscalProfileRepository extends MongoRepository<Fisca
     @Update("{'$set': {'reviewPending': true}}")
     long flagReview(String id);
 
+    @Query("{'_id': ?0}")
+    @Update("{'$set': {'phone': ?1, 'updatedAt': ?2}}")
+    long updatePhone(String id, String phone, java.time.Instant now);
+
     @Query("{'_id': ?0, 'asaasCustomerId': null, 'reviewPending': true}")
     @Update("{'$set': {'asaasCustomerId': ?1, 'reviewPending': false, 'updatedAt': ?2, 'reviewedAt': ?2}}")
     long release(String id, String customerId, java.time.Instant now);

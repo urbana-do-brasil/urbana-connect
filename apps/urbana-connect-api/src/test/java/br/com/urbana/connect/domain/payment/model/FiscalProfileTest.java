@@ -27,6 +27,21 @@ class FiscalProfileTest {
     }
 
     @Test
+    void phoneIsMutableContactMetadataOutsideTheLockedFiscalContent() {
+        FiscalProfile profile = FiscalProfile.create("profile-1", "conversation-1", "contact-1",
+                FiscalPersonType.INDIVIDUAL, "Ana Souza", "52998224725", "ana@example.com",
+                address(), NOW);
+        FiscalProfile withPhone = profile.withPhone("(11) 99999-8888", NOW.plusSeconds(5));
+        FiscalProfile otherPhone = withPhone.withPhone("(21) 98888-7777", NOW.plusSeconds(10));
+
+        assertThat(profile.fiscalContentEquals(withPhone)).isTrue();
+        assertThat(otherPhone.fiscalContentEquals(profile)).isTrue();
+        assertThat(withPhone.phone()).isEqualTo("11999998888");
+        assertThat(otherPhone.phone()).isEqualTo("21988887777");
+        assertThat(withPhone.asaasCustomerId()).isNull();
+    }
+
+    @Test
     void acceptsALegalEntityWithMaskedCnpj() {
         FiscalProfile profile = FiscalProfile.create("profile-1", "conversation-1", "contact-1",
                 FiscalPersonType.LEGAL_ENTITY, "Urbana do Brasil Ltda", "11.222.333/0001-81",

@@ -24,6 +24,11 @@ public final class MongoFiscalProfileGateway implements FiscalProfileGateway {
     }
 
     @Override
+    public boolean updatePhone(String profileId, String phone, java.time.Instant now) {
+        return repository.updatePhone(profileId, phone, now) == 1;
+    }
+
+    @Override
     public void flagReview(String id) {
         repository.flagReview(id);
     }

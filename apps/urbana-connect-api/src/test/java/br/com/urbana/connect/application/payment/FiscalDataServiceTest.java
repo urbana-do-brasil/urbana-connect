@@ -171,6 +171,37 @@ class FiscalDataServiceTest {
     }
 
     @Test
+    void letsAnExistingStuckProfileAddAPhoneWithoutChangingItsFiscalIdentity() {
+        service.submit(CONTACT_ID, input("Ana Souza", "52998224725"));
+        org.mockito.Mockito.clearInvocations(asaas);
+
+        FiscalDataResult updated = service.submit(CONTACT_ID, inputWithPhone("(11) 99999-8888"));
+
+        assertThat(updated.duplicate()).isTrue();
+        assertThat(updated.profile().phone()).isEqualTo("11999998888");
+        assertThat(updated.profile().asaasCustomerId()).isEqualTo("cus_1");
+        ArgumentCaptor<AsaasCustomerRequest> captor = ArgumentCaptor.forClass(AsaasCustomerRequest.class);
+        verify(asaas).ensureCustomer(captor.capture());
+        assertThat(captor.getValue().phone()).isEqualTo("11999998888");
+    }
+
+    @Test
+    void backfillsABoundAsaasCustomerFromTheChannelAddressPhone() {
+        service.submit(CONTACT_ID, input("Ana Souza", "52998224725"));
+        org.mockito.Mockito.clearInvocations(asaas);
+        ChannelAddressGateway addresses = mock(ChannelAddressGateway.class);
+        when(addresses.findAddress(CONTACT_ID)).thenReturn(Optional.of("+55 (21) 98888-7777"));
+        service.setChannelAddresses(addresses);
+        ReceptionConversation conversation = acceptedConversationWithTerms(TermsStatus.ACCEPTED);
+
+        assertThat(service.resolveAsaasCustomerId(conversation, NOW)).isEqualTo("cus_1");
+
+        ArgumentCaptor<AsaasCustomerRequest> captor = ArgumentCaptor.forClass(AsaasCustomerRequest.class);
+        verify(asaas).ensureCustomer(captor.capture());
+        assertThat(captor.getValue().phone()).isEqualTo("21988887777");
+    }
+
+    @Test
     void fallsBackToTheChannelAddressPhoneForTheAsaasCustomer() {
         ChannelAddressGateway addresses = mock(ChannelAddressGateway.class);
         when(addresses.findAddress(CONTACT_ID)).thenReturn(Optional.of("+55 (21) 98888-7777"));
@@ -181,6 +212,19 @@ class FiscalDataServiceTest {
         ArgumentCaptor<AsaasCustomerRequest> captor = ArgumentCaptor.forClass(AsaasCustomerRequest.class);
         verify(asaas).ensureCustomer(captor.capture());
         assertThat(captor.getValue().phone()).isEqualTo("21988887777");
+    }
+
+    @Test
+    void ignoresAnUnusableChannelAddressWhenNoFormPhoneWasGiven() {
+        ChannelAddressGateway addresses = mock(ChannelAddressGateway.class);
+        when(addresses.findAddress(CONTACT_ID)).thenReturn(Optional.of("123"));
+        service.setChannelAddresses(addresses);
+
+        service.submit(CONTACT_ID, input("Ana Souza", "52998224725"));
+
+        ArgumentCaptor<AsaasCustomerRequest> captor = ArgumentCaptor.forClass(AsaasCustomerRequest.class);
+        verify(asaas).ensureCustomer(captor.capture());
+        assertThat(captor.getValue().phone()).isNull();
     }
 
     @Test
@@ -290,6 +334,17 @@ class FiscalDataServiceTest {
         public FiscalProfile save(FiscalProfile profile) {
             store.put(profile.conversationId(), profile);
             return profile;
+        }
+
+        @Override
+        public boolean updatePhone(String profileId, String phone, java.time.Instant now) {
+            for (java.util.Map.Entry<String, FiscalProfile> entry : store.entrySet()) {
+                if (entry.getValue().id().equals(profileId)) {
+                    entry.setValue(entry.getValue().withPhone(phone, now));
+                    return true;
+                }
+            }
+            return false;
         }
     }
 

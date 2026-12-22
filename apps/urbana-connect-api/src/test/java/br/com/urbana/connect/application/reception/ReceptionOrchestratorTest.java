@@ -385,6 +385,31 @@ class ReceptionOrchestratorTest {
     }
 
     @Test
+    void orientsTheCustomerToThePrivateFiscalFormAfterARejectedOutput() {
+        MemoryConversation conversations = new MemoryConversation();
+        conversations.value = new ReceptionConversation("conversation-1", "poc:ana",
+                ReceptionMode.AI, CommercialStage.PAYMENT, "DECOR", TermsStatus.ACCEPTED,
+                PaymentStatus.NOT_STARTED, null, NOW, NOW, 1);
+        MemoryInvocations invocations = new MemoryInvocations();
+        invocations.values.add(new DomainToolInvocation("invocation-fiscal", "key-fiscal", "any-turn",
+                "session-1", "poc:ana", DomainToolName.COLLECT_FISCAL_DATA, "hash",
+                DomainToolInvocationStatus.SUCCEEDED, "OK", Map.of(), NOW, NOW.plusSeconds(1)));
+        ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
+                new HermesSessionService(new FakeSessions("Pagamento confirmado."), new MemoryLinks()),
+                conversations, new MemoryFacts(), new MemoryTranscript(), new MemoryTurns(),
+                new CommercialPolicyService(), new ReceptionTurnCoordinator(), null, invocations,
+                java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC));
+
+        ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(new InboundConversationEvent(
+                "fiscal-form-sent", "poc:ana", ReceptionMessageType.TEXT, "Quero pagar", NOW));
+
+        assertThat(receipt.output().nextAction())
+                .isEqualTo(br.com.urbana.connect.domain.reception.model.AgentNextAction.AWAIT_CUSTOMER);
+        assertThat(receipt.output().message()).contains("formulário privado");
+        assertThat(receipt.output().message()).doesNotContain("escolha uma forma de pagamento");
+    }
+
+    @Test
     void keepsTermsNotPresentedAfterAnInformativeTurnEvenWithASelectedService() {
         MemoryConversation conversations = new MemoryConversation();
         conversations.value = new ReceptionConversation("conversation-1", "poc:ana",
