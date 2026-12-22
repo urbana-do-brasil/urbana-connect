@@ -320,13 +320,26 @@ public class AsaasWebhookService {
 
     private static boolean matchesCheckoutReference(String expectedReference, String checkoutId,
                                                     AsaasProviderPayment payment) {
-        String reference = payment.externalReference();
+        return matchesCheckoutReference(expectedReference, checkoutId,
+                payment.externalReference(), payment.checkoutSessionId());
+    }
+
+    private static boolean matchesCheckoutReference(String expectedReference, String checkoutId,
+                                                    String reference, String checkoutSessionId) {
         if (reference == null) {
             // Hosted card payments can omit the reference carried by the checkout.
-            // Require the provider response to explicitly identify our stored checkout.
-            return checkoutId.equals(payment.checkoutSessionId());
+            // Require the provider payload to explicitly identify our stored checkout.
+            return checkoutId.equals(checkoutSessionId);
         }
         return expectedReference.equals(reference);
+    }
+
+    private static boolean matchesPaymentReference(PaymentCharge charge, AsaasWebhookEvent.Payment payment) {
+        if (!charge.uses(PaymentMethod.CREDIT_CARD)) {
+            return charge.externalReference().equals(payment.externalReference());
+        }
+        return matchesCheckoutReference(charge.externalReference(), charge.providerChargeId(),
+                payment.externalReference(), payment.checkoutSession());
     }
 
     private Result reviewAwaitingUnitCharge(PaymentCharge charge, String reason, String status, Instant now) {
@@ -356,7 +369,7 @@ public class AsaasWebhookService {
             return captured ? Result.SUPERSEDED_REVIEW : Result.REVIEW_REQUIRED;
         }
         if (captured) {
-            if (!charge.externalReference().equals(payment.externalReference())) {
+            if (!matchesPaymentReference(charge, payment)) {
                 return reviewAwaitingUnitCharge(charge, "EXTERNAL_REFERENCE_MISMATCH", payment.status(), now);
             }
             if (!charge.matchesAcceptedAmount(payment.value())) {
