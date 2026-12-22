@@ -21,6 +21,7 @@ public class FiscalProfileDocument {
     @Indexed
     private String taxId;
     private String email;
+    private String phone;
     private String postalCode;
     private String street;
     private String number;

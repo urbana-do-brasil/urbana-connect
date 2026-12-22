@@ -149,6 +149,7 @@ public class PaymentConfiguration {
                                                ObjectProvider<MinorConsentGate> minorConsent,
                                                ObjectProvider<MinorConsentRequestGateway> minorRequests,
                                                ObjectProvider<ContractingOrderGateway> orders,
+                                               ObjectProvider<ChannelAddressGateway> addresses,
                                                Clock paymentClock) {
         FiscalDataService service = new FiscalDataService(profiles, gateway, conversations, paymentClock);
         MinorConsentGate gate = minorConsent.getIfAvailable();
@@ -157,6 +158,7 @@ public class PaymentConfiguration {
             service.setMinorConsent(gate, requests);
         }
         orders.ifAvailable(service::setContractingOrders);
+        addresses.ifAvailable(service::setChannelAddresses);
         return service;
     }
 

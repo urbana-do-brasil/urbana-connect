@@ -14,6 +14,10 @@ import br.com.urbana.connect.domain.payment.model.PixChargeRequest;
 import br.com.urbana.connect.domain.payment.port.out.AsaasPaymentGateway;
 import br.com.urbana.connect.infrastructure.http.EgressProxy;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
@@ -37,6 +41,8 @@ import java.util.Map;
  * always comes from environment configuration and is never logged.
  */
 public final class HttpAsaasPaymentGateway implements AsaasPaymentGateway {
+    private static final Logger LOGGER = LoggerFactory.getLogger(HttpAsaasPaymentGateway.class);
+    private static final ObjectMapper ERROR_JSON = new ObjectMapper();
     private static final DateTimeFormatter ASAAS_DATE_TIME =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final ZoneId SAO_PAULO = ZoneId.of("America/Sao_Paulo");
@@ -169,6 +175,7 @@ public final class HttpAsaasPaymentGateway implements AsaasPaymentGateway {
                     .retrieve()
                     .body(CheckoutResponse.class);
         } catch (RestClientException failure) {
+            logProviderFailure("create_card_checkout", failure);
             throw new PaymentProviderUnavailableException(
                     "Asaas rejected the hosted credit-card checkout creation", failure);
         }
@@ -287,6 +294,7 @@ public final class HttpAsaasPaymentGateway implements AsaasPaymentGateway {
         }
         if (matches.size() == 1) {
             CustomerResponse customer = matches.getFirst();
+            ensureCustomerPhone(customer, request.phone());
             return new AsaasCustomer(customer.id(),
                     customer.name() == null || customer.name().isBlank()
                             ? request.name() : customer.name(),
@@ -308,6 +316,12 @@ public final class HttpAsaasPaymentGateway implements AsaasPaymentGateway {
         body.put("city", request.city());
         body.put("state", request.state());
         body.put("country", request.country());
+        if (request.phone() != null) {
+            body.put("phone", request.phone());
+            if (request.phone().length() == 11) {
+                body.put("mobilePhone", request.phone());
+            }
+        }
 
         CustomerResponse created;
         try {
@@ -351,6 +365,7 @@ public final class HttpAsaasPaymentGateway implements AsaasPaymentGateway {
                     .retrieve()
                     .body(AsaasPaymentResponse.class);
         } catch (RestClientException failure) {
+            logProviderFailure("create_pix_charge", failure);
             throw new PaymentProviderUnavailableException("Asaas rejected the Pix charge creation", failure);
         }
         if (payment == null || payment.id() == null || payment.id().isBlank()) {
@@ -436,7 +451,70 @@ public final class HttpAsaasPaymentGateway implements AsaasPaymentGateway {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record CustomerResponse(String id, String name, String cpfCnpj, String email) {
+    record CustomerResponse(String id, String name, String cpfCnpj, String email,
+                            String phone, String mobilePhone) {
+    }
+
+    private void ensureCustomerPhone(CustomerResponse customer, String phone) {
+        if (phone == null) {
+            return;
+        }
+        boolean missingPhone = customer.phone() == null || customer.phone().isBlank();
+        boolean missingMobile = phone.length() == 11
+                && (customer.mobilePhone() == null || customer.mobilePhone().isBlank());
+        if (!missingPhone && !missingMobile) {
+            return;
+        }
+        Map<String, Object> update = new LinkedHashMap<>();
+        if (missingPhone) {
+            update.put("phone", phone);
+        }
+        if (missingMobile) {
+            update.put("mobilePhone", phone);
+        }
+        try {
+            client.put()
+                    .uri("/v3/customers/{id}", customer.id())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(update)
+                    .retrieve()
+                    .body(CustomerResponse.class);
+        } catch (RestClientException failure) {
+            logProviderFailure("update_customer_phone", failure);
+            throw customerFailure(failure);
+        }
+    }
+
+    private static void logProviderFailure(String operation, RestClientException failure) {
+        if (failure instanceof RestClientResponseException response) {
+            LOGGER.warn("asaas_request_failed operation={} status={} codes={}",
+                    operation, response.getStatusCode().value(), errorCodes(response.getResponseBodyAsString()));
+            return;
+        }
+        LOGGER.warn("asaas_request_failed operation={} errorType={}",
+                operation, failure.getClass().getSimpleName());
+    }
+
+    private static List<String> errorCodes(String body) {
+        if (body == null || body.isBlank()) {
+            return List.of();
+        }
+        try {
+            JsonNode errors = ERROR_JSON.readTree(body).path("errors");
+            if (!errors.isArray()) {
+                return List.of();
+            }
+            List<String> codes = new java.util.ArrayList<>();
+            for (JsonNode error : errors) {
+                String code = error.path("code").asText("");
+                if (!code.isBlank() && code.length() <= 64) {
+                    codes.add(code);
+                }
+            }
+            return codes;
+        } catch (Exception ignored) {
+            return List.of();
+        }
     }
 
     private static PaymentProviderUnavailableException customerFailure(RestClientException failure) {

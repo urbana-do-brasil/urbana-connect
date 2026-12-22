@@ -17,12 +17,21 @@ public record FiscalProfile(
         String name,
         String taxId,
         String email,
+        String phone,
         FiscalAddress address,
         String asaasCustomerId,
         Instant createdAt,
         Instant updatedAt) {
 
     private static final Pattern EMAIL = Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
+
+    public FiscalProfile(String id, String conversationId, String contactId,
+                         FiscalPersonType personType, String name, String taxId,
+                         String email, FiscalAddress address, String asaasCustomerId,
+                         Instant createdAt, Instant updatedAt) {
+        this(id, conversationId, contactId, personType, name, taxId, email, null,
+                address, asaasCustomerId, createdAt, updatedAt);
+    }
 
     public FiscalProfile {
         id = require(id, "id");
@@ -36,6 +45,7 @@ public record FiscalProfile(
         if (email.length() > 254 || !EMAIL.matcher(email).matches()) {
             throw new IllegalArgumentException("email must be a valid address");
         }
+        phone = optionalPhone(phone);
         address = Objects.requireNonNull(address, "address");
         createdAt = Objects.requireNonNull(createdAt, "createdAt");
         updatedAt = Objects.requireNonNull(updatedAt, "updatedAt");
@@ -47,8 +57,15 @@ public record FiscalProfile(
     public static FiscalProfile create(String id, String conversationId, String contactId,
                                        FiscalPersonType personType, String name, String taxId,
                                        String email, FiscalAddress address, Instant now) {
+        return create(id, conversationId, contactId, personType, name, taxId, email, null,
+                address, now);
+    }
+
+    public static FiscalProfile create(String id, String conversationId, String contactId,
+                                       FiscalPersonType personType, String name, String taxId,
+                                       String email, String phone, FiscalAddress address, Instant now) {
         return new FiscalProfile(id, conversationId, contactId, personType, name, taxId, email,
-                address, null, now, now);
+                phone, address, null, now, now);
     }
 
     public FiscalProfile withAsaasCustomer(String customerId, Instant now) {
@@ -57,7 +74,7 @@ public record FiscalProfile(
             return this;
         }
         return new FiscalProfile(id, conversationId, contactId, personType, name, taxId, email,
-                address, next, createdAt, Objects.requireNonNull(now, "now"));
+                phone, address, next, createdAt, Objects.requireNonNull(now, "now"));
     }
 
     /** True when only non-fiscal metadata (provider id or timestamps) differs. */
@@ -69,7 +86,19 @@ public record FiscalProfile(
                 && name.equals(other.name)
                 && taxId.equals(other.taxId)
                 && email.equals(other.email)
+                && Objects.equals(phone, other.phone)
                 && address.equals(other.address);
+    }
+
+    private static String optionalPhone(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        String normalized = AsaasCustomerRequest.normalizeBrazilianPhone(value);
+        if (normalized == null) {
+            throw new IllegalArgumentException("phone must have 10 or 11 Brazilian digits");
+        }
+        return normalized;
     }
 
     public String maskedTaxId() {

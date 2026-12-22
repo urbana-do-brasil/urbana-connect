@@ -12,6 +12,7 @@ import br.com.urbana.connect.domain.minorsconsent.port.out.MinorConsentGate;
 import br.com.urbana.connect.domain.minorsconsent.port.out.MinorConsentRequestGateway;
 import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
 import br.com.urbana.connect.domain.reception.model.TermsStatus;
+import br.com.urbana.connect.domain.reception.port.out.ChannelAddressGateway;
 import br.com.urbana.connect.domain.reception.port.out.ContractingOrderGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 import org.springframework.dao.DuplicateKeyException;
@@ -36,6 +37,7 @@ public class FiscalDataService implements PaymentReadinessGate {
     private MinorConsentGate minorConsent;
     private MinorConsentRequestGateway minorRequests;
     private ContractingOrderGateway orders;
+    private ChannelAddressGateway addresses;
 
     public FiscalDataService(FiscalProfileGateway profiles, AsaasPaymentGateway asaas,
                              ReceptionConversationGateway conversations, Clock clock) {
@@ -54,7 +56,7 @@ public class FiscalDataService implements PaymentReadinessGate {
 
         FiscalProfile candidate = FiscalProfile.create(UUID.randomUUID().toString(),
                 conversation.id(), conversation.contactId(), input.personType(), input.name(),
-                input.taxId(), input.email(), input.toAddress(), now);
+                input.taxId(), input.email(), input.phone(), input.toAddress(), now);
 
         FiscalProfile existing = profiles.findByConversationId(conversation.id()).orElse(null);
         if (existing != null) {
@@ -83,6 +85,11 @@ public class FiscalDataService implements PaymentReadinessGate {
     /** Optional order boundary: fiscal data is only accepted after every current item accepts. */
     public void setContractingOrders(ContractingOrderGateway orders) {
         this.orders = orders;
+    }
+
+    /** Optional channel address lookup used as Asaas phone fallback for WhatsApp contacts. */
+    public void setChannelAddresses(ChannelAddressGateway addresses) {
+        this.addresses = addresses;
     }
 
     /** Optional boundary wired by the payment configuration when minors consent is enabled. */
@@ -139,7 +146,7 @@ public class FiscalDataService implements PaymentReadinessGate {
                 profile.taxId(), profile.email(), profile.personType().asaasValue(),
                 profile.address().postalCode(), profile.address().street(), profile.address().number(),
                 profile.address().complement(), profile.address().district(), profile.address().city(),
-                profile.address().state(), profile.address().country()));
+                profile.address().state(), profile.address().country(), resolvePhone(profile)));
         } catch (FiscalReviewRequiredException review) {
             profiles.flagReview(profile.id());
             throw review;
@@ -149,6 +156,18 @@ public class FiscalDataService implements PaymentReadinessGate {
             throw new FiscalReviewRequiredException("customer changed, retry");
         }
         return resolved;
+    }
+
+    private String resolvePhone(FiscalProfile profile) {
+        if (profile.phone() != null && !profile.phone().isBlank()) {
+            return profile.phone();
+        }
+        if (addresses == null) {
+            return null;
+        }
+        return addresses.findAddress(profile.contactId())
+                .map(AsaasCustomerRequest::normalizeBrazilianPhone)
+                .orElse(null);
     }
 
     void requireTermsAccepted(ReceptionConversation conversation) {

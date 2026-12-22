@@ -91,12 +91,12 @@ public class PocFiscalDataController {
 
     @JsonIgnoreProperties(ignoreUnknown = false)
     public record FiscalDataRequest(String personType, String name, String taxId, String email,
-                                    String postalCode, String street, String number, String complement,
+                                    String phone, String postalCode, String street, String number, String complement,
                                     String district, String city, String state, String country) {
         FiscalDataInput toInput() {
             return new FiscalDataInput(FiscalPersonType.from(personType), name, taxId, email,
                     postalCode, street, number, complement, district, city, state,
-                    country == null || country.isBlank() ? "Brasil" : country);
+                    country == null || country.isBlank() ? "Brasil" : country, phone);
         }
     }
 }

@@ -59,6 +59,7 @@ public final class MongoFiscalProfileGateway implements FiscalProfileGateway {
         document.setName(profile.name());
         document.setTaxId(profile.taxId());
         document.setEmail(profile.email());
+        document.setPhone(profile.phone());
         document.setPostalCode(profile.address().postalCode());
         document.setStreet(profile.address().street());
         document.setNumber(profile.address().number());
@@ -76,7 +77,7 @@ public final class MongoFiscalProfileGateway implements FiscalProfileGateway {
     private FiscalProfile toDomain(FiscalProfileDocument document) {
         return new FiscalProfile(document.getId(), document.getConversationId(),
                 document.getContactId(), document.getPersonType(), document.getName(),
-                document.getTaxId(), document.getEmail(),
+                document.getTaxId(), document.getEmail(), document.getPhone(),
                 new FiscalAddress(document.getPostalCode(), document.getStreet(), document.getNumber(),
                         document.getComplement(), document.getDistrict(), document.getCity(),
                         document.getState(), document.getCountry()),

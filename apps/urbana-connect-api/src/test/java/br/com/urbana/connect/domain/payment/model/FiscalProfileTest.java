@@ -40,6 +40,23 @@ class FiscalProfileTest {
     }
 
     @Test
+    void normalizesAnOptionalBrazilianPhoneAndRejectsInvalidNumbers() {
+        FiscalProfile profile = FiscalProfile.create("profile-1", "conversation-1", "contact-1",
+                FiscalPersonType.INDIVIDUAL, "Ana Souza", "52998224725", "ana@example.com",
+                "(11) 99999-8888", address(), NOW);
+
+        assertThat(profile.phone()).isEqualTo("11999998888");
+        assertThat(FiscalProfile.create("profile-2", "conversation-2", "contact-2",
+                FiscalPersonType.INDIVIDUAL, "Ana Souza", "52998224725", "ana@example.com",
+                "   ", address(), NOW).phone()).isNull();
+        assertThatThrownBy(() -> FiscalProfile.create("profile-3", "conversation-3", "contact-3",
+                FiscalPersonType.INDIVIDUAL, "Ana Souza", "52998224725", "ana@example.com",
+                "123", address(), NOW))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("phone");
+    }
+
+    @Test
     void infersThePersonTypeWhenItIsNotSupplied() {
         assertThat(FiscalProfile.create("profile-1", "conversation-1", "contact-1", null,
                 "Ana Souza", "52998224725", "ana@example.com", address(), NOW).personType())
