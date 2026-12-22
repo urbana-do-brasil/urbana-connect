@@ -23,7 +23,7 @@ const resume = 'Após a revisão, retome este pedido pelo link com os mesmos dad
 const errors = new Map([
   ['FISCAL_REVIEW_REQUIRED', 'Recebemos seus dados. O financeiro da Urbana vai revisar o cadastro. Acompanhe pelo WhatsApp, sem enviar documentos. ' + resume],
   ['FISCAL_PROFILE_LOCKED', 'O pedido já tem dados fiscais diferentes. ' + contact],
-  ['INVALID_FISCAL_DATA', 'Confira o documento, o nome, o e-mail e o endereço antes de salvar.'],
+  ['INVALID_FISCAL_DATA', 'Confira o documento, o nome, o e-mail, o telefone e o endereço antes de salvar.'],
   ['PROVIDER_UNAVAILABLE', 'O serviço está indisponível. Tente de novo em alguns minutos com os mesmos dados.'],
   ['PROVIDER_AUTHORIZATION_FAILED', 'Não conseguimos acessar o serviço de pagamento. ' + contact],
   ['INVALID_CODE', invalidCode],

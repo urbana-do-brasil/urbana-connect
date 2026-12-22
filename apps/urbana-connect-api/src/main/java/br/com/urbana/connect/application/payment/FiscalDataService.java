@@ -12,6 +12,7 @@ import br.com.urbana.connect.domain.minorsconsent.port.out.MinorConsentGate;
 import br.com.urbana.connect.domain.minorsconsent.port.out.MinorConsentRequestGateway;
 import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
 import br.com.urbana.connect.domain.reception.model.TermsStatus;
+import br.com.urbana.connect.domain.reception.port.out.ChannelAddressGateway;
 import br.com.urbana.connect.domain.reception.port.out.ContractingOrderGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 import org.springframework.dao.DuplicateKeyException;
@@ -36,6 +37,7 @@ public class FiscalDataService implements PaymentReadinessGate {
     private MinorConsentGate minorConsent;
     private MinorConsentRequestGateway minorRequests;
     private ContractingOrderGateway orders;
+    private ChannelAddressGateway addresses;
 
     public FiscalDataService(FiscalProfileGateway profiles, AsaasPaymentGateway asaas,
                              ReceptionConversationGateway conversations, Clock clock) {
@@ -54,7 +56,7 @@ public class FiscalDataService implements PaymentReadinessGate {
 
         FiscalProfile candidate = FiscalProfile.create(UUID.randomUUID().toString(),
                 conversation.id(), conversation.contactId(), input.personType(), input.name(),
-                input.taxId(), input.email(), input.toAddress(), now);
+                input.taxId(), input.email(), input.phone(), input.toAddress(), now);
 
         FiscalProfile existing = profiles.findByConversationId(conversation.id()).orElse(null);
         if (existing != null) {
@@ -62,7 +64,8 @@ public class FiscalDataService implements PaymentReadinessGate {
                 throw new FiscalDataLockedException(
                         "fiscal data is already recorded for this order; a correction requires human review");
             }
-            return new FiscalDataResult(resolveCustomer(existing, now), true);
+            FiscalProfile current = withPhone(existing, candidate.phone(), now);
+            return new FiscalDataResult(resolveCustomer(current, now), true);
         }
 
         FiscalProfile saved;
@@ -75,7 +78,8 @@ public class FiscalDataService implements PaymentReadinessGate {
                 throw new FiscalDataLockedException(
                         "fiscal data is already recorded for this order; a correction requires human review");
             }
-            return new FiscalDataResult(resolveCustomer(concurrent, now), true);
+            FiscalProfile current = withPhone(concurrent, candidate.phone(), now);
+            return new FiscalDataResult(resolveCustomer(current, now), true);
         }
         return new FiscalDataResult(resolveCustomer(saved, now), false);
     }
@@ -83,6 +87,11 @@ public class FiscalDataService implements PaymentReadinessGate {
     /** Optional order boundary: fiscal data is only accepted after every current item accepts. */
     public void setContractingOrders(ContractingOrderGateway orders) {
         this.orders = orders;
+    }
+
+    /** Optional channel address lookup used as Asaas phone fallback for WhatsApp contacts. */
+    public void setChannelAddresses(ChannelAddressGateway addresses) {
+        this.addresses = addresses;
     }
 
     /** Optional boundary wired by the payment configuration when minors consent is enabled. */
@@ -120,14 +129,17 @@ public class FiscalDataService implements PaymentReadinessGate {
 
     /**
      * Provider id used by both single-unit and joint charges. A previously
-     * resolved customer is reused without another provider call.
+     * resolved customer is reused; when a phone is available it is reconciled
+     * with the provider first so existing customers can receive the checkout.
      */
     public String resolveAsaasCustomerId(ReceptionConversation conversation, Instant now) {
         return resolveCustomer(requireForConversation(conversation), now).asaasCustomerId();
     }
 
     private FiscalProfile resolveCustomer(FiscalProfile profile, Instant now) {
-        if (profile.asaasCustomerId() != null && !profile.asaasCustomerId().isBlank()) {
+        String phone = resolvePhone(profile);
+        boolean bound = profile.asaasCustomerId() != null && !profile.asaasCustomerId().isBlank();
+        if (bound && phone == null) {
             return profile;
         }
         if (profiles.pendingReview(profile.id())) {
@@ -139,16 +151,41 @@ public class FiscalDataService implements PaymentReadinessGate {
                 profile.taxId(), profile.email(), profile.personType().asaasValue(),
                 profile.address().postalCode(), profile.address().street(), profile.address().number(),
                 profile.address().complement(), profile.address().district(), profile.address().city(),
-                profile.address().state(), profile.address().country()));
+                profile.address().state(), profile.address().country(), phone));
         } catch (FiscalReviewRequiredException review) {
             profiles.flagReview(profile.id());
             throw review;
+        }
+        if (bound && customer.customerId().equals(profile.asaasCustomerId())) {
+            return profile;
         }
         FiscalProfile resolved = profile.withAsaasCustomer(customer.customerId(), now);
         if (!profiles.bindCustomer(resolved, false)) {
             throw new FiscalReviewRequiredException("customer changed, retry");
         }
         return resolved;
+    }
+
+    private FiscalProfile withPhone(FiscalProfile profile, String phone, Instant now) {
+        if (phone == null || phone.equals(profile.phone())) {
+            return profile;
+        }
+        if (!profiles.updatePhone(profile.id(), phone, now)) {
+            throw new FiscalDataLockedException("fiscal profile is no longer available to update");
+        }
+        return profile.withPhone(phone, now);
+    }
+
+    private String resolvePhone(FiscalProfile profile) {
+        if (profile.phone() != null && !profile.phone().isBlank()) {
+            return profile.phone();
+        }
+        if (addresses == null) {
+            return null;
+        }
+        return addresses.findAddress(profile.contactId())
+                .map(AsaasCustomerRequest::normalizeBrazilianPhone)
+                .orElse(null);
     }
 
     void requireTermsAccepted(ReceptionConversation conversation) {

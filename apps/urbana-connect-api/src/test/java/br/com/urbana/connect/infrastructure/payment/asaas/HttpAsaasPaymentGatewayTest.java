@@ -368,6 +368,208 @@ class HttpAsaasPaymentGatewayTest {
     }
 
     @Test
+    void createsANewAsaasCustomerWithTheProvidedPhone() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        HttpAsaasPaymentGateway gateway = new HttpAsaasPaymentGateway(builder,
+                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test");
+
+        server.expect(requestTo("https://api-sandbox.asaas.com/v3/customers"
+                        + "?cpfCnpj=52998224725&limit=100"))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("""
+                        {"object":"list","hasMore":false,"totalCount":0,"limit":100,"offset":0,
+                         "data":[]}
+                        """, MediaType.APPLICATION_JSON));
+        server.expect(requestTo("https://api-sandbox.asaas.com/v3/customers"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(jsonPath("$.phone").value("11999998888"))
+                .andExpect(jsonPath("$.mobilePhone").value("11999998888"))
+                .andRespond(withSuccess("""
+                        {"id":"cus_phone","name":"Ana Souza","cpfCnpj":"52998224725",
+                         "email":"ana@example.com","phone":"11999998888",
+                         "mobilePhone":"11999998888"}
+                        """, MediaType.APPLICATION_JSON));
+
+        AsaasCustomer customer = gateway.ensureCustomer(requestWithPhone("11999998888"));
+
+        assertThat(customer.customerId()).isEqualTo("cus_phone");
+        server.verify();
+    }
+
+    @Test
+    void completesThePhoneOfAnExistingAsaasCustomerBeforeCardCheckout() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        HttpAsaasPaymentGateway gateway = new HttpAsaasPaymentGateway(builder,
+                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test");
+
+        server.expect(requestTo("https://api-sandbox.asaas.com/v3/customers"
+                        + "?cpfCnpj=52998224725&limit=100"))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("""
+                        {"object":"list","hasMore":false,"totalCount":1,"limit":100,"offset":0,
+                         "data":[{"id":"cus_existing","name":"Ana Souza",
+                                  "cpfCnpj":"52998224725","email":"ana@example.com"}]}
+                        """, MediaType.APPLICATION_JSON));
+        server.expect(requestTo("https://api-sandbox.asaas.com/v3/customers/cus_existing"))
+                .andExpect(method(HttpMethod.PUT))
+                .andExpect(jsonPath("$.phone").value("11999998888"))
+                .andExpect(jsonPath("$.mobilePhone").value("11999998888"))
+                .andRespond(withSuccess("""
+                        {"id":"cus_existing","name":"Ana Souza","cpfCnpj":"52998224725",
+                         "email":"ana@example.com","phone":"11999998888",
+                         "mobilePhone":"11999998888"}
+                        """, MediaType.APPLICATION_JSON));
+
+        AsaasCustomer customer = gateway.ensureCustomer(requestWithPhone("11999998888"));
+
+        assertThat(customer.customerId()).isEqualTo("cus_existing");
+        server.verify();
+    }
+
+    @Test
+    void correctsAnExistingAsaasCustomerPhoneWhenItDiffers() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        HttpAsaasPaymentGateway gateway = new HttpAsaasPaymentGateway(builder,
+                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test");
+
+        server.expect(requestTo("https://api-sandbox.asaas.com/v3/customers"
+                        + "?cpfCnpj=52998224725&limit=100"))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("""
+                        {"object":"list","hasMore":false,"totalCount":1,"limit":100,"offset":0,
+                         "data":[{"id":"cus_existing","name":"Ana Souza",
+                                  "cpfCnpj":"52998224725","email":"ana@example.com",
+                                  "phone":"(21) 98888-7777","mobilePhone":"(21) 98888-7777"}]}
+                        """, MediaType.APPLICATION_JSON));
+        server.expect(requestTo("https://api-sandbox.asaas.com/v3/customers/cus_existing"))
+                .andExpect(method(HttpMethod.PUT))
+                .andExpect(jsonPath("$.phone").value("11999998888"))
+                .andExpect(jsonPath("$.mobilePhone").value("11999998888"))
+                .andRespond(withSuccess("""
+                        {"id":"cus_existing","name":"Ana Souza","cpfCnpj":"52998224725",
+                         "email":"ana@example.com","phone":"11999998888",
+                         "mobilePhone":"11999998888"}
+                        """, MediaType.APPLICATION_JSON));
+
+        assertThat(gateway.ensureCustomer(requestWithPhone("11999998888")).customerId())
+                .isEqualTo("cus_existing");
+        server.verify();
+    }
+
+    @Test
+    void keepsAnExistingAsaasCustomerPhoneWithoutUpdatingIt() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        HttpAsaasPaymentGateway gateway = new HttpAsaasPaymentGateway(builder,
+                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test");
+
+        server.expect(requestTo("https://api-sandbox.asaas.com/v3/customers"
+                        + "?cpfCnpj=52998224725&limit=100"))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("""
+                        {"object":"list","hasMore":false,"totalCount":1,"limit":100,"offset":0,
+                         "data":[{"id":"cus_existing","name":"Ana Souza",
+                                  "cpfCnpj":"52998224725","email":"ana@example.com",
+                                  "phone":"11999998888","mobilePhone":"11999998888"}]}
+                        """, MediaType.APPLICATION_JSON));
+
+        AsaasCustomer customer = gateway.ensureCustomer(requestWithPhone("11999998888"));
+
+        assertThat(customer.customerId()).isEqualTo("cus_existing");
+        server.verify();
+    }
+
+    @Test
+    void createsANewAsaasCustomerWithA10DigitPhoneWithoutMobilePhone() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        HttpAsaasPaymentGateway gateway = new HttpAsaasPaymentGateway(builder,
+                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test");
+
+        server.expect(requestTo("https://api-sandbox.asaas.com/v3/customers"
+                        + "?cpfCnpj=52998224725&limit=100"))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("""
+                        {"object":"list","hasMore":false,"totalCount":0,"limit":100,"offset":0,
+                         "data":[]}
+                        """, MediaType.APPLICATION_JSON));
+        server.expect(requestTo("https://api-sandbox.asaas.com/v3/customers"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(jsonPath("$.phone").value("1133334444"))
+                .andExpect(jsonPath("$.mobilePhone").doesNotExist())
+                .andRespond(withSuccess("""
+                        {"id":"cus_landline","name":"Ana Souza","cpfCnpj":"52998224725",
+                         "email":"ana@example.com","phone":"1133334444"}
+                        """, MediaType.APPLICATION_JSON));
+
+        assertThat(gateway.ensureCustomer(requestWithPhone("1133334444")).customerId())
+                .isEqualTo("cus_landline");
+        server.verify();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "",
+            "not-json",
+            "{\"errors\":[]}",
+            "{\"errors\":[{\"code\":\"invalid_phone\"}]}",
+            "{\"errors\":[{\"code\":\"\"},{\"code\":\"12345678901234567890123456789012345678901234567890123456789012345\"}]}"
+    })
+    void rejectsCardCheckoutWithoutLeakingProviderErrorBodies(String providerBody) {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        HttpAsaasPaymentGateway gateway = new HttpAsaasPaymentGateway(builder,
+                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test");
+        server.expect(requestTo("https://api-sandbox.asaas.com/v3/checkouts"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withStatus(HttpStatus.BAD_REQUEST)
+                        .contentType(MediaType.APPLICATION_JSON).body(providerBody));
+
+        assertThatThrownBy(() -> gateway.createCardCheckout(hostedCardRequest()))
+                .isInstanceOf(PaymentProviderUnavailableException.class)
+                .hasMessageNotContaining("invalid_phone")
+                .hasMessageNotContaining("not-json")
+                .hasMessageNotContaining("12345678901234567890");
+        server.verify();
+    }
+
+    @Test
+    void logsAndFailsSafelyWhenTheCustomerPhoneUpdateIsRejected() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        HttpAsaasPaymentGateway gateway = new HttpAsaasPaymentGateway(builder,
+                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test");
+        server.expect(requestTo("https://api-sandbox.asaas.com/v3/customers"
+                        + "?cpfCnpj=52998224725&limit=100"))
+                .andRespond(withSuccess("""
+                        {"object":"list","hasMore":false,"totalCount":1,"limit":100,"offset":0,
+                         "data":[{"id":"cus_existing","name":"Ana Souza",
+                                  "cpfCnpj":"52998224725","email":"ana@example.com"}]}
+                        """, MediaType.APPLICATION_JSON));
+        server.expect(requestTo("https://api-sandbox.asaas.com/v3/customers/cus_existing"))
+                .andExpect(method(HttpMethod.PUT))
+                .andRespond(withStatus(HttpStatus.BAD_REQUEST)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"errors\":[{\"code\":\"invalid_phone\"}]}"));
+
+        assertThatThrownBy(() -> gateway.ensureCustomer(requestWithPhone("11999998888")))
+                .isInstanceOf(PaymentProviderUnavailableException.class);
+        server.verify();
+    }
+
+    @Test
+    void failsSafelyWhenTheProviderCannotBeReached() {
+        HttpAsaasPaymentGateway gateway = new HttpAsaasPaymentGateway(RestClient.builder(),
+                "http://127.0.0.1:1", "sandbox-key", "urbana-connect-test");
+
+        assertThatThrownBy(() -> gateway.createCardCheckout(hostedCardRequest()))
+                .isInstanceOf(PaymentProviderUnavailableException.class);
+    }
+
+    @Test
     void refusesToGuessWhenMoreThanOneAsaasCustomerUsesTheSameTaxId() {
         RestClient.Builder builder = RestClient.builder();
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
@@ -429,10 +631,22 @@ class HttpAsaasPaymentGatewayTest {
         server.verify();
     }
 
+    private static HostedCardCheckoutRequest hostedCardRequest() {
+        return new HostedCardCheckoutRequest("cus_test", new BigDecimal("400.00"), "Decor Interiores",
+                "Decor Interiores - sala", "charge-1", "https://app.example/briefing",
+                "https://app.example/briefing", "https://app.example/briefing", 1440);
+    }
+
     private static AsaasCustomerRequest request() {
         return new AsaasCustomerRequest("Ana Souza", "52998224725", "ana@example.com", "FISICA",
                 "01310000", "Av. Paulista", "150", "Sala 201", "Bela Vista", "São Paulo", "SP",
                 "Brasil");
+    }
+
+    private static AsaasCustomerRequest requestWithPhone(String phone) {
+        return new AsaasCustomerRequest("Ana Souza", "52998224725", "ana@example.com", "FISICA",
+                "01310000", "Av. Paulista", "150", "Sala 201", "Bela Vista", "São Paulo", "SP",
+                "Brasil", phone);
     }
 
     @Test

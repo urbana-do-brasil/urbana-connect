@@ -28,6 +28,8 @@ import br.com.urbana.connect.domain.reception.model.ResumeStatus;
 import br.com.urbana.connect.domain.reception.model.TermsConsentAudit;
 import br.com.urbana.connect.domain.reception.model.TermsConsentStatus;
 import br.com.urbana.connect.domain.reception.model.TermsStatus;
+import br.com.urbana.connect.domain.reception.model.DomainToolInvocation;
+import br.com.urbana.connect.domain.reception.model.DomainToolInvocationStatus;
 import br.com.urbana.connect.domain.reception.model.DomainToolName;
 import br.com.urbana.connect.domain.reception.port.out.CustomerFactGateway;
 import br.com.urbana.connect.domain.reception.port.out.DomainToolInvocationGateway;
@@ -82,6 +84,8 @@ public final class ReceptionOrchestrator {
             "Para continuar com segurança, preciso aguardar a confirmação do pagamento pela arquiteta.";
     private static final String SAFE_PAYMENT_PREPARATION_MESSAGE =
             "Para continuar, escolha uma forma de pagamento: PIX ou cartão de crédito.";
+    private static final String SAFE_FISCAL_FORM_SENT_MESSAGE =
+            "Enviei o link e o código de confirmação dos dados fiscais em mensagens separadas acima. Preencha o formulário privado para continuarmos com o pagamento.";
     private static final String SAFE_PAYMENT_PROOF_MESSAGE =
             "O pagamento está preparado. No link da POC, que é uma simulação, considere 1 serviço para cada ambiente contratado. Depois do pagamento, envie o comprovante por aqui.";
     private static final String BRIEFING_LINK_REISSUED_REDACTED =
@@ -1335,7 +1339,7 @@ public final class ReceptionOrchestrator {
         } catch (IllegalArgumentException rejection) {
             LOGGER.warn("reception_output_rejected correlationId={} reason={}",
                     turn.correlationId(), rejection.getClass().getSimpleName());
-            output = safeOutputAfterRejection(canonical);
+            output = safeOutputAfterRejection(canonical, ledger);
         }
         ReceptionTurn currentTurn = turns.findById(turn.id()).orElse(null);
         if (currentTurn != null && (currentTurn.isTerminal()
@@ -1369,7 +1373,11 @@ public final class ReceptionOrchestrator {
         return new TurnReceipt(last.eventId(), turn.correlationId(), status, output, null);
     }
 
-    private AgentOutput safeOutputAfterRejection(ReceptionConversation conversation) {
+    private AgentOutput safeOutputAfterRejection(ReceptionConversation conversation,
+                                                 List<DomainToolInvocation> ledger) {
+        boolean fiscalFormSent = ledger != null && ledger.stream().anyMatch(invocation ->
+                invocation.toolName() == DomainToolName.COLLECT_FISCAL_DATA
+                        && invocation.status() == DomainToolInvocationStatus.SUCCEEDED);
         return switch (conversation.paymentStatus()) {
             case PROOF_RECEIVED -> new AgentOutput(SAFE_PAYMENT_CHECKPOINT_MESSAGE,
                     AgentNextAction.AWAIT_PAYMENT_APPROVAL);
@@ -1378,12 +1386,17 @@ public final class ReceptionOrchestrator {
             case AWAITING_PROVIDER -> new AgentOutput(SAFE_PAYMENT_PROVIDER_MESSAGE,
                     AgentNextAction.AWAIT_PAYMENT_CONFIRMATION);
             case NOT_STARTED, REJECTED -> new AgentOutput(
-                    conversation.paymentStatus() == PaymentStatus.NOT_STARTED
-                            ? SAFE_PAYMENT_PREPARATION_MESSAGE : SAFE_COMMERCIAL_RECOVERY_MESSAGE,
-                    AgentNextAction.AWAIT_CUSTOMER);
+                    safeRecoveryMessage(conversation, fiscalFormSent), AgentNextAction.AWAIT_CUSTOMER);
             case CONFIRMED -> new AgentOutput(SAFE_COMMERCIAL_RECOVERY_MESSAGE,
                     AgentNextAction.AWAIT_CUSTOMER);
         };
+    }
+
+    private static String safeRecoveryMessage(ReceptionConversation conversation, boolean fiscalFormSent) {
+        if (conversation.paymentStatus() != PaymentStatus.NOT_STARTED) {
+            return SAFE_COMMERCIAL_RECOVERY_MESSAGE;
+        }
+        return fiscalFormSent ? SAFE_FISCAL_FORM_SENT_MESSAGE : SAFE_PAYMENT_PREPARATION_MESSAGE;
     }
 
     private HermesSessionsGateway.HermesChatResult chatWithDelayTracking(

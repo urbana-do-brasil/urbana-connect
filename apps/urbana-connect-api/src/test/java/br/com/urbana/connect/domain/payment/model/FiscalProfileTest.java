@@ -27,6 +27,21 @@ class FiscalProfileTest {
     }
 
     @Test
+    void phoneIsMutableContactMetadataOutsideTheLockedFiscalContent() {
+        FiscalProfile profile = FiscalProfile.create("profile-1", "conversation-1", "contact-1",
+                FiscalPersonType.INDIVIDUAL, "Ana Souza", "52998224725", "ana@example.com",
+                address(), NOW);
+        FiscalProfile withPhone = profile.withPhone("(11) 99999-8888", NOW.plusSeconds(5));
+        FiscalProfile otherPhone = withPhone.withPhone("(21) 98888-7777", NOW.plusSeconds(10));
+
+        assertThat(profile.fiscalContentEquals(withPhone)).isTrue();
+        assertThat(otherPhone.fiscalContentEquals(profile)).isTrue();
+        assertThat(withPhone.phone()).isEqualTo("11999998888");
+        assertThat(otherPhone.phone()).isEqualTo("21988887777");
+        assertThat(withPhone.asaasCustomerId()).isNull();
+    }
+
+    @Test
     void acceptsALegalEntityWithMaskedCnpj() {
         FiscalProfile profile = FiscalProfile.create("profile-1", "conversation-1", "contact-1",
                 FiscalPersonType.LEGAL_ENTITY, "Urbana do Brasil Ltda", "11.222.333/0001-81",
@@ -37,6 +52,23 @@ class FiscalProfileTest {
         assertThat(profile.personType()).isEqualTo(FiscalPersonType.LEGAL_ENTITY);
         assertThat(profile.taxId()).isEqualTo("11222333000181");
         assertThat(profile.maskedTaxId()).isEqualTo("11.***.***/****-81");
+    }
+
+    @Test
+    void normalizesAnOptionalBrazilianPhoneAndRejectsInvalidNumbers() {
+        FiscalProfile profile = FiscalProfile.create("profile-1", "conversation-1", "contact-1",
+                FiscalPersonType.INDIVIDUAL, "Ana Souza", "52998224725", "ana@example.com",
+                "(11) 99999-8888", address(), NOW);
+
+        assertThat(profile.phone()).isEqualTo("11999998888");
+        assertThat(FiscalProfile.create("profile-2", "conversation-2", "contact-2",
+                FiscalPersonType.INDIVIDUAL, "Ana Souza", "52998224725", "ana@example.com",
+                "   ", address(), NOW).phone()).isNull();
+        assertThatThrownBy(() -> FiscalProfile.create("profile-3", "conversation-3", "contact-3",
+                FiscalPersonType.INDIVIDUAL, "Ana Souza", "52998224725", "ana@example.com",
+                "123", address(), NOW))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("phone");
     }
 
     @Test
