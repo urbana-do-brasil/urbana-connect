@@ -224,7 +224,7 @@ public class AsaasWebhookService {
         if (payment.checkoutSessionId() != null && !checkoutId.equals(payment.checkoutSessionId())) {
             return reviewAwaitingJointCharge(charge, "CHECKOUT_SESSION_MISMATCH", status, now);
         }
-        if (!charge.externalReference().equals(payment.externalReference())) {
+        if (!matchesCheckoutReference(charge.externalReference(), checkoutId, payment)) {
             return reviewAwaitingJointCharge(charge, "EXTERNAL_REFERENCE_MISMATCH", status, now);
         }
         return applyJointCapture(charge, payment.value(), status, now);
@@ -276,7 +276,7 @@ public class AsaasWebhookService {
     /**
      * A checkout-level PAID event is only a trigger. The linked payment must be
      * read back from Asaas and must be captured/received with the exact amount,
-     * internal reference and card billing type before the page is released.
+     * card billing type and matching checkout identity before the page is released.
      */
     private Result verifyUnitCheckout(PaymentCharge charge, String checkoutId, Instant now) {
         if (charge.status() == PaymentChargeStatus.PENDING_CREATION) {
@@ -305,7 +305,7 @@ public class AsaasWebhookService {
         if (payment.checkoutSessionId() != null && !checkoutId.equals(payment.checkoutSessionId())) {
             return reviewAwaitingUnitCharge(charge, "CHECKOUT_SESSION_MISMATCH", status, now);
         }
-        boolean sameReference = charge.externalReference().equals(payment.externalReference());
+        boolean sameReference = matchesCheckoutReference(charge.externalReference(), checkoutId, payment);
         boolean sameAmount = charge.matchesAcceptedAmount(payment.value());
         if (!sameReference || !sameAmount) {
             return reviewAwaitingUnitCharge(charge, !sameReference
@@ -316,6 +316,17 @@ public class AsaasWebhookService {
             return isTransientCardStatus(status) ? Result.RETRY_VERIFICATION : Result.NOT_APPROVED;
         }
         return applyUnitCapture(charge, status, now);
+    }
+
+    private static boolean matchesCheckoutReference(String expectedReference, String checkoutId,
+                                                    AsaasProviderPayment payment) {
+        String reference = payment.externalReference();
+        if (reference == null) {
+            // Hosted card payments can omit the reference carried by the checkout.
+            // Require the provider response to explicitly identify our stored checkout.
+            return checkoutId.equals(payment.checkoutSessionId());
+        }
+        return expectedReference.equals(reference);
     }
 
     private Result reviewAwaitingUnitCharge(PaymentCharge charge, String reason, String status, Instant now) {
