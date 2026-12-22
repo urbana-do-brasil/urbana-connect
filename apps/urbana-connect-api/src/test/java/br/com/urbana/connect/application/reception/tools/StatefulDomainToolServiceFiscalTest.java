@@ -202,6 +202,29 @@ class StatefulDomainToolServiceFiscalTest {
     }
 
     @Test
+    void anOpenOrderRequiresItsOwnTermsAndFiscalForm() {
+        Fixture fixture = new Fixture();
+        var orders = mock(OpenOrderService.class);
+        fixture.tools.setOpenOrderService(orders);
+        var item = mock(OpenOrderService.OrderView.Item.class);
+        when(orders.get(CONTACT_ID)).thenReturn(new OpenOrderService.OrderView(List.of(item),
+                new java.math.BigDecimal("400"), "Sala", false, 1, 2L, List.of(), false, "order-1"));
+
+        var terms = assertThrows(DomainToolInvocationUseCase.DomainRejectionException.class,
+                () -> fixture.tools.execute(DomainToolName.PREPARE_TERMS, CONTACT_ID,
+                        Map.of("serviceType", "DECOR_INTERIORES"), fixture.context()));
+        assertThat(terms.code()).isEqualTo("ORDER_TERMS_REQUIRED");
+        assertThat(terms.nextAction()).isEqualTo("PREPARE_ORDER_PAYMENT");
+
+        var fiscal = assertThrows(DomainToolInvocationUseCase.DomainRejectionException.class,
+                () -> fixture.tools.execute(DomainToolName.COLLECT_FISCAL_DATA, CONTACT_ID,
+                        Map.of("paymentMethod", "PIX"), fixture.context()));
+        assertThat(fiscal.code()).isEqualTo("FISCAL_DATA_TOO_EARLY");
+        assertThat(fiscal.nextAction()).isEqualTo("PREPARE_ORDER_PAYMENT");
+        verifyNoInteractions(fixture.fiscalForms, fixture.privateLinks);
+    }
+
+    @Test
     void acceptedOrderBindsTheExplicitMethodToThePrivateLink() {
         Fixture fixture = new Fixture();
         var orders = mock(OpenOrderService.class);

@@ -374,6 +374,47 @@ class AsaasWebhookServiceTest {
                 .isEqualTo(AsaasWebhookService.Result.RETRY_VERIFICATION);
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void releasesCapturedCardPaymentWithoutExternalReferenceWhenTheSessionMatches(boolean joint) {
+        PaymentChargeGateway charges = mock(PaymentChargeGateway.class);
+        JointChargeGateway jointCharges = mock(JointChargeGateway.class);
+        PaymentCharge unitCharge = cardCharge();
+        JointCharge jointCharge = jointCardCharge();
+        if (joint) {
+            when(jointCharges.findByProviderChargeId("checkout-1")).thenReturn(Optional.of(jointCharge));
+            when(jointCharges.markReleased(jointCharge.id(), "CONFIRMED", NOW)).thenReturn(true);
+        } else {
+            when(charges.findByProviderChargeId("checkout-1")).thenReturn(Optional.of(unitCharge));
+            when(charges.markReleased(unitCharge.id(), "CONFIRMED", NOW)).thenReturn(true);
+        }
+        AsaasPaymentGateway asaas = mock(AsaasPaymentGateway.class);
+        when(asaas.findCheckoutPayments("checkout-1")).thenReturn(List.of(
+                new AsaasProviderPayment("pay-1", "checkout-1", "CONFIRMED", "CREDIT_CARD",
+                        new BigDecimal("400.00"), null, false)));
+
+        assertThat(service(charges, firstDelivery(), jointCharges, asaas)
+                .process(checkoutEvent("CHECKOUT_PAID"), "payload-hash"))
+                .isEqualTo(AsaasWebhookService.Result.RELEASED);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void keepsCardPaymentsWithoutMatchingIdentityUnderReview(boolean sessionMatches) {
+        PaymentChargeGateway charges = mock(PaymentChargeGateway.class);
+        when(charges.findByProviderChargeId("checkout-1")).thenReturn(Optional.of(cardCharge()));
+        AsaasPaymentGateway asaas = mock(AsaasPaymentGateway.class);
+        when(asaas.findCheckoutPayments("checkout-1")).thenReturn(List.of(
+                new AsaasProviderPayment("pay-1", sessionMatches ? "checkout-1" : null,
+                        "CONFIRMED", "CREDIT_CARD", new BigDecimal("400.00"),
+                        sessionMatches ? "different-reference" : null, false)));
+
+        assertThat(service(charges, firstDelivery(), null, asaas)
+                .process(checkoutEvent("CHECKOUT_PAID"), "payload-hash"))
+                .isEqualTo(AsaasWebhookService.Result.REVIEW_REQUIRED);
+        verify(charges, never()).markReleased(anyString(), anyString(), any());
+    }
+
     @Test
     void aCheckoutPaymentWithADifferentAmountRequiresReview() {
         PaymentEventGateway events = firstDelivery();

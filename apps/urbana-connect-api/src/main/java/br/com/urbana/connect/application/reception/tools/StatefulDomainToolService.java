@@ -475,6 +475,10 @@ public final class StatefulDomainToolService implements DomainToolService {
 
     private Map<String, Object> prepareTerms(String contactId, Map<String, Object> args,
                                               ToolExecutionContext context) {
+        if (openOrders != null && !openOrders.get(contactId).items().isEmpty()) {
+            throw new OrderToolException("ORDER_TERMS_REQUIRED", "PREPARE_ORDER_PAYMENT", List.of(),
+                    "Os termos precisam ser apresentados pelo pedido em aberto, item a item.");
+        }
         Instant now = context.now();
         ReceptionConversation conversation = conversation(contactId);
         if (conversation.contractingUnitId() == null || conversation.environmentLabel() == null
@@ -515,7 +519,11 @@ public final class StatefulDomainToolService implements DomainToolService {
         }
         ReceptionConversation conversation = conversation(contactId);
         OpenOrderService.OrderView order = openOrders == null ? null : openOrders.get(contactId);
-        boolean checkout = order != null && !order.items().isEmpty() && order.allAccepted();
+        boolean checkout = order != null && !order.items().isEmpty();
+        if (checkout && !order.allAccepted()) {
+            throw new OrderToolException("FISCAL_DATA_TOO_EARLY", "PREPARE_ORDER_PAYMENT", List.of(),
+                    "Antes dos dados fiscais, preciso do seu aceite dos termos de cada item do pedido.");
+        }
         PaymentMethod paymentMethod = args.containsKey(PAYMENT_METHOD_FIELD)
                 ? PaymentMethod.from(stringArg(args, PAYMENT_METHOD_FIELD)) : null;
         if (checkout && paymentMethod == null) {
