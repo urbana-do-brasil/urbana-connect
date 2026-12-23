@@ -35,7 +35,7 @@ O corpo da requisição, quando presente, não é usado para autoria. O autor é
 - Repetir a tomada pela mesma pessoa conserva `operatorId` e `assumedAt` e responde `200` com `"duplicate": true`. Cliques duplicados concorrentes da mesma pessoa resultam em uma criação e uma repetição idempotente.
 - Outra pessoa autenticada, inclusive a CEO, pode consultar fila e histórico, mas recebe `409 ALREADY_ASSUMED` ao tentar assumir. A mesma regra vale para envio e devolução, que conferem `operatorId` da responsável nas tarefas seguintes.
 - Registro legado `ASSUMED` sem `operatorId` não é considerado espera nem posse da pessoa atual: a tomada recebe `409 ALREADY_ASSUMED` até a conciliação devolvê-lo a `WAITING`.
-- Saída explícita, sessão ausente, expirada ou revogada não removem o atendimento nem devolvem a conversa à Urba; a posse permanece com a responsável. Desativação de conta e liberação administrativa de conversa presa pertencem à C07 e não são alteradas aqui.
+- Saída explícita, sessão ausente, expirada ou revogada não removem o atendimento nem devolvem a conversa à Urba; a posse permanece com a responsável. Desativação de conta e liberação administrativa de conversa presa estão em [operator-conversation-release.md](operator-conversation-release.md).
 
 O recibo `200` contém `contactId`, `status` (`ASSUMED`), `assumedAt` e `duplicate`.
 

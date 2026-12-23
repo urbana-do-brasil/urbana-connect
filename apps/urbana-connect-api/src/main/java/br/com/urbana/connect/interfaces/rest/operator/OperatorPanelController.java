@@ -128,8 +128,8 @@ public class OperatorPanelController {
     private ResponseEntity<?> mapped(OperatorPanelException failure) {
         HttpStatus status = switch (failure.code()) {
             case NOT_FOUND -> HttpStatus.NOT_FOUND;
-            case NOT_HUMAN, ALREADY_ASSUMED, NOT_ASSUMED, RECIPIENT_UNAVAILABLE, WINDOW_CLOSED ->
-                    HttpStatus.CONFLICT;
+            case NOT_HUMAN, ALREADY_ASSUMED, NOT_ASSUMED, RECIPIENT_UNAVAILABLE, WINDOW_CLOSED,
+                    CONFLICT -> HttpStatus.CONFLICT;
             case SEND_FAILED -> HttpStatus.BAD_GATEWAY;
         };
         return ResponseEntity.status(status)

@@ -2,17 +2,22 @@ package br.com.urbana.connect.interfaces.rest.operator;
 
 import br.com.urbana.connect.application.operator.OperatorConversationOwnershipService;
 import br.com.urbana.connect.application.operator.OperatorConversationQueryService;
+import br.com.urbana.connect.application.operator.OperatorConversationReleaseService;
 import br.com.urbana.connect.application.operator.OperatorPanelException;
 import br.com.urbana.connect.application.operator.identity.OperatorIdentity;
+import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.annotation.CookieValue;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -37,15 +42,18 @@ public class OperatorConversationController {
     private final OperatorIdentity identity;
     private final OperatorConversationQueryService queries;
     private final OperatorConversationOwnershipService ownership;
+    private final OperatorConversationReleaseService releases;
     private final String trustedOrigin;
 
     public OperatorConversationController(OperatorIdentity identity,
                                           OperatorConversationQueryService queries,
                                           OperatorConversationOwnershipService ownership,
+                                          OperatorConversationReleaseService releases,
                                           @Value("${operator.identity.origin}") String trustedOrigin) {
         this.identity = identity;
         this.queries = queries;
         this.ownership = ownership;
+        this.releases = releases;
         this.trustedOrigin = trustedOrigin;
     }
 
@@ -89,6 +97,47 @@ public class OperatorConversationController {
                 return mapped(failure);
             }
         });
+    }
+
+    @PostMapping("/{contactId}/release")
+    ResponseEntity<?> release(
+            @PathVariable String contactId,
+            @RequestHeader(value = HttpHeaders.ORIGIN, required = false) String origin,
+            @CookieValue(value = OperatorSessionController.COOKIE, required = false) String token,
+            @RequestBody(required = false) JsonNode request) {
+        if (!trustedOrigin.equals(origin)) {
+            return error(HttpStatus.FORBIDDEN, "origin_not_allowed");
+        }
+        Optional<OperatorIdentity.Principal> principal = identity.current(token);
+        if (principal.isEmpty()) {
+            return error(HttpStatus.UNAUTHORIZED, "session_required");
+        }
+        OperatorIdentity.Principal actor = principal.get();
+        if (!"CEO".equals(actor.role())) {
+            identity.auditDenied("release_conversation", actor.id());
+            return error(HttpStatus.FORBIDDEN, "forbidden");
+        }
+        if (!validContactId(contactId)) {
+            return error(HttpStatus.BAD_REQUEST, "invalid_contact");
+        }
+        if (!OperatorRequests.hasOnlyFields(request, "reason")) {
+            return error(HttpStatus.BAD_REQUEST, "invalid_request");
+        }
+        String reason = OperatorRequests.text(request, "reason");
+        if (reason == null || reason.strip().isEmpty()
+                || reason.strip().length() > OperatorConversationReleaseService.MAX_REASON_LENGTH) {
+            return error(HttpStatus.BAD_REQUEST, "invalid_request");
+        }
+        try {
+            return ok(releases.releaseConversation(contactId, actor.id(), reason));
+        } catch (OperatorPanelException failure) {
+            return mapped(failure);
+        }
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    ResponseEntity<?> malformed() {
+        return error(HttpStatus.BAD_REQUEST, "invalid_request");
     }
 
     private ResponseEntity<?> withSession(String token,

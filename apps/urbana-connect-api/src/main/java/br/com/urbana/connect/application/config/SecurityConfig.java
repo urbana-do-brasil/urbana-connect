@@ -71,6 +71,7 @@ public class SecurityConfig {
                     auth.requestMatchers(HttpMethod.GET, "/api/operator/conversations",
                             "/api/operator/conversations/*").permitAll();
                     auth.requestMatchers(HttpMethod.POST, "/api/operator/conversations/*/assume").permitAll();
+                    auth.requestMatchers(HttpMethod.POST, "/api/operator/conversations/*/release").permitAll();
                     if (operatorLegacyReconciliationEnabled) {
                         auth.requestMatchers(HttpMethod.POST,
                                 "/api/operator/admin/legacy-attendance/reconcile").permitAll();
