@@ -1,8 +1,10 @@
 package br.com.urbana.connect.interfaces.rest.operator;
 
+import br.com.urbana.connect.application.operator.OperatorConversationOwnershipService;
 import br.com.urbana.connect.application.operator.OperatorConversationQueryService;
 import br.com.urbana.connect.application.operator.OperatorPanelException;
 import br.com.urbana.connect.application.operator.identity.OperatorIdentity;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -10,6 +12,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -32,11 +36,17 @@ public class OperatorConversationController {
     private static final Set<String> ALLOWED_ROLES = Set.of("CEO", "ATTENDANT");
     private final OperatorIdentity identity;
     private final OperatorConversationQueryService queries;
+    private final OperatorConversationOwnershipService ownership;
+    private final String trustedOrigin;
 
     public OperatorConversationController(OperatorIdentity identity,
-                                          OperatorConversationQueryService queries) {
+                                          OperatorConversationQueryService queries,
+                                          OperatorConversationOwnershipService ownership,
+                                          @Value("${operator.identity.origin}") String trustedOrigin) {
         this.identity = identity;
         this.queries = queries;
+        this.ownership = ownership;
+        this.trustedOrigin = trustedOrigin;
     }
 
     @GetMapping
@@ -55,6 +65,26 @@ public class OperatorConversationController {
             }
             try {
                 return ok(queries.history(contactId, principal));
+            } catch (OperatorPanelException failure) {
+                return mapped(failure);
+            }
+        });
+    }
+
+    @PostMapping("/{contactId}/assume")
+    ResponseEntity<?> assume(
+            @PathVariable String contactId,
+            @RequestHeader(value = HttpHeaders.ORIGIN, required = false) String origin,
+            @CookieValue(value = OperatorSessionController.COOKIE, required = false) String token) {
+        if (!trustedOrigin.equals(origin)) {
+            return error(HttpStatus.FORBIDDEN, "origin_not_allowed");
+        }
+        return withSession(token, principal -> {
+            if (!validContactId(contactId)) {
+                return error(HttpStatus.BAD_REQUEST, "invalid_contact");
+            }
+            try {
+                return ok(ownership.assume(contactId, principal));
             } catch (OperatorPanelException failure) {
                 return mapped(failure);
             }

@@ -21,6 +21,7 @@ public class SecurityConfig {
             @Value("${urbana.payments.poc-api.enabled:false}") boolean paymentsPocEnabled,
             @Value("${operator.panel.enabled:false}") boolean operatorPanelEnabled,
             @Value("${operator.identity.enabled:false}") boolean operatorIdentityEnabled,
+            @Value("${operator.legacy-reconciliation.enabled:false}") boolean operatorLegacyReconciliationEnabled,
             Environment environment) throws Exception {
         http
             .csrf(AbstractHttpConfigurer::disable)
@@ -68,6 +69,11 @@ public class SecurityConfig {
                     auth.requestMatchers(HttpMethod.DELETE, "/api/operator/session").permitAll();
                     auth.requestMatchers(HttpMethod.GET, "/api/operator/conversations",
                             "/api/operator/conversations/*").permitAll();
+                    auth.requestMatchers(HttpMethod.POST, "/api/operator/conversations/*/assume").permitAll();
+                    if (operatorLegacyReconciliationEnabled) {
+                        auth.requestMatchers(HttpMethod.POST,
+                                "/api/operator/admin/legacy-attendance/reconcile").permitAll();
+                    }
                 }
                 if (pocEnabled && operatorPanelEnabled && !operatorIdentityEnabled) {
                     // The legacy controller enforces its own required bearer

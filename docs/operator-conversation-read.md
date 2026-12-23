@@ -44,7 +44,7 @@ O responsável é derivado do campo opcional `operatorId` em `reception_human_at
 - nome ausente ou conta inexistente: `responsible.name` fica `null` e `responsible.maskedReference` usa `op_****` mais os quatro últimos caracteres do identificador interno, nunca o identificador completo;
 - registro antigo sem `operatorId`: permanece `ASSUMED`, sem autor, com `responsible: null`, sem falha de leitura.
 
-O campo `operatorId` foi acrescentado de forma aditiva ao domínio e ao documento de atendimento. A C03 apenas lê esse campo; a vinculação da tomada à pessoa da sessão pertence à C04.
+O campo `operatorId` foi acrescentado de forma aditiva ao domínio e ao documento de atendimento. A C03 apenas lê esse campo; a vinculação da tomada à pessoa da sessão, a conciliação de registros legados e o contrato correspondente estão em [operator-conversation-ownership.md](operator-conversation-ownership.md).
 
 ## Auditoria
 
