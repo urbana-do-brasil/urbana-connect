@@ -52,6 +52,8 @@ O conteúdo original, incluindo espaços nas extremidades, é preservado sem nor
 12. Janela do canal aberta no servidor para destinatário não sintético; encerrada recebe `409 WINDOW_CLOSED` sem chamar o canal.
 13. Reserva durável da operação inserida antes da chamada ao canal, conforme a seção seguinte.
 
+A verificação de posse, a checagem/reserva de idempotência, o despacho e o registro no histórico executam sob o bloqueio durável por conversa compartilhado com a liberação e a desativação da C07 (`OperatorConversationMutationGuard`/`OperatorConversationLock`). O bloqueio local por contato continua sendo a camada externa no processo; a ordem é sempre bloqueio local e depois bloqueio durável, enquanto liberação/desativação usam apenas o bloqueio durável, sem ciclo de espera.
+
 Todas as respostas, inclusive erros, usam `Cache-Control: no-store`. Erros de validação de entrada usam `{"error":"codigo"}`; erros de domínio usam `{"code":"CODIGO","message":"texto"}`.
 
 ### Respostas
@@ -85,6 +87,7 @@ Na repetição idêntica, `status`, `eventId`, `text` e `sentAt` recuperam o res
 | `409` | `WINDOW_CLOSED` | Janela de 24 horas do canal encerrada; canal não foi chamado |
 | `409` | `RECIPIENT_UNAVAILABLE` | Sem endereço de canal válido; canal não foi chamado |
 | `409` | `MESSAGE_PENDING` | Há operação pendente; conciliar antes de novo envio manual |
+| `409` | `CONVERSATION_BUSY` | Outra operação manteve o bloqueio durável da conversa ocupado até o limite de espera; nada foi reservado nem enviado |
 | `502` | `SEND_FAILED` | Canal recusou definitivamente antes do aceite; nada foi gravado no histórico |
 | `502` | `SEND_PENDING` | Resultado incerto após possível aceite ou falha de rede; operação pendente e sem reenvio |
 
@@ -107,6 +110,23 @@ Transições:
 - Operações `RESERVED`, `SENDING` ou `PENDING` são **abertas**: repetir a mesma chave consulta o histórico canônico e devolve `SENT` idempotente se a mensagem já existir; caso contrário devolve `502 SEND_PENDING` sem chamar o canal. Outra chave para a mesma conversa recebe `409 MESSAGE_PENDING`.
 
 O histórico canônico é a coleção `reception_messages`, com mensagem `OUTBOUND`, `senderType = HUMAN`, `type = TEXT` e texto original. A gravação usa `appendIfAbsent` com `eventId` único e nunca duplica em repetição idempotente. O modo humano, a versão e o contexto da conversa não são alterados pelo envio. Contatos sintéticos (`poc:`) continuam gerando zero chamadas ao provedor e são registrados apenas no histórico local.
+
+### Linearização com liberação e desativação
+
+O bloqueio durável por conversa (`operator_conversation_locks`, com concessão curta de 30 segundos, liberada em `finally` e recuperável após expirar) é o mesmo usado por `release`, pela desativação de atendente e pela proteção reutilizável `OperatorConversationMutationGuard`. A tentativa de envio:
+
+1. faz a checagem inicial de existência e modo `HUMAN` (para preservar `NOT_FOUND`/`NOT_HUMAN`);
+2. adquire o bloqueio local por contato e depois o bloqueio durável da conversa;
+3. relê a conversa e confirma, dentro do guard, que o atendimento continua `ASSUMED` com `operatorId` igual à pessoa da sessão;
+4. só então executa a checagem/reserva de idempotência, valida destinatário/janela, chama o canal e grava/confirma o histórico — tudo ainda dentro do mesmo bloqueio durável;
+5. a conciliação explícita (`/messages/reconcile`) usa o mesmo bloqueio e a mesma verificação de posse.
+
+Consequências observáveis:
+
+- se a resposta já está em curso com o bloqueio, a liberação/desativação aguarda a resposta terminar; a mensagem é registrada no histórico com o envio concluído e só depois o atendimento é liberado;
+- se a liberação/desativação vence primeiro e remove o atendimento, a tentativa de envio recebe `409 NOT_ASSUMED`, sem chamar o canal, sem criar reserva para a nova chave e sem registrar mensagem no histórico;
+- se o bloqueio durável permanecer ocupado além do limite de espera, o envio recebe `409 CONVERSATION_BUSY` sem efeitos colaterais;
+- operações idempotentes já concluídas continuam recuperáveis enquanto a posse permanecer ativa; depois da liberação, a mesma requisição é tratada pela checagem de posse (`NOT_ASSUMED`).
 
 ## Canal, falhas e conciliação
 
@@ -141,7 +161,7 @@ Cada operação registra log estruturado `event=operator_message` com:
 
 - `at` (horário do Connect), `action` (`send` ou `reconcile`), `operatorId` (identificador interno da sessão);
 - `conversationRef` (identificador interno da conversa ou `-`), `eventRef` (identificador interno determinístico do evento ou `-`);
-- `result` (`ok`, `duplicate`, `failed`, `pending`, `blocked_pending`, `idempotency_conflict`, `not_found`, `not_human`, `not_assumed`, `already_assumed`, `recipient_unavailable`, `window_closed`, `message_not_found`, `reconciled_sent`, `reconciled_failed`, `already_resolved` ou `error`).
+- `result` (`ok`, `duplicate`, `failed`, `pending`, `blocked_pending`, `idempotency_conflict`, `not_found`, `not_human`, `not_assumed`, `already_assumed`, `recipient_unavailable`, `window_closed`, `message_not_found`, `reconciled_sent`, `reconciled_failed`, `already_resolved`, `busy` ou `error`).
 
 Os eventos nunca copiam conteúdo/texto de mensagem, `contactId`, telefone/endereço, nome, e-mail, senha, hash, token, cookie, chave de idempotência ou mensagem de exceção do provedor.
 
@@ -149,7 +169,7 @@ Os eventos nunca copiam conteúdo/texto de mensagem, `contactId`, telefone/ender
 
 Com `OPERATOR_IDENTITY_ENABLED=true`, o controlador e o serviço legados de token compartilhado continuam desligados e o token `Authorization: Bearer` antigo recebe `401 session_required` também no envio. As novas rotas são liberadas no `SecurityConfig` somente dentro do bloco da identidade individual, onde o próprio controlador valida sessão, origem e perfil. Com a identidade desligada, o controlador e a configuração de mensagens não existem e o fluxo legado com `OPERATOR_PANEL_ENABLED=true`, `HERMES_POC_ENABLED=true` e token compartilhado permanece funcional.
 
-As rotas e regras das tarefas C01 a C04 (sessão individual, contas, consulta de fila/histórico, posse, isolamento do legado e conciliação de atendimentos legados) permanecem inalteradas. Documentos relacionados: [operator-identity.md](operator-identity.md), [operator-conversation-read.md](operator-conversation-read.md) e [operator-conversation-ownership.md](operator-conversation-ownership.md).
+As rotas e regras das tarefas C01 a C04 (sessão individual, contas, consulta de fila/histórico, posse, isolamento do legado e conciliação de atendimentos legados) permanecem inalteradas, assim como a liberação e a desativação da C07 descritas em [operator-conversation-release.md](operator-conversation-release.md). Documentos relacionados: [operator-identity.md](operator-identity.md), [operator-conversation-read.md](operator-conversation-read.md), [operator-conversation-ownership.md](operator-conversation-ownership.md) e [operator-conversation-release.md](operator-conversation-release.md).
 
 ## Validação reproduzível
 
@@ -178,7 +198,7 @@ Os 16 testes complementares do painel legado foram executados com o mesmo comand
 
 ### Cenários cobertos pelo novo teste
 
-`OperatorConversationMessagingIntegrationTest` (10 testes):
+`OperatorConversationMessagingIntegrationTest` (12 testes):
 
 1. texto vazio, só espaços (inclusive NBSP), 8.001 code points recusados; 8.000 code points aceitos; texto original com espaços preservado; chave ausente/em branco/129 code points recusadas; chave de 128 aceita; JSON inválido, campo desconhecido e corpo sem texto recusados; contagem exata de chamadas ao adaptador e histórico.
 2. origem obrigatória, sessão individual, cookie inválido, token compartilhado legado recusado, perfil inválido recusado, autor derivado da sessão ignorando cabeçalho forjado, CEO atendendo como responsável.
@@ -190,14 +210,17 @@ Os 16 testes complementares do painel legado foram executados com o mesmo comand
 8. falha incerta após possível aceite gera `PENDING`, bloqueia repetição com `SEND_PENDING` e novo envio com `MESSAGE_PENDING` sem chamar o canal; nova instância do serviço sobre o mesmo MongoDB (simulando reinício) mantém o bloqueio sem reenvio; conciliação `SENT` atualiza o histórico canônico e libera novo envio mantendo o total exato de chamadas.
 9. conciliação `FAILED` de operação pendente não grava histórico, permite novo envio manual e mantém a chave antiga sem reenvio.
 10. auditoria estruturada contém ator, referência interna de conversa, horário, ação e resultados, sem conteúdo, contato, endereço, e-mail, senha, hash, token, cookie ou chave de idempotência.
+11. corrida entre resposta em curso e liberação individual da CEO pelo bloqueio durável compartilhado: a liberação aguarda a resposta terminar, a resposta retorna `SENT`, o histórico registra a mensagem uma única vez e só então a conversa é liberada para `WAITING`; uma tentativa posterior recebe `NOT_ASSUMED` sem chamar o canal.
+12. liberação vencendo antes da resposta: o envio posterior recebe `NOT_ASSUMED`, sem chamada ao canal, sem reserva para a nova chave e sem registro no histórico, preservando o modo `HUMAN` e a versão da conversa.
 
 ### Resultado da execução
 
-Execução em 23/12/2026 com MongoDB de teste em contêiner e adaptador simulado, sem envio externo: **53 testes executados no comando principal, 53 aprovados, 0 falhas**, e **16 testes adicionais de regressão do painel legado, 16 aprovados, 0 falhas** (69 no total, todos aprovados).
+Execução em 23/12/2026, após a integração com a C07, com MongoDB de teste em contêiner e adaptador simulado, sem envio externo: **60 testes executados no comando principal, 60 aprovados, 0 falhas**, e **16 testes adicionais de regressão do painel legado, 16 aprovados, 0 falhas** (76 no total, todos aprovados). A suíte C07 relevante (`OperatorConversationReleaseIntegrationTest`, 5 testes) foi executada na mesma rodada e as corridas com liberação também são cobertas em `OperatorConversationMessagingIntegrationTest` (testes 11 e 12).
 
 | Classe | Testes aprovados | Cobertura principal |
 |---|---:|---|
-| `OperatorConversationMessagingIntegrationTest` | 10 | Envio, validação, idempotência, concorrência, janela/destinatário, falhas e conciliação, histórico e auditoria |
+| `OperatorConversationMessagingIntegrationTest` | 12 | Envio, validação, idempotência, concorrência, janela/destinatário, falhas e conciliação, histórico, auditoria e linearização com liberação |
+| `OperatorConversationReleaseIntegrationTest` | 5 | Regressão C07 de desativação, liberação individual e bloqueio compartilhado |
 | `OperatorConversationOwnershipIntegrationTest` | 9 | Regressão C04 de posse e conciliação legada |
 | `OperatorConversationReadIntegrationTest` | 5 | Regressão C03 de fila e histórico |
 | `OperatorAccountsIntegrationTest` | 12 | Regressão C02 de contas |

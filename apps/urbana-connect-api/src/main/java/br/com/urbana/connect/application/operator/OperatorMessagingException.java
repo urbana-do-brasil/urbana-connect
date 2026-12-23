@@ -14,7 +14,8 @@ public final class OperatorMessagingException extends RuntimeException {
         SEND_PENDING,
         MESSAGE_PENDING,
         MESSAGE_NOT_FOUND,
-        ALREADY_RESOLVED
+        ALREADY_RESOLVED,
+        CONVERSATION_BUSY
     }
 
     private final Code code;

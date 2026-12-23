@@ -1,13 +1,13 @@
 package br.com.urbana.connect.interfaces.rest.operator;
 
 import br.com.urbana.connect.application.operator.OperatorConversationMessagingService;
+import br.com.urbana.connect.application.operator.OperatorConversationMutationGuard;
 import br.com.urbana.connect.application.operator.OperatorMessagingException;
 import br.com.urbana.connect.application.operator.identity.OperatorIdentity;
 import br.com.urbana.connect.domain.conversation.port.out.ProviderMessageRejectedException;
 import br.com.urbana.connect.domain.conversation.port.out.WhatsAppMessageGateway;
 import br.com.urbana.connect.domain.operator.port.out.OperatorMessageOperationGateway;
 import br.com.urbana.connect.domain.reception.port.out.ChannelAddressGateway;
-import br.com.urbana.connect.domain.reception.port.out.HumanAttendanceGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionTranscriptGateway;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -110,9 +110,9 @@ class OperatorConversationMessagingIntegrationTest {
     @Autowired MutableClock clock;
     @Autowired ReceptionConversationGateway conversationsGateway;
     @Autowired ReceptionTranscriptGateway transcriptGateway;
-    @Autowired HumanAttendanceGateway attendanceGateway;
     @Autowired ChannelAddressGateway addressGateway;
     @Autowired OperatorMessageOperationGateway operationGateway;
+    @Autowired OperatorConversationMutationGuard mutationGuard;
 
     @BeforeEach
     void resetDatabase() {
@@ -120,8 +120,8 @@ class OperatorConversationMessagingIntegrationTest {
         clock.now = BASE;
         for (String collection : new String[]{"reception_conversations", "reception_messages",
                 "reception_human_attendance", "reception_channel_addresses",
-                "operator_message_operations", "operator_accounts", "operator_sessions",
-                "operator_login_limits"}) {
+                "operator_message_operations", "operator_conversation_locks", "operator_accounts",
+                "operator_sessions", "operator_login_limits"}) {
             mongoTemplate.remove(new Query(), collection);
         }
         identity.bootstrapCeo(CEO_EMAIL, "CEO de teste", PASSWORD);
@@ -614,8 +614,8 @@ class OperatorConversationMessagingIntegrationTest {
         assertThat(outboundMessages("conv-uncertain")).isEmpty();
 
         OperatorConversationMessagingService restarted = new OperatorConversationMessagingService(
-                conversationsGateway, transcriptGateway, attendanceGateway, addressGateway,
-                whatsAppMessageGateway, operationGateway, clock);
+                conversationsGateway, transcriptGateway, addressGateway,
+                whatsAppMessageGateway, operationGateway, mutationGuard, clock);
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> restarted.send("wa:uncertain",
                         "uncertain-1", original,
                         new OperatorIdentity.Principal(ATTENDANT_A_ID, "Atendente A",
@@ -747,6 +747,115 @@ class OperatorConversationMessagingIntegrationTest {
     }
 
     @Test
+    void responseInProgressIsLinearizedWithReleaseAndPreservesHistory() throws Exception {
+        saveConversation("conv-msg-release-race", "wa:release-race", "HUMAN", "dúvida técnica",
+                "DECOR_INTERIORES", 2, BASE.minusSeconds(60));
+        saveAttendance("conv-msg-release-race", ATTENDANT_A_ID, BASE.minusSeconds(60));
+        saveAddress("wa:release-race", ADDRESS);
+        saveInbound("inbound-release-race", "event-release-race", "conv-msg-release-race",
+                "wa:release-race", "Oi", BASE.minusSeconds(1800));
+        Cookie attendant = signIn(ATTENDANT_A_EMAIL, ATTENDANT_PASSWORD);
+        Cookie ceo = signIn(CEO_EMAIL, PASSWORD);
+        AtomicInteger calls = new AtomicInteger();
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch allowFinish = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            calls.incrementAndGet();
+            entered.countDown();
+            if (!allowFinish.await(10, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("adapter wait timed out");
+            }
+            return null;
+        }).when(whatsAppMessageGateway).sendTextMessage(anyString(), anyString());
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<MvcResult> response = pool.submit(() -> mvc.perform(
+                            post(CONVERSATIONS + "/wa:release-race/messages")
+                                    .header(HttpHeaders.ORIGIN, ORIGIN)
+                                    .header("Idempotency-Key", "release-race-key")
+                                    .cookie(attendant)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content(textBody("Mensagem durante liberação")))
+                    .andReturn());
+            assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
+            Future<MvcResult> release = pool.submit(() -> mvc.perform(
+                            post(CONVERSATIONS + "/wa:release-race/release")
+                                    .header(HttpHeaders.ORIGIN, ORIGIN)
+                                    .cookie(ceo)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content(reasonBody("Liberação durante resposta")))
+                    .andReturn());
+            Thread.sleep(250);
+            assertThat(release.isDone()).isFalse();
+            allowFinish.countDown();
+            MvcResult responseResult = response.get(15, TimeUnit.SECONDS);
+            assertThat(responseResult.getResponse().getStatus()).isEqualTo(200);
+            assertThat(responseResult.getResponse().getHeader(HttpHeaders.CACHE_CONTROL)).isEqualTo("no-store");
+            assertThat(body(responseResult))
+                    .contains("\"status\":\"SENT\"")
+                    .contains("\"duplicate\":false")
+                    .contains("Mensagem durante liberação");
+            MvcResult releaseResult = release.get(15, TimeUnit.SECONDS);
+            assertThat(releaseResult.getResponse().getStatus()).isEqualTo(200);
+            assertThat(body(releaseResult)).contains("\"status\":\"WAITING\"");
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(calls.get()).isEqualTo(1);
+        assertThat(outboundMessages("conv-msg-release-race")).hasSize(1);
+        assertThat(outboundMessages("conv-msg-release-race").getFirst().getString("text"))
+                .isEqualTo("Mensagem durante liberação");
+        assertThat(mongoTemplate.findById("conv-msg-release-race", Document.class,
+                "reception_human_attendance")).isNull();
+        assertThat(mongoTemplate.findById("conv-msg-release-race", Document.class,
+                "reception_conversations").getString("mode")).isEqualTo("HUMAN");
+        assertThat(mongoTemplate.findById("release-race-key", Document.class,
+                "operator_message_operations").getString("state")).isEqualTo("SENT");
+
+        send("wa:release-race", "after-release-race", "Outra mensagem", attendant)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("NOT_ASSUMED"));
+        assertThat(calls.get()).isEqualTo(1);
+        assertThat(outboundMessages("conv-msg-release-race")).hasSize(1);
+        assertThat(mongoTemplate.findById("after-release-race", Document.class,
+                "operator_message_operations")).isNull();
+    }
+
+    @Test
+    void releaseWinsBeforeResponseAndRejectsWithoutChannelCallOrHistory() throws Exception {
+        saveConversation("conv-msg-release-wins", "wa:release-wins", "HUMAN", "orçamento",
+                "DECOR_PINTURA", 2, BASE.minusSeconds(60));
+        saveAttendance("conv-msg-release-wins", ATTENDANT_A_ID, BASE.minusSeconds(60));
+        saveAddress("wa:release-wins", ADDRESS);
+        saveInbound("inbound-release-wins", "event-release-wins", "conv-msg-release-wins",
+                "wa:release-wins", "Oi", BASE.minusSeconds(1800));
+        Cookie attendant = signIn(ATTENDANT_A_EMAIL, ATTENDANT_PASSWORD);
+        Cookie ceo = signIn(CEO_EMAIL, PASSWORD);
+
+        mvc.perform(post(CONVERSATIONS + "/wa:release-wins/release")
+                        .header(HttpHeaders.ORIGIN, ORIGIN)
+                        .cookie(ceo)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(reasonBody("Conversa sem responsável ativo")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("WAITING"));
+
+        send("wa:release-wins", "after-release-wins", "Não deve ser enviada", attendant)
+                .andExpect(status().isConflict())
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                .andExpect(jsonPath("$.code").value("NOT_ASSUMED"));
+        verifyNoInteractions(whatsAppMessageGateway);
+        assertThat(outboundMessages("conv-msg-release-wins")).isEmpty();
+        assertThat(mongoTemplate.findById("after-release-wins", Document.class,
+                "operator_message_operations")).isNull();
+        assertThat(mongoTemplate.findById("conv-msg-release-wins", Document.class,
+                "reception_human_attendance")).isNull();
+        assertThat(mongoTemplate.findById("conv-msg-release-wins", Document.class,
+                "reception_conversations").getString("mode")).isEqualTo("HUMAN");
+    }
+
+    @Test
     void auditsMessagesWithoutCopyingContentContactOrSecrets(CapturedOutput output) throws Exception {
         saveConversation("conv-audit-id-001", "wa:audit-contact", "HUMAN", "dúvida técnica",
                 "DECOR_INTERIORES", 2, BASE.minusSeconds(60));
@@ -834,6 +943,10 @@ class OperatorConversationMessagingIntegrationTest {
 
     private static String reconcileBody(String key, String outcome) throws Exception {
         return JSON.writeValueAsString(Map.of("idempotencyKey", key, "outcome", outcome));
+    }
+
+    private static String reasonBody(String reason) throws Exception {
+        return JSON.writeValueAsString(Map.of("reason", reason));
     }
 
     private static String body(MvcResult result) {

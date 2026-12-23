@@ -6,7 +6,6 @@ import br.com.urbana.connect.domain.conversation.port.out.WhatsAppMessageGateway
 import br.com.urbana.connect.domain.operator.model.OperatorMessageOperation;
 import br.com.urbana.connect.domain.operator.model.OperatorMessageOperationState;
 import br.com.urbana.connect.domain.operator.port.out.OperatorMessageOperationGateway;
-import br.com.urbana.connect.domain.reception.model.HumanAttendance;
 import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
 import br.com.urbana.connect.domain.reception.model.ReceptionEventIds;
 import br.com.urbana.connect.domain.reception.model.ReceptionMessage;
@@ -60,13 +59,34 @@ public final class OperatorConversationMessagingService {
 
     private final ReceptionConversationGateway conversations;
     private final ReceptionTranscriptGateway transcript;
-    private final HumanAttendanceGateway attendance;
     private final ChannelAddressGateway addresses;
     private final WhatsAppMessageGateway whatsapp;
     private final OperatorMessageOperationGateway operations;
+    private final OperatorConversationMutationGuard mutationGuard;
     private final Clock clock;
     private final ConcurrentHashMap<String, LockEntry> contactLocks = new ConcurrentHashMap<>();
 
+    public OperatorConversationMessagingService(ReceptionConversationGateway conversations,
+                                                 ReceptionTranscriptGateway transcript,
+                                                 ChannelAddressGateway addresses,
+                                                 WhatsAppMessageGateway whatsapp,
+                                                 OperatorMessageOperationGateway operations,
+                                                 OperatorConversationMutationGuard mutationGuard,
+                                                 Clock clock) {
+        this.conversations = Objects.requireNonNull(conversations, "conversations");
+        this.transcript = Objects.requireNonNull(transcript, "transcript");
+        this.addresses = Objects.requireNonNull(addresses, "addresses");
+        this.whatsapp = Objects.requireNonNull(whatsapp, "whatsapp");
+        this.operations = Objects.requireNonNull(operations, "operations");
+        this.mutationGuard = Objects.requireNonNull(mutationGuard, "mutationGuard");
+        this.clock = clock == null ? Clock.systemUTC() : clock;
+    }
+
+    /**
+     * Compatibility constructor for isolated tests that do not wire the
+     * shared durable conversation lock. Production wiring always uses the
+     * {@link OperatorConversationMutationGuard} constructor.
+     */
     public OperatorConversationMessagingService(ReceptionConversationGateway conversations,
                                                  ReceptionTranscriptGateway transcript,
                                                  HumanAttendanceGateway attendance,
@@ -74,13 +94,10 @@ public final class OperatorConversationMessagingService {
                                                  WhatsAppMessageGateway whatsapp,
                                                  OperatorMessageOperationGateway operations,
                                                  Clock clock) {
-        this.conversations = Objects.requireNonNull(conversations, "conversations");
-        this.transcript = Objects.requireNonNull(transcript, "transcript");
-        this.attendance = Objects.requireNonNull(attendance, "attendance");
-        this.addresses = Objects.requireNonNull(addresses, "addresses");
-        this.whatsapp = Objects.requireNonNull(whatsapp, "whatsapp");
-        this.operations = Objects.requireNonNull(operations, "operations");
-        this.clock = clock == null ? Clock.systemUTC() : clock;
+        this(conversations, transcript, addresses, whatsapp, operations,
+                new OperatorConversationMutationGuard(new PassThroughConversationLock(),
+                        Objects.requireNonNull(attendance, "attendance")),
+                clock);
     }
 
     /**
@@ -146,12 +163,16 @@ public final class OperatorConversationMessagingService {
         if (!isValidUsefulText(text)) {
             throw new IllegalArgumentException("text is invalid");
         }
-        return serialized(contactId, () -> sendLocked(contactId, key, text, actor));
+        return serialized(contactId, () -> {
+            ReceptionConversation conversation = requireHumanConversation(contactId, actor, "send");
+            return withActiveOwnership(conversation.id(), actor, "send", () ->
+                    sendLocked(contactId, key, text, actor));
+        });
     }
 
     private SendReceipt sendLocked(String contactId, String key, String text,
                                    OperatorIdentity.Principal actor) {
-        ReceptionConversation conversation = requireOwnedHuman(contactId, actor, "send");
+        ReceptionConversation conversation = requireHumanConversation(contactId, actor, "send");
         String eventId = ReceptionEventIds.outbound("operator-message:" + key, conversation.id());
 
         Optional<OperatorMessageOperation> existing = operations.findByIdempotencyKey(key);
@@ -332,12 +353,16 @@ public final class OperatorConversationMessagingService {
         if (key == null) {
             throw new IllegalArgumentException("idempotencyKey is invalid");
         }
-        return serialized(contactId, () -> reconcileLocked(contactId, key, outcome, actor));
+        return serialized(contactId, () -> {
+            ReceptionConversation conversation = requireHumanConversation(contactId, actor, "reconcile");
+            return withActiveOwnership(conversation.id(), actor, "reconcile", () ->
+                    reconcileLocked(contactId, key, outcome, actor));
+        });
     }
 
     private SendReceipt reconcileLocked(String contactId, String key, ReconciliationOutcome outcome,
                                         OperatorIdentity.Principal actor) {
-        ReceptionConversation conversation = requireOwnedHuman(contactId, actor, "reconcile");
+        ReceptionConversation conversation = requireHumanConversation(contactId, actor, "reconcile");
         Optional<OperatorMessageOperation> found = operations.findByIdempotencyKey(key);
         if (found.isEmpty()) {
             audit(actor.id(), "reconcile", conversation.id(), "-", "message_not_found");
@@ -445,9 +470,9 @@ public final class OperatorConversationMessagingService {
         return transcript.findByEventId(operation.eventId()).orElse(candidate);
     }
 
-    private ReceptionConversation requireOwnedHuman(String contactId,
-                                                    OperatorIdentity.Principal actor,
-                                                    String action) {
+    private ReceptionConversation requireHumanConversation(String contactId,
+                                                            OperatorIdentity.Principal actor,
+                                                            String action) {
         Optional<ReceptionConversation> found;
         try {
             found = conversations.findByContactId(contactId);
@@ -466,25 +491,32 @@ public final class OperatorConversationMessagingService {
             throw new OperatorMessagingException(OperatorMessagingException.Code.NOT_HUMAN,
                     "A conversa não está em atendimento humano.");
         }
-        Optional<HumanAttendance> current;
-        try {
-            current = attendance.findByConversationId(conversation.id());
-        } catch (RuntimeException failure) {
-            audit(actor.id(), action, conversation.id(), "-", "error");
-            throw failure;
-        }
-        if (current.isEmpty()) {
-            audit(actor.id(), action, conversation.id(), "-", "not_assumed");
-            throw new OperatorMessagingException(OperatorMessagingException.Code.NOT_ASSUMED,
-                    "Assuma a conversa antes de responder.");
-        }
-        String responsibleId = current.orElseThrow().operatorId();
-        if (responsibleId == null || !responsibleId.equals(actor.id())) {
-            audit(actor.id(), action, conversation.id(), "-", "already_assumed");
-            throw new OperatorMessagingException(OperatorMessagingException.Code.ALREADY_ASSUMED,
-                    "A conversa está em atendimento por outra pessoa.");
-        }
         return conversation;
+    }
+
+    private <T> T withActiveOwnership(String conversationId,
+                                      OperatorIdentity.Principal actor,
+                                      String action,
+                                      Supplier<T> operation) {
+        try {
+            return mutationGuard.withActiveOwnership(conversationId, actor.id(), operation);
+        } catch (OperatorPanelException failure) {
+            if (failure.code() == OperatorPanelException.Code.NOT_ASSUMED) {
+                audit(actor.id(), action, conversationId, "-", "not_assumed");
+                throw new OperatorMessagingException(OperatorMessagingException.Code.NOT_ASSUMED,
+                        "Assuma a conversa antes de responder.");
+            }
+            if (failure.code() == OperatorPanelException.Code.ALREADY_ASSUMED) {
+                audit(actor.id(), action, conversationId, "-", "already_assumed");
+                throw new OperatorMessagingException(OperatorMessagingException.Code.ALREADY_ASSUMED,
+                        "A conversa está em atendimento por outra pessoa.");
+            }
+            throw failure;
+        } catch (OperatorConversationLock.BusyException busy) {
+            audit(actor.id(), action, conversationId, "-", "busy");
+            throw new OperatorMessagingException(OperatorMessagingException.Code.CONVERSATION_BUSY,
+                    "A conversa está sendo alterada por outra operação. Tente novamente.");
+        }
     }
 
     private Recipient resolveRecipient(String contactId) {
@@ -589,6 +621,13 @@ public final class OperatorConversationMessagingService {
                               String message, String text, Instant sentAt) { }
 
     private record Recipient(String address, boolean synthetic) { }
+
+    private static final class PassThroughConversationLock implements OperatorConversationLock {
+        @Override
+        public <T> T withLock(String conversationId, Supplier<T> action) {
+            return action.get();
+        }
+    }
 
     private static final class LockEntry {
         private final ReentrantLock lock = new ReentrantLock();
