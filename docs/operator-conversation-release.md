@@ -114,3 +114,5 @@ Resultado desta entrega em 23/12/2026: **48 testes executados, 48 aprovados, 0 f
 | `MongoHumanAttendanceGatewayTest` | 1 | Regressão do mapeamento de atendimento |
 
 Os cenários usam apenas identificadores, e-mails, motivos e mensagens sintéticas de teste; nenhum dado pessoal ou credencial real é anexado.
+
+A devolução normal da conversa responsável para a Urba, distinta da liberação administrativa, está em [operator-conversation-return.md](operator-conversation-return.md).

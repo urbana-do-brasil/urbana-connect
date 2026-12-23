@@ -70,7 +70,8 @@ public class SecurityConfig {
                     auth.requestMatchers(HttpMethod.DELETE, "/api/operator/session").permitAll();
                     auth.requestMatchers(HttpMethod.GET, "/api/operator/conversations",
                             "/api/operator/conversations/*").permitAll();
-                    auth.requestMatchers(HttpMethod.POST, "/api/operator/conversations/*/assume").permitAll();
+                    auth.requestMatchers(HttpMethod.POST, "/api/operator/conversations/*/assume",
+                            "/api/operator/conversations/*/ownership/urba").permitAll();
                     auth.requestMatchers(HttpMethod.POST, "/api/operator/conversations/*/release").permitAll();
                     auth.requestMatchers(HttpMethod.POST, "/api/operator/conversations/*/messages",
                             "/api/operator/conversations/*/messages/reconcile").permitAll();

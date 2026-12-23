@@ -1,5 +1,6 @@
 package br.com.urbana.connect.infrastructure.persistence.mongodb.reception;
 
+import br.com.urbana.connect.domain.reception.model.ConversationVersionConflictException;
 import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
 import br.com.urbana.connect.domain.reception.model.ReceptionMode;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
@@ -80,7 +81,7 @@ public class MongoReceptionConversationGateway implements ReceptionConversationG
         ReceptionConversationDocument updated = template.findAndModify(query, update,
                 FindAndModifyOptions.options().returnNew(true), ReceptionConversationDocument.class);
         if (updated == null) {
-            throw new IllegalStateException("reception conversation changed concurrently");
+            throw new ConversationVersionConflictException();
         }
         return toDomain(updated);
     }

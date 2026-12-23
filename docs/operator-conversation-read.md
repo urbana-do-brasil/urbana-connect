@@ -95,3 +95,7 @@ Resultado desta entrega em 23/12/2026: 37 testes executados, 37 aprovados, 0 fal
 | `OperatorPanelContextIntegrationTest` | 1 | Regressão do contexto legado com MongoDB de teste |
 
 Os cenários usam apenas identificadores, e-mails e mensagens sintéticas de teste; nenhum dado pessoal ou credencial real é anexado.
+
+## Devolução à Urba
+
+A devolução autenticada da conversa responsável para a Urba está em [operator-conversation-return.md](operator-conversation-return.md).
