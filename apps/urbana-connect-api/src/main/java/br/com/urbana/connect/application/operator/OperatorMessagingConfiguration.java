@@ -3,7 +3,6 @@ package br.com.urbana.connect.application.operator;
 import br.com.urbana.connect.domain.conversation.port.out.WhatsAppMessageGateway;
 import br.com.urbana.connect.domain.operator.port.out.OperatorMessageOperationGateway;
 import br.com.urbana.connect.domain.reception.port.out.ChannelAddressGateway;
-import br.com.urbana.connect.domain.reception.port.out.HumanAttendanceGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionTranscriptGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.operator.MongoOperatorMessageOperationGateway;
@@ -34,12 +33,12 @@ public class OperatorMessagingConfiguration {
     public OperatorConversationMessagingService operatorConversationMessagingService(
             ReceptionConversationGateway conversations,
             ReceptionTranscriptGateway transcript,
-            HumanAttendanceGateway attendance,
             ChannelAddressGateway addresses,
             WhatsAppMessageGateway whatsapp,
             OperatorMessageOperationGateway operations,
+            OperatorConversationMutationGuard mutationGuard,
             ObjectProvider<Clock> clocks) {
-        return new OperatorConversationMessagingService(conversations, transcript, attendance,
-                addresses, whatsapp, operations, clocks.getIfAvailable(Clock::systemUTC));
+        return new OperatorConversationMessagingService(conversations, transcript, addresses,
+                whatsapp, operations, mutationGuard, clocks.getIfAvailable(Clock::systemUTC));
     }
 }
