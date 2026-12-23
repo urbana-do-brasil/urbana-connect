@@ -20,6 +20,7 @@ public class SecurityConfig {
             @Value("${hermes.poc.enabled:false}") boolean pocEnabled,
             @Value("${urbana.payments.poc-api.enabled:false}") boolean paymentsPocEnabled,
             @Value("${operator.panel.enabled:false}") boolean operatorPanelEnabled,
+            @Value("${operator.identity.enabled:false}") boolean operatorIdentityEnabled,
             Environment environment) throws Exception {
         http
             .csrf(AbstractHttpConfigurer::disable)
@@ -58,6 +59,13 @@ public class SecurityConfig {
                 }
                 if (paymentsPocEnabled) {
                     auth.requestMatchers("/api/poc/payments/**").permitAll();
+                }
+                if (operatorIdentityEnabled) {
+                    // These endpoints enforce their own origin and session checks.
+                    auth.requestMatchers(HttpMethod.POST, "/api/operator/session", "/api/operator/session/activity")
+                            .permitAll();
+                    auth.requestMatchers(HttpMethod.GET, "/api/operator/session").permitAll();
+                    auth.requestMatchers(HttpMethod.DELETE, "/api/operator/session").permitAll();
                 }
                 if (pocEnabled && operatorPanelEnabled) {
                     // The controller enforces its own required bearer token;

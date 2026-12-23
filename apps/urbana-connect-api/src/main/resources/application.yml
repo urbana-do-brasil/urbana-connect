@@ -241,7 +241,7 @@ urbana:
 
 # Authorized architect panel. Disabled by default; enabling it also requires
 # hermes.poc.enabled=true and a non-blank bearer token supplied by the runtime.
-# Production operator identity (SSO/session) remains an open provisioning item.
+# Operator identity sessions are also default-off until explicitly enabled.
 operator:
   panel:
     enabled: ${OPERATOR_PANEL_ENABLED:false}
@@ -250,3 +250,11 @@ operator:
     notifications:
       enabled: ${OPERATOR_PANEL_NOTIFICATIONS_ENABLED:false}
       recipient: ${OPERATOR_PANEL_NOTIFICATIONS_RECIPIENT:}
+  identity:
+    enabled: ${OPERATOR_IDENTITY_ENABLED:false}
+    origin: ${OPERATOR_IDENTITY_ORIGIN:}
+    bootstrap:
+      enabled: ${OPERATOR_IDENTITY_BOOTSTRAP_ENABLED:false}
+      email: ${OPERATOR_IDENTITY_BOOTSTRAP_EMAIL:}
+      name: ${OPERATOR_IDENTITY_BOOTSTRAP_NAME:}
+      password-file: ${OPERATOR_IDENTITY_BOOTSTRAP_PASSWORD_FILE:}
