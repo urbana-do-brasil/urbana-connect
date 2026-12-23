@@ -74,6 +74,20 @@ public final class MongoHumanAttendanceGateway implements HumanAttendanceGateway
         return template.remove(query, COLLECTION).getDeletedCount() > 0;
     }
 
+    @Override
+    public boolean deleteIfOwnedBy(String conversationId, String operatorId) {
+        if (template == null) {
+            return HumanAttendanceGateway.super.deleteIfOwnedBy(conversationId, operatorId);
+        }
+        if (operatorId == null || operatorId.isBlank()) {
+            return false;
+        }
+        Query query = Query.query(new Criteria().andOperator(
+                Criteria.where("_id").is(conversationId),
+                Criteria.where("operatorId").is(operatorId)));
+        return template.remove(query, COLLECTION).getDeletedCount() > 0;
+    }
+
     private static Criteria unattributed() {
         return new Criteria().orOperator(
                 Criteria.where("operatorId").exists(false),

@@ -128,3 +128,5 @@ Cenários cobertos na nova suíte: criação com e-mail normalizado e código ex
 ## Consulta autenticada
 
 As rotas de fila e histórico autenticadas pela sessão individual, o tratamento de responsável e registros antigos e a validação correspondente estão em [operator-conversation-read.md](operator-conversation-read.md).
+
+A devolução da conversa para a Urba, com confirmação de posse, idempotência e auditoria, está em [operator-conversation-return.md](operator-conversation-return.md).

@@ -4,7 +4,7 @@ import br.com.urbana.connect.domain.reception.port.out.HermesResumeGateway;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -16,7 +16,7 @@ import java.util.Map;
 
 /** HTTP adapter for the versioned PEE-103 internal resume endpoints. */
 @Component
-@ConditionalOnProperty(name = "hermes.poc.enabled", havingValue = "true")
+@ConditionalOnExpression("${hermes.poc.enabled:false} || ${operator.identity.enabled:false}")
 public final class HttpHermesResumeGateway implements HermesResumeGateway {
     private final RestClient client;
     private final String baseUrl;

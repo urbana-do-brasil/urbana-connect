@@ -45,4 +45,21 @@ public interface HumanAttendanceGateway {
         deleteByConversationId(conversationId);
         return true;
     }
+
+    /**
+     * Removes the attendance only while the conversation is still owned by the
+     * given operator. Used when Urba ownership is confirmed, so a newer
+     * handoff or another owner is never released by accident.
+     */
+    default boolean deleteIfOwnedBy(String conversationId, String operatorId) {
+        if (operatorId == null || operatorId.isBlank()) {
+            return false;
+        }
+        Optional<HumanAttendance> existing = findByConversationId(conversationId);
+        if (existing.isEmpty() || !operatorId.equals(existing.get().operatorId())) {
+            return false;
+        }
+        deleteByConversationId(conversationId);
+        return true;
+    }
 }
