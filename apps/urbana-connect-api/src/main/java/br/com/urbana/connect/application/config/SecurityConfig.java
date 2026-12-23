@@ -62,12 +62,14 @@ public class SecurityConfig {
                 }
                 if (operatorIdentityEnabled) {
                     // These endpoints enforce their own origin and session checks.
-                    auth.requestMatchers(HttpMethod.POST, "/api/operator/session", "/api/operator/session/activity")
+                    auth.requestMatchers(HttpMethod.POST, "/api/operator/session", "/api/operator/session/activity",
+                                    "/api/operator/session/first-access", "/api/operator/session/password")
                             .permitAll();
                     auth.requestMatchers(HttpMethod.GET, "/api/operator/session").permitAll();
                     auth.requestMatchers(HttpMethod.DELETE, "/api/operator/session").permitAll();
                     auth.requestMatchers(HttpMethod.GET, "/api/operator/conversations",
                             "/api/operator/conversations/*").permitAll();
+                    auth.requestMatchers("/api/operator/accounts", "/api/operator/accounts/**").permitAll();
                 }
                 if (pocEnabled && operatorPanelEnabled && !operatorIdentityEnabled) {
                     // The legacy controller enforces its own required bearer
