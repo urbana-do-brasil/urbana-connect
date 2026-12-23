@@ -12,6 +12,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.data.mongodb.core.MongoTemplate;
 
 import java.time.Clock;
 
@@ -25,8 +26,9 @@ import java.time.Clock;
 public class OperatorReadConfiguration {
 
     @Bean
-    public HumanAttendanceGateway humanAttendanceGateway(SpringDataHumanAttendanceRepository repository) {
-        return new MongoHumanAttendanceGateway(repository);
+    public HumanAttendanceGateway humanAttendanceGateway(SpringDataHumanAttendanceRepository repository,
+                                                         MongoTemplate template) {
+        return new MongoHumanAttendanceGateway(repository, template);
     }
 
     @Bean
@@ -43,6 +45,24 @@ public class OperatorReadConfiguration {
             OperatorIdentity identity,
             ObjectProvider<Clock> clocks) {
         return new OperatorConversationQueryService(conversations, transcript, attendance, identity,
+                clocks.getIfAvailable(Clock::systemUTC));
+    }
+
+    @Bean
+    public OperatorConversationOwnershipService operatorConversationOwnershipService(
+            ReceptionConversationGateway conversations,
+            HumanAttendanceGateway attendance,
+            ObjectProvider<Clock> clocks) {
+        return new OperatorConversationOwnershipService(conversations, attendance,
+                clocks.getIfAvailable(Clock::systemUTC));
+    }
+
+    @Bean
+    public OperatorLegacyAttendanceReconciliation operatorLegacyAttendanceReconciliation(
+            ReceptionConversationGateway conversations,
+            HumanAttendanceGateway attendance,
+            ObjectProvider<Clock> clocks) {
+        return new OperatorLegacyAttendanceReconciliation(conversations, attendance,
                 clocks.getIfAvailable(Clock::systemUTC));
     }
 }

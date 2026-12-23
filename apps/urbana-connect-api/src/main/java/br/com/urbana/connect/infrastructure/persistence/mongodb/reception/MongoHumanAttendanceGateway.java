@@ -2,14 +2,27 @@ package br.com.urbana.connect.infrastructure.persistence.mongodb.reception;
 
 import br.com.urbana.connect.domain.reception.model.HumanAttendance;
 import br.com.urbana.connect.domain.reception.port.out.HumanAttendanceGateway;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
 
+import java.util.List;
 import java.util.Optional;
 
 public final class MongoHumanAttendanceGateway implements HumanAttendanceGateway {
+    private static final String COLLECTION = "reception_human_attendance";
     private final SpringDataHumanAttendanceRepository repository;
+    private final MongoTemplate template;
 
     public MongoHumanAttendanceGateway(SpringDataHumanAttendanceRepository repository) {
+        this(repository, null);
+    }
+
+    public MongoHumanAttendanceGateway(SpringDataHumanAttendanceRepository repository,
+                                       MongoTemplate template) {
         this.repository = repository;
+        this.template = template;
     }
 
     @Override
@@ -25,6 +38,47 @@ public final class MongoHumanAttendanceGateway implements HumanAttendanceGateway
     @Override
     public void deleteByConversationId(String conversationId) {
         repository.deleteById(conversationId);
+    }
+
+    @Override
+    public boolean claim(HumanAttendance attendance) {
+        if (template == null) {
+            return HumanAttendanceGateway.super.claim(attendance);
+        }
+        try {
+            template.insert(toDocument(attendance), COLLECTION);
+            return true;
+        } catch (DuplicateKeyException alreadyClaimed) {
+            return false;
+        }
+    }
+
+    @Override
+    public List<HumanAttendance> findUnattributed() {
+        if (template == null) {
+            return List.of();
+        }
+        Query query = Query.query(unattributed());
+        return template.find(query, HumanAttendanceDocument.class, COLLECTION).stream()
+                .map(MongoHumanAttendanceGateway::toDomain)
+                .toList();
+    }
+
+    @Override
+    public boolean deleteUnattributed(String conversationId) {
+        if (template == null) {
+            return HumanAttendanceGateway.super.deleteUnattributed(conversationId);
+        }
+        Query query = Query.query(new Criteria().andOperator(
+                Criteria.where("_id").is(conversationId), unattributed()));
+        return template.remove(query, COLLECTION).getDeletedCount() > 0;
+    }
+
+    private static Criteria unattributed() {
+        return new Criteria().orOperator(
+                Criteria.where("operatorId").exists(false),
+                Criteria.where("operatorId").is(null),
+                Criteria.where("operatorId").is(""));
     }
 
     private static HumanAttendanceDocument toDocument(HumanAttendance attendance) {
