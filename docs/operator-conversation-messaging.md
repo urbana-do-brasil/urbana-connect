@@ -212,3 +212,5 @@ Execução em 23/12/2026 com MongoDB de teste em contêiner e adaptador simulado
 | `OperatorPanelContextIntegrationTest` | 1 | Regressão do contexto legado com MongoDB de teste |
 
 Os cenários usam somente identificadores, contatos, endereços, e-mails e mensagens sintéticas de teste; nenhum dado pessoal ou credencial real é anexado.
+
+A devolução da conversa para a Urba depois da resposta humana, com confirmação de posse própria, está em [operator-conversation-return.md](operator-conversation-return.md).

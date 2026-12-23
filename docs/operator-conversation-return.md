@@ -90,7 +90,7 @@ Os eventos não copiam contato, nome, endereço, conteúdo de mensagens, e-mail,
 
 ## Isolamento do legado e regressões
 
-Com `OPERATOR_IDENTITY_ENABLED=true`, o controlador e o serviço legados de token compartilhado continuam ausentes/desligados; o token `Authorization: Bearer` antigo não acessa a devolução. Com a identidade desligada, o fluxo legado existente permanece funcional quando `OPERATOR_PANEL_ENABLED=true` e `HERMES_POC_ENABLED=true` com o token compartilhado configurado. A rota de envio `/messages` (C05) e a desativação/liberação de conversas (C07) não fazem parte desta entrega.
+Com `OPERATOR_IDENTITY_ENABLED=true`, o controlador e o serviço legados de token compartilhado continuam ausentes/desligados; o token `Authorization: Bearer` antigo não acessa a devolução. Com a identidade desligada, o fluxo legado existente permanece funcional quando `OPERATOR_PANEL_ENABLED=true` e `HERMES_POC_ENABLED=true` com o token compartilhado configurado. A rota de envio `/messages` (C05) e a desativação/liberação de conversas (C07) não fazem parte do escopo da C06; seus contratos estão em [operator-conversation-messaging.md](operator-conversation-messaging.md) e [operator-conversation-release.md](operator-conversation-release.md), e a liberação/desativação compartilha o lock durável por conversa com a devolução.
 
 ## Validação reproduzível
 
@@ -112,14 +112,17 @@ docker run --rm --network=host \
   --tests '*MongoHumanAttendanceGatewayTest' \
   --tests '*OperatorLegacy*' \
   --tests '*OperatorRead*' \
+  --tests '*OperatorPanel*' \
   --offline --no-daemon
 ```
 
-Resultado desta entrega em 23/12/2026: __RETURN_TESTS__ testes de devolução executados, __RETURN_TESTS__ aprovados, 0 falhas; na regressão completa C01–C04 + C06, __TOTAL_TESTS__ testes executados, __TOTAL_TESTS__ aprovados, 0 falhas.
+Resultado desta entrega em 23/12/2026: 16 testes de devolução executados, 16 aprovados, 0 falhas; na regressão completa das rotas de operador (C01–C07, incluindo C05/C07 integradas pela branch `integration/urbana-v1`), 90 testes executados, 90 aprovados, 0 falhas.
 
 | Classe | Testes aprovados | Cobertura principal |
 |---|---:|---|
-| `OperatorConversationReturnIntegrationTest` | __RETURN_COUNT__ | Devolução confirmada retira da fila e preserva histórico; repetição idempotente sem reacionar canal; uso divergente da chave; versão vencida e conflito concorrente; retomada recusada e falha segura mantêm o atendimento; distinção entre retomada confirmada e entrega proativa, incluindo janela fechada, falha do provedor, destinatário indisponível e contato sintético; disputa concorrente com efeito único; nova mensagem e novo encaminhamento criam nova espera com histórico; origem, sessão, perfil, corpo, chave e posse; CEO; auditoria sem conteúdo ou segredos; chamadas exatas aos adaptadores |
+| `OperatorConversationReturnIntegrationTest` | 16 | Devolução confirmada retira da fila e preserva histórico; repetição idempotente sem reacionar canal; uso divergente da chave; versão vencida e conflito concorrente; retomada recusada e falha segura mantêm o atendimento; distinção entre retomada confirmada e entrega proativa, incluindo janela fechada, falha do provedor, destinatário indisponível e contato sintético; disputa concorrente com efeito único; nova mensagem e novo encaminhamento criam nova espera com histórico; origem, sessão, perfil, corpo, chave e posse; CEO; auditoria sem conteúdo ou segredos; chamadas exatas aos adaptadores |
+| `OperatorConversationMessagingIntegrationTest` | 10 | Regressão C05 integrada: envio idempotente, conciliação e concorrência |
+| `OperatorConversationReleaseIntegrationTest` | 5 | Regressão C07 integrada: desativação, liberação administrativa e lock compartilhado |
 | `OperatorConversationOwnershipIntegrationTest` | 9 | Regressão C04 da tomada de conversa e conciliação legada |
 | `OperatorConversationReadIntegrationTest` | 5 | Regressão C03 de fila e histórico |
 | `OperatorReadDisabledIntegrationTest` | 1 | Regressão C03 com identidade desligada |
