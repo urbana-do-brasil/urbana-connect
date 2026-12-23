@@ -125,6 +125,6 @@ Resultado desta entrega em 23/12/2026: `OperatorAccountsIntegrationTest` com 12 
 
 Cenários cobertos na nova suíte: criação com e-mail normalizado e código exibido uma vez; senha definitiva obrigatória antes do login; código incorreto, vencido, reutilizado e substituído; limite de tentativas do primeiro acesso; primeiro acesso concorrente com um único sucesso; criação concorrente do mesmo e-mail em caixas diferentes com uma única conta; troca e redefinição revogando todas as sessões; desativação invalidando sessões e reativação exigindo novo login; atendente bloqueado em todas as rotas administrativas; elevação a CEO recusada; CEO protegida; origem, campos desconhecidos e status `400`, `401`, `403`, `404`, `409` e `429`; auditoria com ator, referência interna, horário e resultado sem senha ou código.
 
-## Consulta autenticada
+## Consulta e envio autenticados
 
-As rotas de fila e histórico autenticadas pela sessão individual, o tratamento de responsável e registros antigos e a validação correspondente estão em [operator-conversation-read.md](operator-conversation-read.md).
+As rotas de fila e histórico autenticadas pela sessão individual, o tratamento de responsável e registros antigos e a validação correspondente estão em [operator-conversation-read.md](operator-conversation-read.md). A tomada de posse está em [operator-conversation-ownership.md](operator-conversation-ownership.md) e o envio idempotente de respostas está em [operator-conversation-messaging.md](operator-conversation-messaging.md).
