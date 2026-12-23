@@ -2,6 +2,7 @@ package br.com.urbana.connect.interfaces.rest.operator;
 
 import br.com.urbana.connect.application.operator.OperatorConversationOwnershipService;
 import br.com.urbana.connect.application.operator.OperatorConversationQueryService;
+import br.com.urbana.connect.application.operator.OperatorConversationReleaseService;
 import br.com.urbana.connect.application.operator.OperatorConversationReturnException;
 import br.com.urbana.connect.application.operator.OperatorConversationReturnService;
 import br.com.urbana.connect.application.operator.OperatorPanelException;
@@ -45,17 +46,20 @@ public class OperatorConversationController {
     private final OperatorConversationQueryService queries;
     private final OperatorConversationOwnershipService ownership;
     private final OperatorConversationReturnService returns;
+    private final OperatorConversationReleaseService releases;
     private final String trustedOrigin;
 
     public OperatorConversationController(OperatorIdentity identity,
                                           OperatorConversationQueryService queries,
                                           OperatorConversationOwnershipService ownership,
                                           OperatorConversationReturnService returns,
+                                          OperatorConversationReleaseService releases,
                                           @Value("${operator.identity.origin}") String trustedOrigin) {
         this.identity = identity;
         this.queries = queries;
         this.ownership = ownership;
         this.returns = returns;
+        this.releases = releases;
         this.trustedOrigin = trustedOrigin;
     }
 
@@ -99,6 +103,47 @@ public class OperatorConversationController {
                 return mapped(failure);
             }
         });
+    }
+
+    @PostMapping("/{contactId}/release")
+    ResponseEntity<?> release(
+            @PathVariable String contactId,
+            @RequestHeader(value = HttpHeaders.ORIGIN, required = false) String origin,
+            @CookieValue(value = OperatorSessionController.COOKIE, required = false) String token,
+            @RequestBody(required = false) JsonNode request) {
+        if (!trustedOrigin.equals(origin)) {
+            return error(HttpStatus.FORBIDDEN, "origin_not_allowed");
+        }
+        Optional<OperatorIdentity.Principal> principal = identity.current(token);
+        if (principal.isEmpty()) {
+            return error(HttpStatus.UNAUTHORIZED, "session_required");
+        }
+        OperatorIdentity.Principal actor = principal.get();
+        if (!"CEO".equals(actor.role())) {
+            identity.auditDenied("release_conversation", actor.id());
+            return error(HttpStatus.FORBIDDEN, "forbidden");
+        }
+        if (!validContactId(contactId)) {
+            return error(HttpStatus.BAD_REQUEST, "invalid_contact");
+        }
+        if (!OperatorRequests.hasOnlyFields(request, "reason")) {
+            return error(HttpStatus.BAD_REQUEST, "invalid_request");
+        }
+        String reason = OperatorRequests.text(request, "reason");
+        if (reason == null || reason.strip().isEmpty()
+                || reason.strip().length() > OperatorConversationReleaseService.MAX_REASON_LENGTH) {
+            return error(HttpStatus.BAD_REQUEST, "invalid_request");
+        }
+        try {
+            return ok(releases.releaseConversation(contactId, actor.id(), reason));
+        } catch (OperatorPanelException failure) {
+            return mapped(failure);
+        }
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    ResponseEntity<?> malformed() {
+        return error(HttpStatus.BAD_REQUEST, "invalid_request");
     }
 
     private ResponseEntity<?> withSession(String token,
@@ -147,11 +192,6 @@ public class OperatorConversationController {
                 return mappedReturn(failure);
             }
         });
-    }
-
-    @ExceptionHandler(HttpMessageNotReadableException.class)
-    ResponseEntity<?> malformed() {
-        return error(HttpStatus.BAD_REQUEST, "invalid_request");
     }
 
     private ResponseEntity<?> mapped(OperatorPanelException failure) {

@@ -17,7 +17,7 @@ A autoridade vem exclusivamente da sessão resolvida pelo Connect: cabeçalhos c
 
 | Operação | Caminho | Cabeçalhos e corpo | Respostas |
 |---|---|---|---|
-| Devolver à Urba | `POST /api/operator/conversations/{contactId}/ownership/urba` | Cookie de sessão; `Origin` obrigatório; `Idempotency-Key` obrigatório, não vazio e com até 128 caracteres; corpo JSON somente com `{"expectedVersion": <inteiro >= 0>}` | `200` com recibo; `400 invalid_contact`, `invalid_idempotency_key` ou `invalid_request`; `401 session_required`; `403 origin_not_allowed` ou `role_not_allowed`; `404 NOT_FOUND`; `409 NOT_HUMAN`, `NOT_ASSUMED`, `ALREADY_ASSUMED`, `VERSION_CONFLICT`, `IDEMPOTENCY_CONFLICT` ou `IDEMPOTENCY_IN_PROGRESS`; `502 RESULT_UNCERTAIN` |
+| Devolver à Urba | `POST /api/operator/conversations/{contactId}/ownership/urba` | Cookie de sessão; `Origin` obrigatório; `Idempotency-Key` obrigatório, não vazio e com até 128 caracteres; corpo JSON somente com `{"expectedVersion": <inteiro >= 0>}` | `200` com recibo; `400 invalid_contact`, `invalid_idempotency_key` ou `invalid_request`; `401 session_required`; `403 origin_not_allowed` ou `role_not_allowed`; `404 NOT_FOUND`; `409 NOT_HUMAN`, `NOT_ASSUMED`, `ALREADY_ASSUMED`, `VERSION_CONFLICT`, `IDEMPOTENCY_CONFLICT`, `IDEMPOTENCY_IN_PROGRESS` ou `CONFLICT`; `502 RESULT_UNCERTAIN` |
 
 `expectedVersion` precisa ser o número da versão exibida no histórico. Campo desconhecido, ausente, textual, fracionário ou negativo retorna `400 invalid_request`. Identificador de contato fora de `[A-Za-z0-9:._-]{1,160}` retorna `400 invalid_contact`.
 
@@ -26,7 +26,7 @@ A autoridade vem exclusivamente da sessão resolvida pelo Connect: cabeçalhos c
 - A conversa precisa existir (`404 NOT_FOUND`) e estar em modo `HUMAN` (`409 NOT_HUMAN`).
 - É preciso existir registro em `reception_human_attendance` com `operatorId` igual ao identificador interno da pessoa da sessão. Sem responsável, a resposta é `409 NOT_ASSUMED`; responsável diferente, inclusive registro legado sem `operatorId`, retorna `409 ALREADY_ASSUMED`.
 - `expectedVersion` diferente da versão atual retorna `409 VERSION_CONFLICT` com `currentVersion` e o `conversation` atualizado (contexto e versão), sem alterar a conversa, sem retirar o atendimento da fila e sem chamar a retomada. O painel deve atualizar o estado e pedir nova confirmação.
-- Se outra alteração ou outra devolução vencer a disputa em andamento, a transição usa compare-and-set de `version` no MongoDB. A disputa nunca sobrescreve a alteração concorrente: a conversa que não foi confirmada como Urba continua humana e o conflito de versão é devolvido para nova confirmação. Duas devoluções concorrentes com chaves diferentes produzem um único efeito, uma única chamada ao adaptador de retomada e, no máximo, uma entrega proativa; a perdedora retorna conflito sem repetir o canal.
+- Se outra alteração ou outra devolução vencer a disputa em andamento, a transição usa compare-and-set de `version` no MongoDB e o lock durável por conversa (`operator_conversation_locks`), compartilhado com a liberação administrativa e a desativação. A disputa nunca sobrescreve a alteração concorrente: a conversa que não foi confirmada como Urba continua humana e o conflito de versão é devolvido para nova confirmação. Duas devoluções concorrentes com chaves diferentes produzem um único efeito, uma única chamada ao adaptador de retomada e, no máximo, uma entrega proativa; a perdedora retorna conflito sem repetir o canal. Se o lock não puder ser obtido no prazo, a resposta é `409 CONFLICT` sem efeitos.
 
 ### Recibo
 
@@ -83,7 +83,7 @@ Cada tentativa aceita é registrada na coleção `operator_conversation_returns`
 
 Cada ação registra log estruturado `event=operator_conversation_return` com:
 
-- `at` (horário do Connect), `action=return_to_urba`, `operatorId` (ator da sessão), `conversationRef` (identificador interno da conversa ou `-`), `transition` (`HUMAN->URBA`, `HUMAN->HUMAN` ou `-`), `result` (`confirmed`, `already_urba`, `resume_refused`, `resume_failed`, `version_conflict`, `idempotent`, `idempotency_conflict`, `idempotency_in_progress`, `not_found`, `not_human`, `not_assumed`, `not_owner`, `uncertain`) e referência interna da retomada;
+- `at` (horário do Connect), `action=return_to_urba`, `operatorId` (ator da sessão), `conversationRef` (identificador interno da conversa ou `-`), `transition` (`HUMAN->URBA`, `HUMAN->HUMAN` ou `-`), `result` (`confirmed`, `already_urba`, `resume_refused`, `resume_failed`, `version_conflict`, `idempotent`, `idempotency_conflict`, `idempotency_in_progress`, `conflict`, `not_found`, `not_human`, `not_assumed`, `not_owner`, `uncertain`) e referência interna da retomada;
 - o resultado da entrega proativa (`proactive=...`), separado do resultado da retomada.
 
 Os eventos não copiam contato, nome, endereço, conteúdo de mensagens, e-mail, senha, hash, chave de idempotência, token, cookie ou cabeçalho forjado.

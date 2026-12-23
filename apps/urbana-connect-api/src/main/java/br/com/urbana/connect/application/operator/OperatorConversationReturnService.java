@@ -6,7 +6,6 @@ import br.com.urbana.connect.application.operator.OperatorConversationReturnReco
 import br.com.urbana.connect.application.operator.OperatorConversationReturnRecord.State;
 import br.com.urbana.connect.application.operator.identity.OperatorIdentity;
 import br.com.urbana.connect.application.reception.HermesSessionService;
-import br.com.urbana.connect.application.reception.ReceptionTurnCoordinator;
 import br.com.urbana.connect.domain.conversation.port.out.WhatsAppMessageGateway;
 import br.com.urbana.connect.domain.reception.model.ConversationVersionConflictException;
 import br.com.urbana.connect.domain.reception.model.CustomerFact;
@@ -81,7 +80,7 @@ public final class OperatorConversationReturnService {
     private final CustomerFactGateway facts;
     private final ChannelAddressGateway addresses;
     private final WhatsAppMessageGateway whatsapp;
-    private final ReceptionTurnCoordinator coordinator;
+    private final OperatorConversationLock locks;
     private final AiFundsGate aiFundsGate;
     private final Clock clock;
     private final Object[] keyLocks = new Object[64];
@@ -95,7 +94,7 @@ public final class OperatorConversationReturnService {
                                              CustomerFactGateway facts,
                                              ChannelAddressGateway addresses,
                                              WhatsAppMessageGateway whatsapp,
-                                             ReceptionTurnCoordinator coordinator,
+                                             OperatorConversationLock locks,
                                              AiFundsGate aiFundsGate,
                                              Clock clock) {
         this.conversations = Objects.requireNonNull(conversations, "conversations");
@@ -107,7 +106,7 @@ public final class OperatorConversationReturnService {
         this.facts = facts;
         this.addresses = addresses;
         this.whatsapp = whatsapp;
-        this.coordinator = coordinator == null ? new ReceptionTurnCoordinator() : coordinator;
+        this.locks = Objects.requireNonNull(locks, "locks");
         this.aiFundsGate = aiFundsGate;
         this.clock = clock == null ? Clock.systemUTC() : clock;
         for (int index = 0; index < keyLocks.length; index++) {
@@ -138,8 +137,21 @@ public final class OperatorConversationReturnService {
             if (existing.isPresent()) {
                 return replay(existing.get(), actor, contactId, expectedVersion);
             }
-            return coordinator.serialize(contactId, () -> executeLocked(
-                    contactId, normalizedKey, keyHash, expectedVersion, actor));
+            Optional<ReceptionConversation> found = conversations.findByContactId(contactId);
+            if (found.isEmpty()) {
+                audit(actor, "-", "-", "not_found", null, null);
+                throw new OperatorConversationReturnException(Code.NOT_FOUND,
+                        "Conversa não encontrada.");
+            }
+            String conversationId = found.get().id();
+            try {
+                return locks.withLock(conversationId, () -> executeLocked(
+                        contactId, normalizedKey, keyHash, expectedVersion, actor));
+            } catch (OperatorConversationLock.BusyException busy) {
+                audit(actor, conversationId, "-", "conflict", null, null);
+                throw new OperatorConversationReturnException(Code.CONFLICT,
+                        "A conversa está sendo alterada por outra operação. Tente novamente.");
+            }
         }
     }
 

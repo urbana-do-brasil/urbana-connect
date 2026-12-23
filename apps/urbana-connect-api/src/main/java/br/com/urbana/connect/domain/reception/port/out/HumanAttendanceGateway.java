@@ -1,8 +1,10 @@
 package br.com.urbana.connect.domain.reception.port.out;
 
 import br.com.urbana.connect.domain.reception.model.HumanAttendance;
+import br.com.urbana.connect.domain.reception.model.HumanAttendanceStatus;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 
 public interface HumanAttendanceGateway {
@@ -56,10 +58,46 @@ public interface HumanAttendanceGateway {
             return false;
         }
         Optional<HumanAttendance> existing = findByConversationId(conversationId);
-        if (existing.isEmpty() || !operatorId.equals(existing.get().operatorId())) {
+        if (existing.isEmpty() || existing.get().status() != HumanAttendanceStatus.ASSUMED
+                || !operatorId.equals(existing.get().operatorId())) {
             return false;
         }
         deleteByConversationId(conversationId);
+        return true;
+    }
+
+    /**
+     * Attendances currently attributed to a specific operator, used to release
+     * conversations on account deactivation.
+     */
+    default List<HumanAttendance> findByOperatorId(String operatorId) {
+        return List.of();
+    }
+
+    /**
+     * Removes the attendance only while it still belongs to the given operator
+     * and remains assumed. Durable adapters use one conditional delete.
+     */
+    default boolean releaseOwnedBy(String conversationId, String operatorId) {
+        Optional<HumanAttendance> existing = findByConversationId(conversationId);
+        if (existing.isEmpty() || existing.get().status() != HumanAttendanceStatus.ASSUMED
+                || operatorId == null || !Objects.equals(existing.get().operatorId(), operatorId)) {
+            return false;
+        }
+        deleteByConversationId(conversationId);
+        return true;
+    }
+
+    /**
+     * Removes the attendance only while it still equals the record read by the
+     * caller, so a new claim made after the read is never deleted.
+     */
+    default boolean releaseIfUnchanged(HumanAttendance expected) {
+        Optional<HumanAttendance> existing = findByConversationId(expected.conversationId());
+        if (existing.isEmpty() || !existing.get().equals(expected)) {
+            return false;
+        }
+        deleteByConversationId(expected.conversationId());
         return true;
     }
 }

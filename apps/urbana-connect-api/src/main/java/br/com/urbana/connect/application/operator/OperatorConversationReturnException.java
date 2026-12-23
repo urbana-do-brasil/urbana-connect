@@ -12,6 +12,7 @@ public final class OperatorConversationReturnException extends RuntimeException 
         VERSION_CONFLICT,
         IDEMPOTENCY_CONFLICT,
         IDEMPOTENCY_IN_PROGRESS,
+        CONFLICT,
         RESULT_UNCERTAIN
     }
 

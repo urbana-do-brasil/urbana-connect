@@ -33,9 +33,9 @@ O corpo da requisição, quando presente, não é usado para autoria. O autor é
 - A conversa precisa existir (`404 NOT_FOUND`) e estar em modo `HUMAN` (`409 NOT_HUMAN`).
 - A primeira tomada válida cria o registro em `reception_human_attendance` com `status=ASSUMED`, `operatorId` igual ao identificador interno da pessoa da sessão, `assumedAt` e `updatedAt` iguais ao horário do Connect. A inserção usa a chave única `_id` da conversa: em duas tomadas concorrentes, exatamente uma vence.
 - Repetir a tomada pela mesma pessoa conserva `operatorId` e `assumedAt` e responde `200` com `"duplicate": true`. Cliques duplicados concorrentes da mesma pessoa resultam em uma criação e uma repetição idempotente.
-- Outra pessoa autenticada, inclusive a CEO, pode consultar fila e histórico, mas recebe `409 ALREADY_ASSUMED` ao tentar assumir. A mesma regra vale para envio e devolução, que conferem `operatorId` da responsável nas tarefas seguintes.
+- Outra pessoa autenticada, inclusive a CEO, pode consultar fila e histórico, mas recebe `409 ALREADY_ASSUMED` ao tentar assumir. A mesma regra vale para envio e devolução, que conferem `operatorId` da responsável nas tarefas seguintes; o contrato de envio está em [operator-conversation-messaging.md](operator-conversation-messaging.md).
 - Registro legado `ASSUMED` sem `operatorId` não é considerado espera nem posse da pessoa atual: a tomada recebe `409 ALREADY_ASSUMED` até a conciliação devolvê-lo a `WAITING`.
-- Saída explícita, sessão ausente, expirada ou revogada não removem o atendimento nem devolvem a conversa à Urba; a posse permanece com a responsável. Desativação de conta e liberação administrativa de conversa presa pertencem à C07 e não são alteradas aqui.
+- Saída explícita, sessão ausente, expirada ou revogada não removem o atendimento nem devolvem a conversa à Urba; a posse permanece com a responsável. Desativação de conta e liberação administrativa de conversa presa estão em [operator-conversation-release.md](operator-conversation-release.md).
 
 O recibo `200` contém `contactId`, `status` (`ASSUMED`), `assumedAt` e `duplicate`.
 

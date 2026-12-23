@@ -4,6 +4,8 @@ import br.com.urbana.connect.application.operator.identity.OperatorIdentity;
 import br.com.urbana.connect.domain.reception.port.out.HumanAttendanceGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionTranscriptGateway;
+import br.com.urbana.connect.infrastructure.persistence.mongodb.operator.MongoOperatorAccountReleaseStore;
+import br.com.urbana.connect.infrastructure.persistence.mongodb.operator.MongoOperatorConversationLock;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.MongoHumanAttendanceGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.MongoReceptionTranscriptGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataHumanAttendanceRepository;
@@ -63,6 +65,36 @@ public class OperatorReadConfiguration {
             HumanAttendanceGateway attendance,
             ObjectProvider<Clock> clocks) {
         return new OperatorLegacyAttendanceReconciliation(conversations, attendance,
+                clocks.getIfAvailable(Clock::systemUTC));
+    }
+
+    @Bean
+    public OperatorConversationLock operatorConversationLock(MongoTemplate template,
+                                                             ObjectProvider<Clock> clocks) {
+        return new MongoOperatorConversationLock(template,
+                clocks.getIfAvailable(Clock::systemUTC));
+    }
+
+    @Bean
+    public OperatorAccountReleaseStore operatorAccountReleaseStore(MongoTemplate template) {
+        return new MongoOperatorAccountReleaseStore(template);
+    }
+
+    @Bean
+    public OperatorConversationMutationGuard operatorConversationMutationGuard(
+            OperatorConversationLock locks,
+            HumanAttendanceGateway attendance) {
+        return new OperatorConversationMutationGuard(locks, attendance);
+    }
+
+    @Bean
+    public OperatorConversationReleaseService operatorConversationReleaseService(
+            ReceptionConversationGateway conversations,
+            HumanAttendanceGateway attendance,
+            OperatorConversationLock locks,
+            OperatorAccountReleaseStore jobs,
+            ObjectProvider<Clock> clocks) {
+        return new OperatorConversationReleaseService(conversations, attendance, locks, jobs,
                 clocks.getIfAvailable(Clock::systemUTC));
     }
 }

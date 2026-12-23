@@ -54,7 +54,7 @@ Cada consulta aceita registra um evento estruturado `event=operator_read` com:
 - referência interna da conversa (`conversationRef`, o `id` da conversa) no histórico e `-` quando não há conversa;
 - contagem de itens na fila.
 
-O evento não copia dados pessoais de contato, conteúdo de mensagens, e-mail, senha, token ou cookie. A C03 não altera estado; o mesmo formato de registro com ator, referência interna, horário e resultado serve às mutações das tarefas seguintes.
+O evento não copia dados pessoais de contato, conteúdo de mensagens, e-mail, senha, token ou cookie. A C03 não altera estado; o mesmo formato de registro com ator, referência interna, horário e resultado serve às mutações das tarefas seguintes, incluindo o envio descrito em [operator-conversation-messaging.md](operator-conversation-messaging.md).
 
 ## Validação reproduzível
 

@@ -1,5 +1,6 @@
 package br.com.urbana.connect.interfaces.rest.operator;
 
+import br.com.urbana.connect.application.operator.OperatorConversationReleaseService;
 import br.com.urbana.connect.application.operator.identity.OperatorAccountException;
 import br.com.urbana.connect.application.operator.identity.OperatorIdentity;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -30,9 +31,11 @@ import java.util.Map;
 @ConditionalOnProperty(name = "operator.identity.enabled", havingValue = "true")
 public class OperatorAccountsController {
     private final OperatorIdentity identity;
+    private final OperatorConversationReleaseService releases;
     private final String trustedOrigin;
 
     public OperatorAccountsController(OperatorIdentity identity,
+                                      OperatorConversationReleaseService releases,
                                       @Value("${operator.identity.origin}") String trustedOrigin) {
         URI origin = URI.create(trustedOrigin);
         if (!"https".equals(origin.getScheme()) || origin.getHost() == null
@@ -41,6 +44,7 @@ public class OperatorAccountsController {
             throw new IllegalArgumentException("operator.identity.origin must be the exact HTTPS browser origin");
         }
         this.identity = identity;
+        this.releases = releases;
         this.trustedOrigin = trustedOrigin;
     }
 
@@ -98,8 +102,26 @@ public class OperatorAccountsController {
                                  @PathVariable String id) {
         requireOrigin(origin);
         OperatorIdentity.Principal actor = requireCeo(token, "account_deactivate");
+        OperatorIdentity.AccountView account;
+        try {
+            account = identity.deactivate(actor.id(), id);
+        } catch (OperatorAccountException failure) {
+            if (failure.code() == OperatorAccountException.Code.ACCOUNT_ALREADY_INACTIVE) {
+                try {
+                    releases.recoverPendingRelease(actor.id(), id);
+                } catch (RuntimeException releaseFailure) {
+                    return OperatorHttpErrors.error(HttpStatus.INTERNAL_SERVER_ERROR, "release_failed");
+                }
+            }
+            throw failure;
+        }
+        try {
+            releases.releaseAllForDeactivatedAccount(actor.id(), account.id());
+        } catch (RuntimeException releaseFailure) {
+            return OperatorHttpErrors.error(HttpStatus.INTERNAL_SERVER_ERROR, "release_failed");
+        }
         return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store")
-                .body(AccountResponse.of(identity.deactivate(actor.id(), id)));
+                .body(AccountResponse.of(account));
     }
 
     @PostMapping("/{id}/reactivate")
@@ -108,6 +130,14 @@ public class OperatorAccountsController {
                                  @PathVariable String id) {
         requireOrigin(origin);
         OperatorIdentity.Principal actor = requireCeo(token, "account_reactivate");
+        OperatorIdentity.AccountView current = identity.account(id);
+        if ("ATTENDANT".equals(current.role()) && !current.active()) {
+            try {
+                releases.recoverPendingRelease(actor.id(), id);
+            } catch (RuntimeException releaseFailure) {
+                return OperatorHttpErrors.error(HttpStatus.INTERNAL_SERVER_ERROR, "release_failed");
+            }
+        }
         return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store")
                 .body(AccountResponse.of(identity.reactivate(actor.id(), id)));
     }

@@ -2,7 +2,6 @@ package br.com.urbana.connect.application.operator;
 
 import br.com.urbana.connect.application.funds.AiFundsGate;
 import br.com.urbana.connect.application.reception.HermesSessionService;
-import br.com.urbana.connect.application.reception.ReceptionTurnCoordinator;
 import br.com.urbana.connect.domain.conversation.port.out.WhatsAppMessageGateway;
 import br.com.urbana.connect.domain.reception.port.out.ChannelAddressGateway;
 import br.com.urbana.connect.domain.reception.port.out.CustomerFactGateway;
@@ -55,14 +54,13 @@ public class OperatorConversationReturnConfiguration {
             ObjectProvider<CustomerFactGateway> facts,
             ObjectProvider<ChannelAddressGateway> addresses,
             ObjectProvider<WhatsAppMessageGateway> whatsapp,
-            ObjectProvider<ReceptionTurnCoordinator> coordinator,
+            OperatorConversationLock locks,
             ObjectProvider<AiFundsGate> aiFundsGate,
             ObjectProvider<Clock> clocks) {
         return new OperatorConversationReturnService(conversations, transcript, attendance, store,
                 resumeGateway.getIfAvailable(), hermesSessions.getIfAvailable(),
                 facts.getIfAvailable(), addresses.getIfAvailable(), whatsapp.getIfAvailable(),
-                coordinator.getIfAvailable(ReceptionTurnCoordinator::new),
-                aiFundsGate.getIfAvailable(), clocks.getIfAvailable(Clock::systemUTC));
+                locks, aiFundsGate.getIfAvailable(), clocks.getIfAvailable(Clock::systemUTC));
     }
 
     /**
