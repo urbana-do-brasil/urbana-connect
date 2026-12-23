@@ -76,3 +76,7 @@ docker run --rm --network=host \
 ```
 
 Resultado desta entrega em 23/12/2026: `OperatorIdentityIntegrationTest` com 6 testes e `OperatorPanelControllerTest` com 7 testes, todos aprovados. Os cenários cobertos incluem login normalizado, cookie `__Host-` com `Secure`, `HttpOnly`, `SameSite=Strict` e sem `Domain`, sessão e saída, origem estrangeira, conta desativada sem revelar existência, limite de tentativas, inatividade sem renovação por consulta, renovação limitada a 12 horas e inicialização repetida sem sobrescrever ou criar segunda CEO.
+
+## Consulta autenticada
+
+As rotas de fila e histórico autenticadas pela sessão individual, o tratamento de responsável e registros antigos e a validação correspondente estão em [operator-conversation-read.md](operator-conversation-read.md).

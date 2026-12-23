@@ -13,6 +13,7 @@ public class HumanAttendanceDocument {
     @Id
     private String conversationId;
     private HumanAttendanceStatus status;
+    private String operatorId;
     private Instant assumedAt;
     private Instant updatedAt;
 }

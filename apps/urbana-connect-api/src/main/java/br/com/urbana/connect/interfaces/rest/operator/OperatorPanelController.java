@@ -6,7 +6,7 @@ import br.com.urbana.connect.application.reception.ReceptionOrchestrator;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -24,13 +24,16 @@ import java.time.Instant;
 import java.util.regex.Pattern;
 
 /**
- * Authorized architect panel API. The whole surface is disabled unless
- * operator.panel.enabled=true and a non-blank bearer token is configured.
- * Histories and outbound operator messages are never anonymously reachable.
+ * Legacy authorized architect panel API using a shared bearer token. The
+ * whole surface is disabled unless operator.panel.enabled=true,
+ * hermes.poc.enabled=true, a non-blank bearer token is configured and the
+ * individual identity replacement is off. Histories and outbound operator
+ * messages are never anonymously reachable.
  */
 @RestController
 @RequestMapping("/api/operator")
-@ConditionalOnProperty(name = {"operator.panel.enabled", "hermes.poc.enabled"}, havingValue = "true")
+@ConditionalOnExpression("${operator.panel.enabled:false} && ${hermes.poc.enabled:false} "
+        + "&& !${operator.identity.enabled:false}")
 public class OperatorPanelController {
     private static final int MAX_TEXT_LENGTH = 8000;
     private static final int MAX_IDEMPOTENCY_LENGTH = 128;

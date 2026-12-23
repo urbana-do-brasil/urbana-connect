@@ -116,6 +116,22 @@ public class OperatorIdentity {
         return resolve(token, false).map(Authorized::principal);
     }
 
+    /**
+     * Internal display name lookup for operator-facing read models. Returns
+     * only the name so callers never receive e-mail or credential fields.
+     */
+    public Optional<String> displayName(String operatorId) {
+        if (operatorId == null || operatorId.isBlank()) {
+            return Optional.empty();
+        }
+        Query query = Query.query(Criteria.where("_id").is(operatorId));
+        query.fields().include("name");
+        Document account = mongo.findOne(query, Document.class, ACCOUNTS);
+        Object name = account == null ? null : account.get("name");
+        return name instanceof String value && !value.isBlank()
+                ? Optional.of(value.trim()) : Optional.empty();
+    }
+
     public boolean activity(String token) {
         return resolve(token, true).isPresent();
     }

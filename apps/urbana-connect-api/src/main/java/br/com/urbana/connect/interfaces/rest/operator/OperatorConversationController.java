@@ -1,0 +1,102 @@
+package br.com.urbana.connect.interfaces.rest.operator;
+
+import br.com.urbana.connect.application.operator.OperatorConversationQueryService;
+import br.com.urbana.connect.application.operator.OperatorPanelException;
+import br.com.urbana.connect.application.operator.identity.OperatorIdentity;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.CookieValue;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.regex.Pattern;
+
+/**
+ * Session-authenticated read routes for the operator panel. The shared legacy
+ * panel token is never accepted here; the actor is derived from the Connect
+ * session cookie and the role must be CEO or ATTENDANT.
+ */
+@RestController
+@RequestMapping("/api/operator/conversations")
+@ConditionalOnProperty(name = "operator.identity.enabled", havingValue = "true")
+public class OperatorConversationController {
+    private static final Pattern CONTACT_ID = Pattern.compile("[A-Za-z0-9:._-]{1,160}");
+    private static final Set<String> ALLOWED_ROLES = Set.of("CEO", "ATTENDANT");
+    private final OperatorIdentity identity;
+    private final OperatorConversationQueryService queries;
+
+    public OperatorConversationController(OperatorIdentity identity,
+                                          OperatorConversationQueryService queries) {
+        this.identity = identity;
+        this.queries = queries;
+    }
+
+    @GetMapping
+    ResponseEntity<?> queue(
+            @CookieValue(value = OperatorSessionController.COOKIE, required = false) String token) {
+        return withSession(token, principal -> ok(queries.queue(principal)));
+    }
+
+    @GetMapping("/{contactId}")
+    ResponseEntity<?> history(
+            @PathVariable String contactId,
+            @CookieValue(value = OperatorSessionController.COOKIE, required = false) String token) {
+        return withSession(token, principal -> {
+            if (!validContactId(contactId)) {
+                return error(HttpStatus.BAD_REQUEST, "invalid_contact");
+            }
+            try {
+                return ok(queries.history(contactId, principal));
+            } catch (OperatorPanelException failure) {
+                return mapped(failure);
+            }
+        });
+    }
+
+    private ResponseEntity<?> withSession(String token,
+                                          Function<OperatorIdentity.Principal, ResponseEntity<?>> action) {
+        Optional<OperatorIdentity.Principal> principal = identity.current(token);
+        if (principal.isEmpty()) {
+            return error(HttpStatus.UNAUTHORIZED, "session_required");
+        }
+        if (!ALLOWED_ROLES.contains(principal.get().role())) {
+            return error(HttpStatus.FORBIDDEN, "role_not_allowed");
+        }
+        return action.apply(principal.get());
+    }
+
+    private ResponseEntity<?> mapped(OperatorPanelException failure) {
+        HttpStatus status = switch (failure.code()) {
+            case NOT_FOUND -> HttpStatus.NOT_FOUND;
+            case NOT_HUMAN -> HttpStatus.CONFLICT;
+            default -> HttpStatus.CONFLICT;
+        };
+        return response(status).body(new OperatorError(failure.code().name(), failure.getMessage()));
+    }
+
+    private static boolean validContactId(String contactId) {
+        return contactId != null && CONTACT_ID.matcher(contactId).matches();
+    }
+
+    private static ResponseEntity<?> ok(Object body) {
+        return response(HttpStatus.OK).body(body);
+    }
+
+    private static ResponseEntity<?> error(HttpStatus status, String error) {
+        return response(status).body(Map.of("error", error));
+    }
+
+    private static ResponseEntity.BodyBuilder response(HttpStatus status) {
+        return ResponseEntity.status(status).header(HttpHeaders.CACHE_CONTROL, "no-store");
+    }
+
+    public record OperatorError(String code, String message) { }
+}

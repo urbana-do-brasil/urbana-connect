@@ -1,0 +1,48 @@
+package br.com.urbana.connect.application.operator;
+
+import br.com.urbana.connect.application.operator.identity.OperatorIdentity;
+import br.com.urbana.connect.domain.reception.port.out.HumanAttendanceGateway;
+import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
+import br.com.urbana.connect.domain.reception.port.out.ReceptionTranscriptGateway;
+import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.MongoHumanAttendanceGateway;
+import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.MongoReceptionTranscriptGateway;
+import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataHumanAttendanceRepository;
+import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataReceptionMessageRepository;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+import java.time.Clock;
+
+/**
+ * Read-side wiring for the individual-session panel. It works with the Hermes
+ * simulation disabled and supplies the attendance and transcript repositories
+ * that the legacy panel configuration used to own.
+ */
+@Configuration(proxyBeanMethods = false)
+@ConditionalOnProperty(name = "operator.identity.enabled", havingValue = "true")
+public class OperatorReadConfiguration {
+
+    @Bean
+    public HumanAttendanceGateway humanAttendanceGateway(SpringDataHumanAttendanceRepository repository) {
+        return new MongoHumanAttendanceGateway(repository);
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "hermes.poc.enabled", havingValue = "false", matchIfMissing = true)
+    public ReceptionTranscriptGateway receptionTranscriptGateway(SpringDataReceptionMessageRepository repository) {
+        return new MongoReceptionTranscriptGateway(repository);
+    }
+
+    @Bean
+    public OperatorConversationQueryService operatorConversationQueryService(
+            ReceptionConversationGateway conversations,
+            ReceptionTranscriptGateway transcript,
+            HumanAttendanceGateway attendance,
+            OperatorIdentity identity,
+            ObjectProvider<Clock> clocks) {
+        return new OperatorConversationQueryService(conversations, transcript, attendance, identity,
+                clocks.getIfAvailable(Clock::systemUTC));
+    }
+}
