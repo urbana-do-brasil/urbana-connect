@@ -116,12 +116,12 @@ docker run --rm --network=host \
   --offline --no-daemon
 ```
 
-Resultado desta entrega em 23/12/2026: 16 testes de devolução executados, 16 aprovados, 0 falhas; na regressão completa das rotas de operador (C01–C07, incluindo C05/C07 integradas pela branch `integration/urbana-v1`), 90 testes executados, 90 aprovados, 0 falhas.
+Resultado desta entrega em 23/12/2026: 16 testes de devolução executados, 16 aprovados, 0 falhas; na regressão completa das rotas de operador (C01–C07, incluindo C05/C07 integradas pela branch `integration/urbana-v1`), 92 testes executados, 92 aprovados, 0 falhas.
 
 | Classe | Testes aprovados | Cobertura principal |
 |---|---:|---|
 | `OperatorConversationReturnIntegrationTest` | 16 | Devolução confirmada retira da fila e preserva histórico; repetição idempotente sem reacionar canal; uso divergente da chave; versão vencida e conflito concorrente; retomada recusada e falha segura mantêm o atendimento; distinção entre retomada confirmada e entrega proativa, incluindo janela fechada, falha do provedor, destinatário indisponível e contato sintético; disputa concorrente com efeito único; nova mensagem e novo encaminhamento criam nova espera com histórico; origem, sessão, perfil, corpo, chave e posse; CEO; auditoria sem conteúdo ou segredos; chamadas exatas aos adaptadores |
-| `OperatorConversationMessagingIntegrationTest` | 10 | Regressão C05 integrada: envio idempotente, conciliação e concorrência |
+| `OperatorConversationMessagingIntegrationTest` | 12 | Regressão C05 integrada: envio idempotente, conciliação, concorrência e linearização com liberação |
 | `OperatorConversationReleaseIntegrationTest` | 5 | Regressão C07 integrada: desativação, liberação administrativa e lock compartilhado |
 | `OperatorConversationOwnershipIntegrationTest` | 9 | Regressão C04 da tomada de conversa e conciliação legada |
 | `OperatorConversationReadIntegrationTest` | 5 | Regressão C03 de fila e histórico |
