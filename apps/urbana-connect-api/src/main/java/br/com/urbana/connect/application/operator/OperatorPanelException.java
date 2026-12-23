@@ -8,7 +8,8 @@ public final class OperatorPanelException extends RuntimeException {
         NOT_ASSUMED,
         RECIPIENT_UNAVAILABLE,
         WINDOW_CLOSED,
-        SEND_FAILED
+        SEND_FAILED,
+        CONFLICT
     }
 
     private final Code code;
