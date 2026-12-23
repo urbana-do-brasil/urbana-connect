@@ -10,15 +10,21 @@ import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGate
 import br.com.urbana.connect.domain.reception.port.out.ReceptionTranscriptGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.MongoHumanAttendanceGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataHumanAttendanceRepository;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 import java.time.Clock;
 
-/** Wires the authorized panel only when both the reception flow and panel are explicitly enabled. */
+/**
+ * Wires the legacy authorized panel only when both the reception flow and
+ * panel are explicitly enabled and the individual operator identity is off.
+ * Enabling individual identity moves reads to the session-authenticated
+ * controller and keeps the shared-token surface isolated until the swap.
+ */
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnProperty(name = {"operator.panel.enabled", "hermes.poc.enabled"}, havingValue = "true")
+@ConditionalOnExpression("${operator.panel.enabled:false} && ${hermes.poc.enabled:false} "
+        + "&& !${operator.identity.enabled:false}")
 public class OperatorPanelConfiguration {
 
     @Bean

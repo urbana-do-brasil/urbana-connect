@@ -31,6 +31,7 @@ public final class MongoHumanAttendanceGateway implements HumanAttendanceGateway
         HumanAttendanceDocument document = new HumanAttendanceDocument();
         document.setConversationId(attendance.conversationId());
         document.setStatus(attendance.status());
+        document.setOperatorId(attendance.operatorId());
         document.setAssumedAt(attendance.assumedAt());
         document.setUpdatedAt(attendance.updatedAt());
         return document;
@@ -38,6 +39,6 @@ public final class MongoHumanAttendanceGateway implements HumanAttendanceGateway
 
     private static HumanAttendance toDomain(HumanAttendanceDocument document) {
         return new HumanAttendance(document.getConversationId(), document.getStatus(),
-                document.getAssumedAt(), document.getUpdatedAt());
+                document.getOperatorId(), document.getAssumedAt(), document.getUpdatedAt());
     }
 }

@@ -66,10 +66,14 @@ public class SecurityConfig {
                             .permitAll();
                     auth.requestMatchers(HttpMethod.GET, "/api/operator/session").permitAll();
                     auth.requestMatchers(HttpMethod.DELETE, "/api/operator/session").permitAll();
+                    auth.requestMatchers(HttpMethod.GET, "/api/operator/conversations",
+                            "/api/operator/conversations/*").permitAll();
                 }
-                if (pocEnabled && operatorPanelEnabled) {
-                    // The controller enforces its own required bearer token;
-                    // no history or outbound operator route is anonymous.
+                if (pocEnabled && operatorPanelEnabled && !operatorIdentityEnabled) {
+                    // The legacy controller enforces its own required bearer
+                    // token; no history or outbound operator route is anonymous.
+                    // When individual identity is enabled the legacy surface is
+                    // disabled so shared tokens cannot read operator data.
                     auth.requestMatchers("/api/operator/**").permitAll();
                 }
                 auth.anyRequest().authenticated();
