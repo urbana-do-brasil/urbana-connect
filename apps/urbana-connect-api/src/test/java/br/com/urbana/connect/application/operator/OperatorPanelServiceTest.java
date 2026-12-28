@@ -4,6 +4,7 @@ import br.com.urbana.connect.application.reception.ReceptionOrchestrator;
 import br.com.urbana.connect.application.reception.ReceptionTurnCoordinator;
 import br.com.urbana.connect.domain.conversation.port.out.WhatsAppMessageGateway;
 import br.com.urbana.connect.domain.reception.model.HumanAttendance;
+import br.com.urbana.connect.domain.reception.model.HumanAttendanceStatus;
 import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
 import br.com.urbana.connect.domain.reception.model.ReceptionMessage;
 import br.com.urbana.connect.domain.reception.model.ReceptionMessageDirection;
@@ -27,6 +28,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -432,8 +435,8 @@ class OperatorPanelServiceTest {
     }
 
     private static final class MemoryAttendance implements HumanAttendanceGateway {
-        private final Map<String, HumanAttendance> values = new HashMap<>();
-        private List<HumanAttendance> saved = new ArrayList<>();
+        private final Map<String, HumanAttendance> values = new ConcurrentHashMap<>();
+        private final List<HumanAttendance> saved = new ArrayList<>();
 
         @Override public Optional<HumanAttendance> findByConversationId(String conversationId) {
             return Optional.ofNullable(values.get(conversationId));
@@ -447,6 +450,40 @@ class OperatorPanelServiceTest {
 
         @Override public void deleteByConversationId(String conversationId) {
             values.remove(conversationId);
+        }
+
+        @Override public boolean claim(HumanAttendance attendance) {
+            return values.putIfAbsent(attendance.conversationId(), attendance) == null;
+        }
+
+        @Override public List<HumanAttendance> findUnattributed() {
+            return values.values().stream().filter(attendance -> attendance.operatorId() == null).toList();
+        }
+
+        @Override public boolean deleteUnattributed(String conversationId) {
+            return removeIf(conversationId, attendance -> attendance.operatorId() == null);
+        }
+
+        @Override public List<HumanAttendance> findByOperatorId(String operatorId) {
+            return values.values().stream().filter(attendance -> belongsTo(attendance, operatorId)).toList();
+        }
+
+        @Override public boolean releaseOwnedBy(String conversationId, String operatorId) {
+            return removeIf(conversationId, attendance -> belongsTo(attendance, operatorId));
+        }
+
+        @Override public boolean releaseIfUnchanged(HumanAttendance expected) {
+            return values.remove(expected.conversationId(), expected);
+        }
+
+        private boolean removeIf(String conversationId, Predicate<HumanAttendance> condition) {
+            HumanAttendance current = values.get(conversationId);
+            return current != null && condition.test(current) && values.remove(conversationId, current);
+        }
+
+        private boolean belongsTo(HumanAttendance attendance, String operatorId) {
+            return attendance.status() == HumanAttendanceStatus.ASSUMED
+                    && operatorId != null && operatorId.equals(attendance.operatorId());
         }
     }
 

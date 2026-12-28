@@ -4,10 +4,12 @@ public final class OperatorPanelException extends RuntimeException {
     public enum Code {
         NOT_FOUND,
         NOT_HUMAN,
+        ALREADY_ASSUMED,
         NOT_ASSUMED,
         RECIPIENT_UNAVAILABLE,
         WINDOW_CLOSED,
-        SEND_FAILED
+        SEND_FAILED,
+        CONFLICT
     }
 
     private final Code code;

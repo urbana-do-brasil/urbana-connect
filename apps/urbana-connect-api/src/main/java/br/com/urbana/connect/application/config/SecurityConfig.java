@@ -20,6 +20,8 @@ public class SecurityConfig {
             @Value("${hermes.poc.enabled:false}") boolean pocEnabled,
             @Value("${urbana.payments.poc-api.enabled:false}") boolean paymentsPocEnabled,
             @Value("${operator.panel.enabled:false}") boolean operatorPanelEnabled,
+            @Value("${operator.identity.enabled:false}") boolean operatorIdentityEnabled,
+            @Value("${operator.legacy-reconciliation.enabled:false}") boolean operatorLegacyReconciliationEnabled,
             Environment environment) throws Exception {
         http
             .csrf(AbstractHttpConfigurer::disable)
@@ -59,9 +61,31 @@ public class SecurityConfig {
                 if (paymentsPocEnabled) {
                     auth.requestMatchers("/api/poc/payments/**").permitAll();
                 }
-                if (pocEnabled && operatorPanelEnabled) {
-                    // The controller enforces its own required bearer token;
-                    // no history or outbound operator route is anonymous.
+                if (operatorIdentityEnabled) {
+                    // These endpoints enforce their own origin and session checks.
+                    auth.requestMatchers(HttpMethod.POST, "/api/operator/session", "/api/operator/session/activity",
+                                    "/api/operator/session/first-access", "/api/operator/session/password")
+                            .permitAll();
+                    auth.requestMatchers(HttpMethod.GET, "/api/operator/session").permitAll();
+                    auth.requestMatchers(HttpMethod.DELETE, "/api/operator/session").permitAll();
+                    auth.requestMatchers(HttpMethod.GET, "/api/operator/conversations",
+                            "/api/operator/conversations/*").permitAll();
+                    auth.requestMatchers(HttpMethod.POST, "/api/operator/conversations/*/assume",
+                            "/api/operator/conversations/*/ownership/urba").permitAll();
+                    auth.requestMatchers(HttpMethod.POST, "/api/operator/conversations/*/release").permitAll();
+                    auth.requestMatchers(HttpMethod.POST, "/api/operator/conversations/*/messages",
+                            "/api/operator/conversations/*/messages/reconcile").permitAll();
+                    if (operatorLegacyReconciliationEnabled) {
+                        auth.requestMatchers(HttpMethod.POST,
+                                "/api/operator/admin/legacy-attendance/reconcile").permitAll();
+                    }
+                    auth.requestMatchers("/api/operator/accounts", "/api/operator/accounts/**").permitAll();
+                }
+                if (pocEnabled && operatorPanelEnabled && !operatorIdentityEnabled) {
+                    // The legacy controller enforces its own required bearer
+                    // token; no history or outbound operator route is anonymous.
+                    // When individual identity is enabled the legacy surface is
+                    // disabled so shared tokens cannot read operator data.
                     auth.requestMatchers("/api/operator/**").permitAll();
                 }
                 auth.anyRequest().authenticated();
