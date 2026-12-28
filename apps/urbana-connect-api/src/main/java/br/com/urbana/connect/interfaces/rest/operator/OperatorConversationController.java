@@ -6,6 +6,7 @@ import br.com.urbana.connect.application.operator.OperatorConversationReleaseSer
 import br.com.urbana.connect.application.operator.OperatorConversationReturnException;
 import br.com.urbana.connect.application.operator.OperatorConversationReturnService;
 import br.com.urbana.connect.application.operator.OperatorPanelException;
+import br.com.urbana.connect.application.operator.identity.OperatorAccountException;
 import br.com.urbana.connect.application.operator.identity.OperatorIdentity;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.beans.factory.annotation.Value;
@@ -98,7 +99,10 @@ public class OperatorConversationController {
                 return error(HttpStatus.BAD_REQUEST, "invalid_contact");
             }
             try {
-                return ok(ownership.assume(contactId, principal));
+                return identity.withAccountLifecycle(principal.id(), accountId ->
+                        withSession(token, current -> ok(ownership.assume(contactId, current))));
+            } catch (OperatorAccountException failure) {
+                return OperatorHttpErrors.rejected(failure);
             } catch (OperatorPanelException failure) {
                 return mapped(failure);
             }

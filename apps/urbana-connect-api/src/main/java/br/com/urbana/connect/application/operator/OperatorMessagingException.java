@@ -19,18 +19,35 @@ public final class OperatorMessagingException extends RuntimeException {
     }
 
     private final Code code;
+    private final transient PendingMessage pending;
 
     public OperatorMessagingException(Code code, String message) {
-        super(message);
-        this.code = code;
+        this(code, message, null, null);
     }
 
     public OperatorMessagingException(Code code, String message, Throwable cause) {
+        this(code, message, cause, null);
+    }
+
+    private OperatorMessagingException(Code code, String message, Throwable cause, PendingMessage pending) {
         super(message, cause);
         this.code = code;
+        this.pending = pending;
+    }
+
+    public static OperatorMessagingException pending(String idempotencyKey, String text) {
+        return new OperatorMessagingException(Code.MESSAGE_PENDING,
+                "Há uma mensagem pendente de confirmação. Concilie-a antes de novo envio manual.",
+                null, new PendingMessage(idempotencyKey, text));
+    }
+
+    public PendingMessage pending() {
+        return pending;
     }
 
     public Code code() {
         return code;
     }
+
+    public record PendingMessage(String idempotencyKey, String text) { }
 }

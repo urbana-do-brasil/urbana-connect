@@ -140,6 +140,10 @@ public class OperatorConversationMessagingController {
             case SEND_FAILED, SEND_PENDING -> HttpStatus.BAD_GATEWAY;
             default -> HttpStatus.CONFLICT;
         };
+        if (failure.pending() != null) {
+            return response(status).body(new PendingError(
+                    failure.code().name(), failure.getMessage(), failure.pending()));
+        }
         return response(status).body(new OperatorError(failure.code().name(), failure.getMessage()));
     }
 
@@ -170,4 +174,7 @@ public class OperatorConversationMessagingController {
     }
 
     public record OperatorError(String code, String message) { }
+
+    public record PendingError(String code, String message,
+                               OperatorMessagingException.PendingMessage pending) { }
 }

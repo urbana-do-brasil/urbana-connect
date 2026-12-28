@@ -219,22 +219,24 @@ public final class OperatorConversationReleaseService {
     private void audit(String actorId, String subjectId, String conversationRef, String result) {
         AUDIT.info("event=operator_conversation_release at={} action=release_conversation actorId={} "
                         + "subjectId={} conversationRef={} result={}",
-                clock.instant(), actorId,
-                subjectId == null || subjectId.isBlank() ? "-" : subjectId,
-                conversationRef == null || conversationRef.isBlank() ? "-" : conversationRef, result);
+                clock.instant(), safe(actorId), safe(subjectId), safe(conversationRef), result);
     }
 
     private void auditAccount(String actorId, String accountId, String conversationRef, String result) {
         AUDIT.info("event=operator_conversation_release at={} action=account_deactivate actorId={} "
                         + "subjectId={} conversationRef={} result={}",
-                clock.instant(), actorId, accountId, conversationRef, result);
+                clock.instant(), safe(actorId), safe(accountId), safe(conversationRef), result);
     }
 
     private void auditSummary(String actorId, String accountId, String result, int examined,
                               int released, int skipped) {
         AUDIT.info("event=operator_conversation_release at={} action=account_deactivate_summary "
                         + "actorId={} subjectId={} conversationRef=- result={} examined={} released={} skipped={}",
-                clock.instant(), actorId, accountId, result, examined, released, skipped);
+                clock.instant(), safe(actorId), safe(accountId), result, examined, released, skipped);
+    }
+
+    private static String safe(String value) {
+        return value == null || value.isBlank() ? "-" : value.replaceAll("[\\r\\n]", "_");
     }
 
     private static void require(String value, String field) {

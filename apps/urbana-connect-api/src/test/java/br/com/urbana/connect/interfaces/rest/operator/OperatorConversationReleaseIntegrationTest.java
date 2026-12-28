@@ -32,6 +32,7 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.testcontainers.containers.MongoDBContainer;
@@ -53,6 +54,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static br.com.urbana.connect.interfaces.rest.operator.OperatorRaceTestSupport.observeBusyLease;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -101,7 +103,7 @@ class OperatorConversationReleaseIntegrationTest {
     WhatsAppMessageGateway whatsAppMessageGateway;
 
     @Autowired MockMvc mvc;
-    @Autowired MongoTemplate mongoTemplate;
+    @MockitoSpyBean MongoTemplate mongoTemplate;
     @Autowired OperatorIdentity identity;
     @Autowired ObjectMapper objectMapper;
     @Autowired MutableClock clock;
@@ -560,6 +562,7 @@ class OperatorConversationReleaseIntegrationTest {
 
         CountDownLatch responseInside = new CountDownLatch(1);
         CountDownLatch allowResponseFinish = new CountDownLatch(1);
+        CountDownLatch busyLease = observeBusyLease(mongoTemplate, "conv-race-deact");
         AtomicBoolean deactivationCompleted = new AtomicBoolean(false);
         AtomicBoolean responseBeforeDeactivation = new AtomicBoolean(false);
         ExecutorService pool = Executors.newFixedThreadPool(2);
@@ -588,7 +591,7 @@ class OperatorConversationReleaseIntegrationTest {
                 deactivationCompleted.set(true);
                 return status;
             });
-            Thread.sleep(250);
+            assertThat(busyLease.await(5, TimeUnit.SECONDS)).isTrue();
             assertThat(deactivation.isDone()).isFalse();
             allowResponseFinish.countDown();
             assertThat(response.get(10, TimeUnit.SECONDS)).isEqualTo("recorded");

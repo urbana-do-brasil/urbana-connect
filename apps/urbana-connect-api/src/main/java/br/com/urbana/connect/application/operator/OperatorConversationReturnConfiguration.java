@@ -18,6 +18,7 @@ import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.MongoC
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataAgentSessionLinkRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataCustomerFactRepository;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -49,18 +50,25 @@ public class OperatorConversationReturnConfiguration {
             ReceptionTranscriptGateway transcript,
             HumanAttendanceGateway attendance,
             OperatorConversationReturnStore store,
+            OperatorConversationResumeProvider provider,
+            OperatorConversationLock locks,
+            ObjectProvider<Clock> clocks) {
+        return new OperatorConversationReturnService(conversations, transcript, attendance, store,
+                provider, locks, clocks.getIfAvailable(Clock::systemUTC));
+    }
+
+    @Bean
+    OperatorConversationResumeProvider operatorConversationResumeProvider(
             ObjectProvider<HermesResumeGateway> resumeGateway,
             ObjectProvider<HermesSessionService> hermesSessions,
             ObjectProvider<CustomerFactGateway> facts,
             ObjectProvider<ChannelAddressGateway> addresses,
             ObjectProvider<WhatsAppMessageGateway> whatsapp,
-            OperatorConversationLock locks,
-            ObjectProvider<AiFundsGate> aiFundsGate,
-            ObjectProvider<Clock> clocks) {
-        return new OperatorConversationReturnService(conversations, transcript, attendance, store,
+            ObjectProvider<AiFundsGate> aiFundsGate) {
+        return new OperatorConversationResumeProvider(
                 resumeGateway.getIfAvailable(), hermesSessions.getIfAvailable(),
                 facts.getIfAvailable(), addresses.getIfAvailable(), whatsapp.getIfAvailable(),
-                locks, aiFundsGate.getIfAvailable(), clocks.getIfAvailable(Clock::systemUTC));
+                aiFundsGate.getIfAvailable());
     }
 
     /**
@@ -98,7 +106,8 @@ public class OperatorConversationReturnConfiguration {
 
         @Bean
         public HermesSessionService operatorHermesSessionService(
-                HermesSessionsGateway sessions, AgentSessionLinkGateway links,
+                @Qualifier("operatorHermesSessionsGateway") HermesSessionsGateway sessions,
+                @Qualifier("operatorHermesSessionLinkGateway") AgentSessionLinkGateway links,
                 ObjectProvider<Clock> clocks) {
             return new HermesSessionService(sessions, links,
                     clocks.getIfAvailable(Clock::systemUTC));

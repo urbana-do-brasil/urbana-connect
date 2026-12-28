@@ -102,13 +102,17 @@ public class OperatorAccountsController {
                                  @PathVariable String id) {
         requireOrigin(origin);
         OperatorIdentity.Principal actor = requireCeo(token, "account_deactivate");
+        return identity.withAccountLifecycle(id, accountId -> deactivateLocked(actor, accountId));
+    }
+
+    private ResponseEntity<?> deactivateLocked(OperatorIdentity.Principal actor, String accountId) {
         OperatorIdentity.AccountView account;
         try {
-            account = identity.deactivate(actor.id(), id);
+            account = identity.deactivate(actor.id(), accountId);
         } catch (OperatorAccountException failure) {
             if (failure.code() == OperatorAccountException.Code.ACCOUNT_ALREADY_INACTIVE) {
                 try {
-                    releases.recoverPendingRelease(actor.id(), id);
+                    releases.recoverPendingRelease(actor.id(), accountId);
                 } catch (RuntimeException releaseFailure) {
                     return OperatorHttpErrors.error(HttpStatus.INTERNAL_SERVER_ERROR, "release_failed");
                 }
@@ -130,16 +134,19 @@ public class OperatorAccountsController {
                                  @PathVariable String id) {
         requireOrigin(origin);
         OperatorIdentity.Principal actor = requireCeo(token, "account_reactivate");
-        OperatorIdentity.AccountView current = identity.account(id);
+        return identity.withAccountLifecycle(id, accountId -> reactivateLocked(actor, identity.account(accountId)));
+    }
+
+    private ResponseEntity<?> reactivateLocked(OperatorIdentity.Principal actor, OperatorIdentity.AccountView current) {
         if ("ATTENDANT".equals(current.role()) && !current.active()) {
             try {
-                releases.recoverPendingRelease(actor.id(), id);
+                releases.recoverPendingRelease(actor.id(), current.id());
             } catch (RuntimeException releaseFailure) {
                 return OperatorHttpErrors.error(HttpStatus.INTERNAL_SERVER_ERROR, "release_failed");
             }
         }
         return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store")
-                .body(AccountResponse.of(identity.reactivate(actor.id(), id)));
+                .body(AccountResponse.of(identity.reactivate(actor.id(), current.id())));
     }
 
     private void requireOrigin(String origin) {

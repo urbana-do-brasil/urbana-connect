@@ -13,6 +13,7 @@ import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.Spring
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.data.mongodb.core.MongoTemplate;
 
 import java.time.Clock;
 
@@ -28,8 +29,9 @@ import java.time.Clock;
 public class OperatorPanelConfiguration {
 
     @Bean
-    public HumanAttendanceGateway humanAttendanceGateway(SpringDataHumanAttendanceRepository repository) {
-        return new MongoHumanAttendanceGateway(repository);
+    public HumanAttendanceGateway humanAttendanceGateway(SpringDataHumanAttendanceRepository repository,
+                                                         MongoTemplate template) {
+        return new MongoHumanAttendanceGateway(repository, template);
     }
 
     @Bean

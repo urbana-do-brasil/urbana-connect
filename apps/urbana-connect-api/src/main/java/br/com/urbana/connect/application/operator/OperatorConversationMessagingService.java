@@ -14,7 +14,6 @@ import br.com.urbana.connect.domain.reception.model.ReceptionMessageSender;
 import br.com.urbana.connect.domain.reception.model.ReceptionMessageType;
 import br.com.urbana.connect.domain.reception.model.ReceptionMode;
 import br.com.urbana.connect.domain.reception.port.out.ChannelAddressGateway;
-import br.com.urbana.connect.domain.reception.port.out.HumanAttendanceGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionTranscriptGateway;
 import org.slf4j.Logger;
@@ -24,9 +23,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
-import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.Objects;
 import java.util.Optional;
@@ -51,7 +48,6 @@ public final class OperatorConversationMessagingService {
     public static final int MAX_IDEMPOTENCY_KEY_CODE_POINTS = 128;
     static final String ACTION_SEND = "SEND_MESSAGE";
     private static final Logger AUDIT = LoggerFactory.getLogger(OperatorConversationMessagingService.class);
-    private static final Duration CUSTOMER_SERVICE_WINDOW = Duration.ofHours(24);
     private static final Set<OperatorMessageOperationState> OPEN_STATES = Set.of(
             OperatorMessageOperationState.RESERVED,
             OperatorMessageOperationState.SENDING,
@@ -80,24 +76,6 @@ public final class OperatorConversationMessagingService {
         this.operations = Objects.requireNonNull(operations, "operations");
         this.mutationGuard = Objects.requireNonNull(mutationGuard, "mutationGuard");
         this.clock = clock == null ? Clock.systemUTC() : clock;
-    }
-
-    /**
-     * Compatibility constructor for isolated tests that do not wire the
-     * shared durable conversation lock. Production wiring always uses the
-     * {@link OperatorConversationMutationGuard} constructor.
-     */
-    public OperatorConversationMessagingService(ReceptionConversationGateway conversations,
-                                                 ReceptionTranscriptGateway transcript,
-                                                 HumanAttendanceGateway attendance,
-                                                 ChannelAddressGateway addresses,
-                                                 WhatsAppMessageGateway whatsapp,
-                                                 OperatorMessageOperationGateway operations,
-                                                 Clock clock) {
-        this(conversations, transcript, addresses, whatsapp, operations,
-                new OperatorConversationMutationGuard(new PassThroughConversationLock(),
-                        Objects.requireNonNull(attendance, "attendance")),
-                clock);
     }
 
     /**
@@ -179,8 +157,13 @@ public final class OperatorConversationMessagingService {
         if (existing.isPresent()) {
             return handleExisting(existing.orElseThrow(), actor, contactId, conversation, text, eventId);
         }
-        if (!operations.findOpenByConversationId(conversation.id()).isEmpty()) {
+        var unresolved = operations.findOpenByConversationId(conversation.id());
+        if (!unresolved.isEmpty()) {
             audit(actor.id(), "send", conversation.id(), "-", "blocked_pending");
+            var pending = unresolved.size() == 1 ? unresolved.getFirst() : null;
+            if (pending != null && belongsToConversation(pending, conversation)) {
+                throw OperatorMessagingException.pending(pending.idempotencyKey(), pending.text());
+            }
             throw new OperatorMessagingException(OperatorMessagingException.Code.MESSAGE_PENDING,
                     "Há uma mensagem pendente de confirmação. Concilie-a antes de novo envio manual.");
         }
@@ -192,7 +175,7 @@ public final class OperatorConversationMessagingService {
             audit(actor.id(), "send", conversation.id(), "-", "recipient_unavailable");
             throw failure;
         }
-        if (!recipient.synthetic() && !customerWindowOpen(conversation.id())) {
+        if (!recipient.synthetic() && !OperatorCustomerWindow.isOpen(transcript.findByConversationId(conversation.id()), clock.instant())) {
             audit(actor.id(), "send", conversation.id(), "-", "window_closed");
             throw new OperatorMessagingException(OperatorMessagingException.Code.WINDOW_CLOSED,
                     "A janela de atendimento do WhatsApp expirou. Nenhuma mensagem foi enviada.");
@@ -370,10 +353,7 @@ public final class OperatorConversationMessagingService {
                     "Operação de mensagem não encontrada.");
         }
         OperatorMessageOperation operation = found.orElseThrow();
-        if (!operation.actorId().equals(actor.id())
-                || !operation.contactId().equals(contactId)
-                || !operation.conversationId().equals(conversation.id())
-                || !ACTION_SEND.equals(operation.action())) {
+        if (!belongsToConversation(operation, conversation) || !operation.actorId().equals(actor.id())) {
             audit(actor.id(), "reconcile", conversation.id(), operation.eventId(), "idempotency_conflict");
             throw new OperatorMessagingException(OperatorMessagingException.Code.IDEMPOTENCY_CONFLICT,
                     "A chave de idempotência pertence a outra operação.");
@@ -426,6 +406,14 @@ public final class OperatorConversationMessagingService {
             return new SendReceipt(contactId, operation.eventId(), "SENT", false,
                     "Envio confirmado na conciliação.", operation.text(), stored.createdAt());
         }
+        Optional<ReceptionMessage> canonical = transcript.findByEventId(operation.eventId());
+        if (canonical.isPresent()) {
+            operations.transition(key, OPEN_STATES, OperatorMessageOperationState.SENT,
+                    null, null, canonical.get().createdAt(), now, now);
+            audit(actor.id(), "reconcile", conversation.id(), operation.eventId(), "already_resolved");
+            throw new OperatorMessagingException(OperatorMessagingException.Code.ALREADY_RESOLVED,
+                    "A mensagem já está registrada como enviada no histórico.");
+        }
         Optional<OperatorMessageOperation> updated = operations.transition(key, OPEN_STATES,
                 OperatorMessageOperationState.FAILED, "RECONCILED_NOT_SENT", null, now, now, now);
         if (updated.isEmpty()) {
@@ -434,6 +422,13 @@ public final class OperatorConversationMessagingService {
         audit(actor.id(), "reconcile", conversation.id(), operation.eventId(), "reconciled_failed");
         return new SendReceipt(contactId, operation.eventId(), "FAILED", false,
                 "Falha confirmada na conciliação; novo envio manual permitido.", null, null);
+    }
+
+    private static boolean belongsToConversation(OperatorMessageOperation operation,
+                                                  ReceptionConversation conversation) {
+        return operation.contactId().equals(conversation.contactId())
+                && operation.conversationId().equals(conversation.id())
+                && ACTION_SEND.equals(operation.action());
     }
 
     private SendReceipt reloadAfterConcurrentReconcile(OperatorMessageOperation operation,
@@ -529,17 +524,6 @@ public final class OperatorConversationMessagingService {
         return new Recipient(address, address.startsWith("poc:"));
     }
 
-    private boolean customerWindowOpen(String conversationId) {
-        Instant now = clock.instant();
-        return transcript.findByConversationId(conversationId).stream()
-                .filter(message -> message.direction() == ReceptionMessageDirection.INBOUND
-                        && message.senderType() == ReceptionMessageSender.CONTACT)
-                .map(ReceptionMessage::createdAt)
-                .max(Comparator.naturalOrder())
-                .map(lastInbound -> now.isBefore(lastInbound.plus(CUSTOMER_SERVICE_WINDOW)))
-                .orElse(false);
-    }
-
     private ReceptionMessage canonicalMessage(OperatorMessageOperation operation, Instant createdAt) {
         return new ReceptionMessage(UUID.randomUUID().toString(), operation.eventId(),
                 "operator:" + operation.idempotencyKey(), operation.conversationId(),
@@ -621,13 +605,6 @@ public final class OperatorConversationMessagingService {
                               String message, String text, Instant sentAt) { }
 
     private record Recipient(String address, boolean synthetic) { }
-
-    private static final class PassThroughConversationLock implements OperatorConversationLock {
-        @Override
-        public <T> T withLock(String conversationId, Supplier<T> action) {
-            return action.get();
-        }
-    }
 
     private static final class LockEntry {
         private final ReentrantLock lock = new ReentrantLock();

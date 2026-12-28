@@ -10,6 +10,7 @@ import br.com.urbana.connect.domain.reception.port.out.ReceptionTranscriptGatewa
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataHumanAttendanceRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.data.mongodb.core.MongoTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -19,6 +20,7 @@ class OperatorPanelConfigurationTest {
             .withUserConfiguration(OperatorPanelConfiguration.class)
             .withBean(SpringDataHumanAttendanceRepository.class,
                     () -> mock(SpringDataHumanAttendanceRepository.class))
+            .withBean(MongoTemplate.class, () -> mock(MongoTemplate.class))
             .withBean(ReceptionConversationGateway.class, () -> mock(ReceptionConversationGateway.class))
             .withBean(ReceptionTranscriptGateway.class, () -> mock(ReceptionTranscriptGateway.class))
             .withBean(ChannelAddressGateway.class, () -> mock(ChannelAddressGateway.class))

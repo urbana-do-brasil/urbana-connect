@@ -1,5 +1,6 @@
 package br.com.urbana.connect.application.operator.identity;
 
+import br.com.urbana.connect.application.operator.OperatorConversationLock;
 import org.bson.Document;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,6 +31,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 @Service
@@ -49,12 +51,15 @@ public class OperatorIdentity {
     private static final Logger AUDIT = LoggerFactory.getLogger(OperatorIdentity.class);
     private final MongoTemplate mongo;
     private final Clock clock;
+    private final OperatorConversationLock accountLocks;
     private final BCryptPasswordEncoder passwords = new BCryptPasswordEncoder(12);
     private final SecureRandom random = new SecureRandom();
     private final String dummyHash;
 
-    public OperatorIdentity(MongoTemplate mongo, ObjectProvider<Clock> clocks) {
+    public OperatorIdentity(MongoTemplate mongo, ObjectProvider<Clock> clocks,
+                            OperatorConversationLock accountLocks) {
         this.mongo = mongo;
+        this.accountLocks = accountLocks;
         this.clock = clocks.getIfAvailable(Clock::systemUTC);
         this.dummyHash = passwords.encode(newToken());
         mongo.indexOps(ACCOUNTS).ensureIndex(new Index().on("email", Sort.Direction.ASC).unique());
@@ -69,13 +74,13 @@ public class OperatorIdentity {
     public void bootstrapCeo(String email, String name, String password) {
         String normalized = normalizeEmail(email);
         if (normalized == null || name == null || name.isBlank() || name.length() > 160
-                || !validPassword(password) || password.length() < 12) {
+                || !validNewPassword(password)) {
             throw new IllegalStateException("Invalid operator CEO bootstrap configuration");
         }
         Account existing = findCeo();
         if (existing == null) {
             Account initial = new Account(UUID.randomUUID().toString(), name.trim(), normalized,
-                    "CEO", true, passwords.encode(password), null, null);
+                    "CEO", true, passwords.encode(password), null, null, 0L);
             try {
                 mongo.insert(initial, ACCOUNTS);
                 audit("bootstrap", "system", initial.id(), "created");
@@ -113,13 +118,22 @@ public class OperatorIdentity {
 
         String token = newToken();
         mongo.insert(new Session(digest(token), account.id(), now.plus(IDLE_LIMIT),
-                now.plus(ABSOLUTE_LIMIT)), SESSIONS);
+                now.plus(ABSOLUTE_LIMIT), credentialVersion(account)), SESSIONS);
         audit("login", account.id(), account.id(), "created");
         return new Login(Limit.OK, token, principal(account));
     }
 
     public Optional<Principal> current(String token) {
         return resolve(token, false).map(Authorized::principal);
+    }
+
+    public <T> T withAccountLifecycle(String accountId, Function<String, T> action) {
+        String canonicalId = findAccount(accountId).id();
+        try {
+            return accountLocks.withLock("operator-account:" + canonicalId, () -> action.apply(canonicalId));
+        } catch (OperatorConversationLock.BusyException busy) {
+            throw new OperatorAccountException(OperatorAccountException.Code.CONFLICT);
+        }
     }
 
     /**
@@ -164,7 +178,7 @@ public class OperatorIdentity {
         String code = newToken();
         Instant now = clock.instant();
         Account account = new Account(id, cleanName, normalized, "ATTENDANT", true,
-                null, digest(code), now.plus(ACCESS_CODE_TTL));
+                null, digest(code), now.plus(ACCESS_CODE_TTL), 0L);
         try {
             mongo.insert(account, ACCOUNTS);
         } catch (DuplicateKeyException duplicate) {
@@ -188,20 +202,20 @@ public class OperatorIdentity {
     public IssuedAccess resetAccess(String actorId, String id) {
         Account account = findAccount(id);
         if ("CEO".equals(account.role())) {
-            audit("access_reset", actorId, id, "ceo_protected");
+            audit("access_reset", actorId, account.id(), "ceo_protected");
             throw new OperatorAccountException(OperatorAccountException.Code.CEO_PROTECTED);
         }
         if (!account.active()) {
-            audit("access_reset", actorId, id, "inactive");
+            audit("access_reset", actorId, account.id(), "inactive");
             throw new OperatorAccountException(OperatorAccountException.Code.ACCOUNT_INACTIVE);
         }
         Instant now = clock.instant();
         String code = newToken();
-        Query query = Query.query(Criteria.where("_id").is(id).and("role").is("ATTENDANT")
-                .and("active").is(true));
+        Query query = Query.query(Criteria.where("_id").is(account.id()).and("role").is("ATTENDANT")
+                .and("active").is(true).and("credentialVersion").is(account.credentialVersion()));
         Update update = new Update().set("accessCodeHash", digest(code))
                 .set("accessCodeExpiresAt", now.plus(ACCESS_CODE_TTL))
-                .unset("passwordHash");
+                .unset("passwordHash").set("credentialVersion", credentialVersion(account) + 1);
         Account updated = mongo.findAndModify(query, update,
                 FindAndModifyOptions.options().returnNew(true), Account.class, ACCOUNTS);
         if (updated == null) {
@@ -209,10 +223,11 @@ public class OperatorIdentity {
             if ("CEO".equals(current.role())) {
                 throw new OperatorAccountException(OperatorAccountException.Code.CEO_PROTECTED);
             }
-            throw new OperatorAccountException(OperatorAccountException.Code.ACCOUNT_INACTIVE);
+            throw new OperatorAccountException(current.active()
+                    ? OperatorAccountException.Code.CONFLICT : OperatorAccountException.Code.ACCOUNT_INACTIVE);
         }
-        revokeAllSessions(id);
-        audit("access_reset", actorId, id, "issued");
+        revokePriorSessions(updated.id(), credentialVersion(updated));
+        audit("access_reset", actorId, updated.id(), "issued");
         return new IssuedAccess(view(updated), code);
     }
 
@@ -243,16 +258,18 @@ public class OperatorIdentity {
                 .and("active").is(true)
                 .and("passwordHash").is(null)
                 .and("accessCodeHash").is(account.accessCodeHash())
-                .and("accessCodeExpiresAt").gt(now));
+                .and("accessCodeExpiresAt").gt(now)
+                .and("credentialVersion").is(account.credentialVersion()));
         Update update = new Update().set("passwordHash", hash)
-                .unset("accessCodeHash").unset("accessCodeExpiresAt");
+                .unset("accessCodeHash").unset("accessCodeExpiresAt")
+                .set("credentialVersion", credentialVersion(account) + 1);
         Account updated = mongo.findAndModify(query, update,
                 FindAndModifyOptions.options().returnNew(true), Account.class, ACCOUNTS);
         if (updated == null) {
             audit("first_access", null, account.id(), "rejected");
             return FirstAccessOutcome.INVALID_CODE;
         }
-        revokeAllSessions(updated.id());
+        revokePriorSessions(updated.id(), credentialVersion(updated));
         audit("first_access", updated.id(), updated.id(), "completed");
         return FirstAccessOutcome.COMPLETED;
     }
@@ -264,7 +281,7 @@ public class OperatorIdentity {
         if (!validNewPassword(newPassword)) {
             throw new OperatorAccountException(OperatorAccountException.Code.INVALID_PASSWORD);
         }
-        if (currentPassword == null || currentPassword.isBlank() || currentPassword.length() > 72) {
+        if (!validPassword(currentPassword)) {
             throw new OperatorAccountException(OperatorAccountException.Code.INVALID_CURRENT_PASSWORD);
         }
         Account account = mongo.findById(actor.id(), Account.class, ACCOUNTS);
@@ -275,30 +292,34 @@ public class OperatorIdentity {
             audit("password_change", actor.id(), account.id(), "rejected");
             throw new OperatorAccountException(OperatorAccountException.Code.INVALID_CURRENT_PASSWORD);
         }
-        Query query = Query.query(Criteria.where("_id").is(account.id()).and("active").is(true));
+        long nextVersion = credentialVersion(account) + 1;
+        Query query = Query.query(Criteria.where("_id").is(account.id()).and("active").is(true)
+                .and("passwordHash").is(account.passwordHash())
+                .and("credentialVersion").is(account.credentialVersion()));
         Update update = new Update().set("passwordHash", passwords.encode(newPassword))
-                .unset("accessCodeHash").unset("accessCodeExpiresAt");
+                .unset("accessCodeHash").unset("accessCodeExpiresAt").set("credentialVersion", nextVersion);
         if (mongo.updateFirst(query, update, ACCOUNTS).getMatchedCount() == 0) {
             throw new OperatorAccountException(OperatorAccountException.Code.UNAUTHORIZED);
         }
-        revokeAllSessions(account.id());
+        revokePriorSessions(account.id(), nextVersion);
         audit("password_change", actor.id(), account.id(), "changed");
     }
 
     public AccountView deactivate(String actorId, String id) {
         Account account = findAccount(id);
         if ("CEO".equals(account.role())) {
-            audit("account_deactivate", actorId, id, "ceo_protected");
+            audit("account_deactivate", actorId, account.id(), "ceo_protected");
             throw new OperatorAccountException(OperatorAccountException.Code.CEO_PROTECTED);
         }
         if (!account.active()) {
-            audit("account_deactivate", actorId, id, "already_inactive");
+            audit("account_deactivate", actorId, account.id(), "already_inactive");
             throw new OperatorAccountException(OperatorAccountException.Code.ACCOUNT_ALREADY_INACTIVE);
         }
-        Query query = Query.query(Criteria.where("_id").is(id).and("role").is("ATTENDANT")
-                .and("active").is(true));
+        Query query = Query.query(Criteria.where("_id").is(account.id()).and("role").is("ATTENDANT")
+                .and("active").is(true).and("credentialVersion").is(account.credentialVersion()));
         Update update = new Update().set("active", false)
-                .unset("accessCodeHash").unset("accessCodeExpiresAt");
+                .unset("accessCodeHash").unset("accessCodeExpiresAt")
+                .set("credentialVersion", credentialVersion(account) + 1);
         Account updated = mongo.findAndModify(query, update,
                 FindAndModifyOptions.options().returnNew(true), Account.class, ACCOUNTS);
         if (updated == null) {
@@ -311,19 +332,19 @@ public class OperatorIdentity {
             }
             throw new OperatorAccountException(OperatorAccountException.Code.CONFLICT);
         }
-        revokeAllSessions(id);
-        audit("account_deactivate", actorId, id, "deactivated");
+        revokePriorSessions(updated.id(), credentialVersion(updated));
+        audit("account_deactivate", actorId, updated.id(), "deactivated");
         return view(updated);
     }
 
     public AccountView reactivate(String actorId, String id) {
         Account account = findAccount(id);
         if ("CEO".equals(account.role())) {
-            audit("account_reactivate", actorId, id, "ceo_protected");
+            audit("account_reactivate", actorId, account.id(), "ceo_protected");
             throw new OperatorAccountException(OperatorAccountException.Code.CEO_PROTECTED);
         }
         if (account.active()) {
-            audit("account_reactivate", actorId, id, "already_active");
+            audit("account_reactivate", actorId, account.id(), "already_active");
             throw new OperatorAccountException(OperatorAccountException.Code.ACCOUNT_ALREADY_ACTIVE);
         }
         Query query = Query.query(Criteria.where("_id").is(id).and("role").is("ATTENDANT")
@@ -341,7 +362,7 @@ public class OperatorIdentity {
             }
             throw new OperatorAccountException(OperatorAccountException.Code.CONFLICT);
         }
-        audit("account_reactivate", actorId, id, "reactivated");
+        audit("account_reactivate", actorId, updated.id(), "reactivated");
         return view(updated);
     }
 
@@ -361,7 +382,9 @@ public class OperatorIdentity {
             return Optional.empty();
         }
         Account account = mongo.findById(session.accountId(), Account.class, ACCOUNTS);
-        if (account == null || !account.active()) {
+        if (account == null || !account.active() || account.passwordHash() == null
+                || session.credentialVersion() == null
+                || session.credentialVersion() != credentialVersion(account)) {
             mongo.remove(live, SESSIONS);
             return Optional.empty();
         }
@@ -401,8 +424,15 @@ public class OperatorIdentity {
         return account;
     }
 
-    private void revokeAllSessions(String accountId) {
-        mongo.remove(Query.query(Criteria.where("accountId").is(accountId)), SESSIONS);
+    private void revokePriorSessions(String accountId, long currentVersion) {
+        Query stale = Query.query(Criteria.where("accountId").is(accountId).orOperator(
+                Criteria.where("credentialVersion").is(null),
+                Criteria.where("credentialVersion").lt(currentVersion)));
+        mongo.remove(stale, SESSIONS);
+    }
+
+    private static long credentialVersion(Account account) {
+        return account.credentialVersion() == null ? 0 : account.credentialVersion();
     }
 
     private Account findCeo() {
@@ -463,7 +493,11 @@ public class OperatorIdentity {
 
     private void audit(String action, String actorId, String subjectId, String result) {
         AUDIT.info("event=operator_identity at={} action={} actorId={} subjectId={} result={}",
-                clock.instant(), action, actorId, subjectId, result);
+                clock.instant(), action, safe(actorId), safe(subjectId), result);
+    }
+
+    private static String safe(String value) {
+        return value == null || value.isBlank() ? "-" : value.replaceAll("[\\r\\n]", "_");
     }
 
     public enum Limit { OK, UNAUTHORIZED, RATE_LIMITED }
@@ -474,7 +508,9 @@ public class OperatorIdentity {
     public record IssuedAccess(AccountView account, String accessCode) {}
     private record Authorized(Principal principal) {}
     private record Account(@Id String id, String name, String email, String role, boolean active,
-                           String passwordHash, String accessCodeHash, Instant accessCodeExpiresAt) {}
-    private record Session(@Id String id, String accountId, Instant expiresAt, Instant absoluteExpiry) {}
+                           String passwordHash, String accessCodeHash, Instant accessCodeExpiresAt,
+                           Long credentialVersion) {}
+    private record Session(@Id String id, String accountId, Instant expiresAt, Instant absoluteExpiry,
+                           Long credentialVersion) {}
     private record LoginCounter(@Id String id, long attempts, Instant expiresAt) {}
 }

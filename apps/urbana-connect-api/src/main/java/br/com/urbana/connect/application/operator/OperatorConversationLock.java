@@ -10,12 +10,7 @@ import java.util.function.Supplier;
 public interface OperatorConversationLock {
     <T> T withLock(String conversationId, Supplier<T> action);
 
-    default void runLocked(String conversationId, Runnable action) {
-        withLock(conversationId, () -> {
-            action.run();
-            return null;
-        });
-    }
+    default void requireHeld(String conversationId) { }
 
     final class BusyException extends IllegalStateException {
         public BusyException() {

@@ -1,12 +1,9 @@
 package br.com.urbana.connect.application.operator;
 
-import br.com.urbana.connect.application.funds.AiFundsGate;
 import br.com.urbana.connect.application.operator.OperatorConversationReturnException.Code;
 import br.com.urbana.connect.application.operator.OperatorConversationReturnRecord.Outcome;
 import br.com.urbana.connect.application.operator.OperatorConversationReturnRecord.State;
 import br.com.urbana.connect.application.operator.identity.OperatorIdentity;
-import br.com.urbana.connect.application.reception.HermesSessionService;
-import br.com.urbana.connect.domain.conversation.port.out.WhatsAppMessageGateway;
 import br.com.urbana.connect.domain.reception.model.ConversationVersionConflictException;
 import br.com.urbana.connect.domain.reception.model.CustomerFact;
 import br.com.urbana.connect.domain.reception.model.HumanAttendance;
@@ -19,8 +16,6 @@ import br.com.urbana.connect.domain.reception.model.ReceptionMessageType;
 import br.com.urbana.connect.domain.reception.model.ReceptionMode;
 import br.com.urbana.connect.domain.reception.model.ReceptionEventIds;
 import br.com.urbana.connect.domain.reception.model.ResumeStatus;
-import br.com.urbana.connect.domain.reception.port.out.ChannelAddressGateway;
-import br.com.urbana.connect.domain.reception.port.out.CustomerFactGateway;
 import br.com.urbana.connect.domain.reception.port.out.HermesResumeGateway;
 import br.com.urbana.connect.domain.reception.port.out.HumanAttendanceGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
@@ -34,7 +29,6 @@ import org.slf4j.LoggerFactory;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.Comparator;
 import java.util.HexFormat;
@@ -55,14 +49,17 @@ import java.util.concurrent.atomic.AtomicReference;
  * repeated automatically.
  */
 public final class OperatorConversationReturnService {
-    private static final Logger AUDIT =
-            LoggerFactory.getLogger(OperatorConversationReturnService.class);
     private static final Logger LOGGER =
             LoggerFactory.getLogger(OperatorConversationReturnService.class);
-    private static final Duration CUSTOMER_SERVICE_WINDOW = Duration.ofHours(24);
     private static final int RESUME_CONTRACT_VERSION = 1;
     private static final String SAFE_RESUME_FAILURE = "RESUME_UNAVAILABLE";
-    private static final String AI_FUNDS_RESUME_FAILURE = "AI_FUNDS_EXHAUSTED";
+    private static final String ABANDONED_RESUME_FAILURE = "RESUME_INTERRUPTED";
+    private static final String HUMAN = "HUMAN";
+    private static final String HUMAN_TO_HUMAN = "HUMAN->HUMAN";
+    private static final String NOT_APPLICABLE = "NOT_APPLICABLE";
+    private static final String VERSION_CONFLICT = "version_conflict";
+    private static final String IDEMPOTENT = "idempotent";
+    private static final String BRIEFING = "BRIEFING";
     private static final String VERSION_CONFLICT_MESSAGE =
             "A conversa mudou; atualize o estado e confirme novamente.";
     private static final String UNCERTAIN_MESSAGE =
@@ -75,13 +72,8 @@ public final class OperatorConversationReturnService {
     private final ReceptionTranscriptGateway transcript;
     private final HumanAttendanceGateway attendance;
     private final OperatorConversationReturnStore store;
-    private final HermesResumeGateway resumeGateway;
-    private final HermesSessionService hermesSessions;
-    private final CustomerFactGateway facts;
-    private final ChannelAddressGateway addresses;
-    private final WhatsAppMessageGateway whatsapp;
+    private final OperatorConversationResumeProvider provider;
     private final OperatorConversationLock locks;
-    private final AiFundsGate aiFundsGate;
     private final Clock clock;
     private final Object[] keyLocks = new Object[64];
 
@@ -89,25 +81,15 @@ public final class OperatorConversationReturnService {
                                              ReceptionTranscriptGateway transcript,
                                              HumanAttendanceGateway attendance,
                                              OperatorConversationReturnStore store,
-                                             HermesResumeGateway resumeGateway,
-                                             HermesSessionService hermesSessions,
-                                             CustomerFactGateway facts,
-                                             ChannelAddressGateway addresses,
-                                             WhatsAppMessageGateway whatsapp,
+                                             OperatorConversationResumeProvider provider,
                                              OperatorConversationLock locks,
-                                             AiFundsGate aiFundsGate,
                                              Clock clock) {
         this.conversations = Objects.requireNonNull(conversations, "conversations");
         this.transcript = Objects.requireNonNull(transcript, "transcript");
         this.attendance = Objects.requireNonNull(attendance, "attendance");
         this.store = Objects.requireNonNull(store, "store");
-        this.resumeGateway = resumeGateway;
-        this.hermesSessions = hermesSessions;
-        this.facts = facts;
-        this.addresses = addresses;
-        this.whatsapp = whatsapp;
+        this.provider = Objects.requireNonNull(provider, "provider");
         this.locks = Objects.requireNonNull(locks, "locks");
-        this.aiFundsGate = aiFundsGate;
         this.clock = clock == null ? Clock.systemUTC() : clock;
         for (int index = 0; index < keyLocks.length; index++) {
             keyLocks[index] = new Object();
@@ -161,6 +143,29 @@ public final class OperatorConversationReturnService {
         if (existing.isPresent()) {
             return replay(existing.get(), actor, contactId, expectedVersion);
         }
+        ReceptionConversation conversation = requireReturnableOwnership(contactId, actor, expectedVersion);
+        locks.requireHeld(conversation.id());
+        Instant now = clock.instant();
+        OperatorConversationReturnRecord reserved = OperatorConversationReturnRecord.reserve(
+                keyHash, actor.id(), contactId, conversation.id(), expectedVersion, now);
+        if (!store.reserve(reserved)) {
+            OperatorConversationReturnRecord raced = store.find(keyHash)
+                    .orElseThrow(() -> new IllegalStateException(
+                            "return reservation disappeared after duplicate key"));
+            return replay(raced, actor, contactId, expectedVersion);
+        }
+        try {
+            TransitionResult transition = executeTransition(contactId, idempotencyKey, conversation);
+            return completeTransition(actor, conversation.id(), reserved, transition);
+        } catch (ReturnRace race) {
+            return completeRace(actor, conversation.id(), reserved, race);
+        } catch (RuntimeException failure) {
+            throw recordUncertain(actor, conversation.id(), reserved, failure);
+        }
+    }
+
+    private ReceptionConversation requireReturnableOwnership(String contactId, OperatorIdentity.Principal actor,
+                                                               long expectedVersion) {
         Optional<ReceptionConversation> found = conversations.findByContactId(contactId);
         if (found.isEmpty()) {
             audit(actor, "-", "-", "not_found", null, null);
@@ -175,254 +180,185 @@ public final class OperatorConversationReturnService {
         Optional<HumanAttendance> currentAttendance =
                 attendance.findByConversationId(conversation.id());
         if (currentAttendance.isEmpty()) {
-            audit(actor, conversation.id(), "HUMAN->HUMAN", "not_assumed", null, null);
+            audit(actor, conversation.id(), HUMAN_TO_HUMAN, "not_assumed", null, null);
             throw new OperatorConversationReturnException(Code.NOT_ASSUMED,
                     "Assuma a conversa antes de devolvê-la.");
         }
         if (!actor.id().equals(currentAttendance.get().operatorId())) {
-            audit(actor, conversation.id(), "HUMAN->HUMAN", "not_owner", null, null);
+            audit(actor, conversation.id(), HUMAN_TO_HUMAN, "not_owner", null, null);
             throw new OperatorConversationReturnException(Code.ALREADY_ASSUMED,
                     "A conversa está em atendimento por outra pessoa.");
         }
         if (expectedVersion != conversation.version()) {
-            audit(actor, conversation.id(), "HUMAN->HUMAN", "version_conflict",
-                    conversation.resumeId(), "NOT_APPLICABLE");
+            audit(actor, conversation.id(), HUMAN_TO_HUMAN, VERSION_CONFLICT,
+                    conversation.resumeId(), NOT_APPLICABLE);
             throw versionConflict(conversation, conversation.version());
         }
-        Instant now = clock.instant();
-        OperatorConversationReturnRecord reserved = OperatorConversationReturnRecord.reserve(
-                keyHash, actor.id(), contactId, conversation.id(), expectedVersion, now);
-        if (!store.reserve(reserved)) {
-            OperatorConversationReturnRecord raced = store.find(keyHash)
-                    .orElseThrow(() -> new IllegalStateException(
-                            "return reservation disappeared after duplicate key"));
-            return replay(raced, actor, contactId, expectedVersion);
-        }
-        try {
-            TransitionResult transition = executeTransition(contactId, idempotencyKey, expectedVersion,
-                    actor, conversation);
-            if (transition.outcome == Outcome.URBA_CONFIRMED
-                    || transition.outcome == Outcome.URBA_ALREADY_RETURNED) {
-                attendance.deleteIfOwnedBy(conversation.id(), actor.id());
-            }
-            Instant finishedAt = clock.instant();
-            OperatorConversationReturnRecord completed = reserved.complete(
-                    transition.outcome, transition.ownership, transition.resumeStatus,
-                    transition.resumeId, transition.version, transition.proactiveStatus,
-                    transition.proactiveDelivered, finishedAt);
-            OperatorConversationReturnRecord saved = store.complete(keyHash, completed);
-            audit(actor, saved.conversationId(), transitionFor(saved.outcome()), resultFor(saved.outcome()),
-                    saved.resumeId(), saved.proactiveStatus());
-            return responseFrom(saved, false);
-        } catch (ReturnRace race) {
-            if (race.conversation != null && race.conversation.mode() == ReceptionMode.AI) {
-                try {
-                    attendance.deleteIfOwnedBy(conversation.id(), actor.id());
-                } catch (RuntimeException ignored) {
-                    // The conversation is already Urba-owned; a stale attendance
-                    // is hidden from the queue by the AI mode itself.
-                }
-                Instant finishedAt = clock.instant();
-                OperatorConversationReturnRecord completed = reserved.complete(
-                        Outcome.URBA_ALREADY_RETURNED, "URBA",
-                        race.conversation.resumeStatus().name(), race.conversation.resumeId(),
-                        race.conversation.version(), "NOT_APPLICABLE", false, finishedAt);
-                OperatorConversationReturnRecord saved = store.complete(keyHash, completed);
-                audit(actor, saved.conversationId(), "HUMAN->URBA", resultFor(saved.outcome()),
-                        saved.resumeId(), saved.proactiveStatus());
-                return responseFrom(saved, false);
-            }
-            Instant finishedAt = clock.instant();
-            String resumeStatus = race.conversation == null ? ResumeStatus.NONE.name()
-                    : race.conversation.resumeStatus().name();
-            String resumeId = race.conversation == null ? null : race.conversation.resumeId();
-            OperatorConversationReturnRecord completed = reserved.complete(
-                    Outcome.VERSION_CONFLICT, "HUMAN", resumeStatus, resumeId,
-                    race.currentVersion, "NOT_APPLICABLE", false, finishedAt);
-            store.complete(keyHash, completed);
-            audit(actor, conversation.id(), "HUMAN->HUMAN", "version_conflict",
-                    resumeId, "NOT_APPLICABLE");
-            throw versionConflict(race.conversation, race.currentVersion);
-        } catch (RuntimeException failure) {
-            Instant finishedAt = clock.instant();
-            try {
-                store.complete(keyHash, reserved.complete(Outcome.UNCERTAIN, null, null,
-                        null, 0, "NOT_APPLICABLE", false, finishedAt));
-            } catch (RuntimeException ignored) {
-                // Leaving the reservation untouched also prevents automatic retry.
-            }
-            audit(actor, conversation.id(), "-", "uncertain", null, "NOT_APPLICABLE");
-            LOGGER.warn("return transition result uncertain conversationRef={} reason={}",
-                    conversation.id(), failure.getClass().getSimpleName());
-            throw new OperatorConversationReturnException(Code.RESULT_UNCERTAIN, UNCERTAIN_MESSAGE);
-        }
+        return conversation;
     }
 
-    private ReturnResponse replay(OperatorConversationReturnRecord record,
+    private ReturnResponse completeTransition(OperatorIdentity.Principal actor, String conversationId,
+                                              OperatorConversationReturnRecord reserved, TransitionResult transition) {
+        return completeTransition(actor, conversationId, reserved, transition, false);
+    }
+
+    private ReturnResponse completeTransition(OperatorIdentity.Principal actor, String conversationId,
+                                              OperatorConversationReturnRecord reserved, TransitionResult transition,
+                                              boolean ignoreAttendanceFailure) {
+        locks.requireHeld(conversationId);
+        if (transition.outcome == Outcome.URBA_CONFIRMED
+                || transition.outcome == Outcome.URBA_ALREADY_RETURNED) {
+            try {
+                attendance.deleteIfOwnedBy(conversationId, actor.id());
+            } catch (RuntimeException failure) {
+                if (!ignoreAttendanceFailure) {
+                    throw failure;
+                }
+            }
+        }
+        OperatorConversationReturnRecord completed = reserved.complete(
+                transition.outcome, transition.ownership, transition.resumeStatus,
+                transition.resumeId, transition.version, transition.proactiveStatus,
+                transition.proactiveDelivered, clock.instant());
+        OperatorConversationReturnRecord saved = store.complete(reserved.keyHash(), completed);
+        audit(actor, saved.conversationId(), transitionFor(saved.outcome()), resultFor(saved.outcome()),
+                saved.resumeId(), saved.proactiveStatus());
+        return responseFrom(saved, false);
+    }
+
+    private ReturnResponse completeRace(OperatorIdentity.Principal actor, String conversationId,
+                                        OperatorConversationReturnRecord reserved, ReturnRace race) {
+        if (race.conversation != null && race.conversation.mode() == ReceptionMode.AI) {
+            return completeTransition(actor, conversationId, reserved,
+                    transitionAlreadyUrba(race.conversation), true);
+        }
+        String resumeStatus = race.conversation == null ? ResumeStatus.NONE.name()
+                : race.conversation.resumeStatus().name();
+        String resumeId = race.conversation == null ? null : race.conversation.resumeId();
+        OperatorConversationReturnRecord completed = reserved.complete(
+                Outcome.VERSION_CONFLICT, HUMAN, resumeStatus, resumeId,
+                race.currentVersion, NOT_APPLICABLE, false, clock.instant());
+        store.complete(reserved.keyHash(), completed);
+        audit(actor, conversationId, HUMAN_TO_HUMAN, VERSION_CONFLICT, resumeId, NOT_APPLICABLE);
+        throw versionConflict(race.conversation, race.currentVersion);
+    }
+
+    private OperatorConversationReturnException recordUncertain(OperatorIdentity.Principal actor,
+                                                               String conversationId,
+                                                               OperatorConversationReturnRecord reserved,
+                                                               RuntimeException failure) {
+        try {
+            store.complete(reserved.keyHash(), reserved.complete(Outcome.UNCERTAIN, null, null,
+                    null, 0, NOT_APPLICABLE, false, clock.instant()));
+        } catch (RuntimeException writeFailure) {
+            LOGGER.warn("return uncertainty could not be saved conversationRef={} reason={}",
+                    conversationId, writeFailure.getClass().getSimpleName());
+        }
+        audit(actor, conversationId, "-", "uncertain", null, NOT_APPLICABLE);
+        LOGGER.warn("return transition result uncertain conversationRef={} reason={}",
+                conversationId, failure.getClass().getSimpleName());
+        return new OperatorConversationReturnException(Code.RESULT_UNCERTAIN, UNCERTAIN_MESSAGE);
+    }
+
+    private ReturnResponse replay(OperatorConversationReturnRecord receipt,
                                   OperatorIdentity.Principal actor, String contactId,
                                   long expectedVersion) {
-        if (!record.matches(actor.id(), contactId,
+        if (!receipt.matches(actor.id(), contactId,
                 OperatorConversationReturnRecord.ACTION_RETURN_TO_URBA, expectedVersion)) {
             audit(actor, "-", "-", "idempotency_conflict", null, null);
             throw new OperatorConversationReturnException(Code.IDEMPOTENCY_CONFLICT,
                     "A chave de idempotência já foi usada com outros dados.");
         }
-        if (record.state() == State.RESERVED) {
-            audit(actor, record.conversationId(), "-", "idempotency_in_progress",
-                    record.resumeId(), "NOT_APPLICABLE");
+        if (receipt.state() == State.RESERVED) {
+            audit(actor, receipt.conversationId(), "-", "idempotency_in_progress",
+                    receipt.resumeId(), NOT_APPLICABLE);
             throw new OperatorConversationReturnException(Code.IDEMPOTENCY_IN_PROGRESS,
                     "A devolução desta conversa está em andamento ou pendente; "
                             + "não será repetida automaticamente.");
         }
-        if (record.outcome() == Outcome.VERSION_CONFLICT) {
-            Optional<ReceptionConversation> current = conversations.findByContactId(record.contactId());
+        if (receipt.outcome() == Outcome.VERSION_CONFLICT) {
+            Optional<ReceptionConversation> current = conversations.findByContactId(receipt.contactId());
             long currentVersion = current.map(ReceptionConversation::version)
-                    .orElse(record.resultingVersion());
-            audit(actor, record.conversationId(), "HUMAN->HUMAN", "idempotent",
-                    record.resumeId(), "NOT_APPLICABLE");
+                    .orElse(receipt.resultingVersion());
+            audit(actor, receipt.conversationId(), HUMAN_TO_HUMAN, IDEMPOTENT,
+                    receipt.resumeId(), NOT_APPLICABLE);
             throw versionConflict(current.orElse(null), currentVersion);
         }
-        if (record.outcome() == Outcome.UNCERTAIN) {
-            audit(actor, record.conversationId(), "-", "idempotent", null, "NOT_APPLICABLE");
+        if (receipt.outcome() == Outcome.UNCERTAIN) {
+            audit(actor, receipt.conversationId(), "-", IDEMPOTENT, null, NOT_APPLICABLE);
             throw new OperatorConversationReturnException(Code.RESULT_UNCERTAIN, UNCERTAIN_MESSAGE);
         }
-        audit(actor, record.conversationId(), transitionFor(record.outcome()),
-                "idempotent", record.resumeId(), record.proactiveStatus());
-        return responseFrom(record, true);
+        audit(actor, receipt.conversationId(), transitionFor(receipt.outcome()),
+                IDEMPOTENT, receipt.resumeId(), receipt.proactiveStatus());
+        return responseFrom(receipt, true);
     }
 
     private TransitionResult executeTransition(String contactId, String idempotencyKey,
-                                                long expectedVersion,
-                                                OperatorIdentity.Principal actor,
-                                                ReceptionConversation loaded) {
+                                               ReceptionConversation loaded) {
         ReceptionConversation conversation = conversations.findByContactId(contactId).orElse(loaded);
         if (conversation.mode() == ReceptionMode.AI) {
             return transitionAlreadyUrba(conversation);
         }
-        if (conversation.mode() != ReceptionMode.HUMAN) {
+        if (conversation.mode() != ReceptionMode.HUMAN || conversation.version() != loaded.version()) {
             throw new ReturnRace(conversation, conversation.version());
-        }
-        if (expectedVersion != conversation.version()) {
-            throw new ReturnRace(conversation, conversation.version());
-        }
-        if (idempotencyKey.equals(conversation.resumeIdempotencyKey())
-                && (conversation.resumeStatus() == ResumeStatus.FAILED_SAFE
-                || conversation.resumeStatus() == ResumeStatus.SYNCHRONIZING
-                || conversation.resumeStatus() == ResumeStatus.DECIDING)) {
-            return transitionHumanFailed(conversation);
-        }
-        if (idempotencyKey.equals(conversation.resumeIdempotencyKey())
-                && conversation.resumeStatus() == ResumeStatus.RETURNED_TO_HUMAN) {
-            return transitionHumanRefused(conversation);
         }
         if (conversation.resumeStatus() == ResumeStatus.SYNCHRONIZING
                 || conversation.resumeStatus() == ResumeStatus.DECIDING) {
-            return transitionHumanFailed(conversation);
+            return failSafeHuman(contactId, conversation, ABANDONED_RESUME_FAILURE);
         }
-        if (resumeGateway == null) {
-            return failSafeHuman(contactId, conversation, SAFE_RESUME_FAILURE);
+        if (idempotencyKey.equals(conversation.resumeIdempotencyKey())) {
+            if (conversation.resumeStatus() == ResumeStatus.FAILED_SAFE) {
+                return transitionHumanFailed(conversation);
+            }
+            if (conversation.resumeStatus() == ResumeStatus.RETURNED_TO_HUMAN) {
+                return transitionHumanRefused(conversation);
+            }
         }
-        if (aiFundsGate != null && !aiFundsGate.paidInferenceAllowed()) {
-            return failSafeHuman(contactId, conversation, AI_FUNDS_RESUME_FAILURE);
-        }
-        List<ReceptionMessage> messages = transcript.findByConversationId(conversation.id()).stream()
-                .sorted(Comparator.comparing(ReceptionMessage::createdAt)
-                        .thenComparing(ReceptionMessage::eventId))
-                .toList();
+        return provider.resumeBlockReason()
+                .map(reason -> failSafeHuman(contactId, conversation, reason))
+                .orElseGet(() -> attemptResume(contactId, idempotencyKey, conversation));
+    }
+
+    private TransitionResult attemptResume(String contactId, String idempotencyKey,
+                                           ReceptionConversation conversation) {
+        List<ReceptionMessage> messages = orderedTranscript(conversation.id());
         Instant snapshotAt = clock.instant();
-        List<CustomerFact> currentFacts = facts == null ? List.of()
-                : facts.findCurrentByContactId(contactId, snapshotAt).stream()
-                .filter(fact -> fact.isCurrentAt(snapshotAt)).toList();
+        List<CustomerFact> currentFacts = provider.currentFacts(contactId, snapshotAt);
         String resumeId = UUID.nameUUIDFromBytes((conversation.id() + ":" + idempotencyKey)
                 .getBytes(StandardCharsets.UTF_8)).toString();
         List<HermesResumeGateway.ContextMessage> typedMessages = resumeMessages(messages);
         String checksum = resumeChecksum(typedMessages);
-        ReceptionConversation synchronizing;
-        try {
-            synchronizing = conversations.saveExpected(conversation.beginResume(
-                    resumeId, idempotencyKey, checksum, messages.size(), snapshotAt),
-                    conversation.version());
-        } catch (ConversationVersionConflictException race) {
-            throw race(contactId, expectedVersion);
-        }
+        ReceptionConversation synchronizing = saveState(conversation, conversation.beginResume(
+                resumeId, idempotencyKey, checksum, messages.size(), snapshotAt));
         ReceptionConversation state = synchronizing;
-        boolean synthetic = isSyntheticContact(contactId);
+        boolean synthetic = provider.isSyntheticContact(contactId);
         AtomicReference<HermesResumeGateway.Action> providerAction = new AtomicReference<>();
-        HermesResumeGateway tracking = trackingGateway(resumeGateway, providerAction);
+        HermesResumeGateway tracking = trackingGateway(provider.gateway(), providerAction);
         HermesResumeGateway effectiveGateway = synthetic ? tracking
                 : new WindowGuardedResumeGateway(tracking,
                 () -> customerWindowOpen(conversation.id()));
         try {
-            String sessionId = resolveSessionId(contactId);
+            locks.requireHeld(conversation.id());
+            String sessionId = provider.sessionId(contactId);
             HermesResumeGateway.ResumeContext context = new HermesResumeGateway.ResumeContext(
                     RESUME_CONTRACT_VERSION, resumeId, conversation.id(), "sync:" + idempotencyKey,
                     "FULL", synchronizing.version(), messages.size(), checksum,
                     typedMessages, resumeFacts(currentFacts));
+            locks.requireHeld(conversation.id());
             HermesResumeGateway.ContextSyncReceipt receipt =
                     effectiveGateway.synchronize(sessionId, context);
             requireCompleteContextReceipt(receipt, context);
-            ReceptionConversation deciding;
-            try {
-                deciding = conversations.saveExpected(
-                        synchronizing.markResumeDeciding(clock.instant()), synchronizing.version());
-            } catch (ConversationVersionConflictException race) {
-                throw race(contactId, expectedVersion);
-            }
+            requireSameTranscript(messages, conversation.id());
+            ReceptionConversation deciding = saveState(synchronizing,
+                    synchronizing.markResumeDeciding(clock.instant()));
             state = deciding;
-            Map<String, Object> directive = resumeDirective(deciding);
             HermesResumeGateway.ResumeDecision decision = effectiveGateway.decide(sessionId,
                     new HermesResumeGateway.ResumeCommand(RESUME_CONTRACT_VERSION, resumeId,
-                            conversation.id(), "decide:" + idempotencyKey, receipt, directive));
-            if (decision == null || decision.action() == null) {
-                return failSafeHuman(contactId, state, "INVALID_RESUME_DECISION");
-            }
-            if (decision.action() == HermesResumeGateway.Action.RETURN_TO_HUMAN) {
-                ReceptionConversation human;
-                try {
-                    human = conversations.saveExpected(deciding.returnResumeToHuman(
-                            "retomada devolvida à arquiteta", clock.instant()), deciding.version());
-                } catch (ConversationVersionConflictException race) {
-                    throw race(contactId, expectedVersion);
-                }
-                return transitionHumanRefused(human);
-            }
-            if (decision.action() == HermesResumeGateway.Action.SEND_MESSAGE
-                    && !provenResumeStep(deciding, decision)) {
-                return failSafeHuman(contactId, state, "UNPROVEN_RESUME_STEP");
-            }
-            if (decision.action() == HermesResumeGateway.Action.SEND_MESSAGE
-                    && !safeResumeMessage(decision.message())) {
-                return failSafeHuman(contactId, state, "UNSAFE_RESUME_MESSAGE");
-            }
-            ReceptionConversation completed;
-            try {
-                completed = conversations.saveExpected(deciding.completeResume(
-                        decision.action().name(), decision.message(), clock.instant()),
-                        deciding.version());
-            } catch (ConversationVersionConflictException race) {
-                throw race(contactId, expectedVersion);
-            }
-            state = completed;
-            String proactiveStatus;
-            boolean proactiveDelivered = false;
-            if (decision.action() == HermesResumeGateway.Action.SEND_MESSAGE) {
-                appendResumeOutbound(completed, resumeId, decision.message());
-                ProactiveDelivery delivery = deliverProactive(contactId, completed.id(),
-                        decision.message(), synthetic);
-                proactiveStatus = delivery.status();
-                proactiveDelivered = delivery.delivered();
-            } else if (providerAction.get() == HermesResumeGateway.Action.SEND_MESSAGE) {
-                proactiveStatus = "SKIPPED_WINDOW_CLOSED";
-            } else {
-                proactiveStatus = "NOT_APPLICABLE";
-            }
-            return new TransitionResult(Outcome.URBA_CONFIRMED, "URBA",
-                    completed.resumeStatus().name(), completed.resumeId(), completed.version(),
-                    proactiveStatus, proactiveDelivered);
-        } catch (ReturnRace race) {
-            throw race;
-        } catch (ConversationVersionConflictException race) {
-            throw race(contactId, expectedVersion);
+                            conversation.id(), "decide:" + idempotencyKey, receipt, resumeDirective(deciding)));
+            requireSameTranscript(messages, conversation.id());
+            return applyDecision(contactId, deciding, decision, synthetic, providerAction.get());
+        } catch (ReturnRace | OperatorConversationLock.BusyException failure) {
+            throw failure;
         } catch (RuntimeException failure) {
             LOGGER.warn("resume transition failed safely conversationRef={} reason={}",
                     conversation.id(), failure.getClass().getSimpleName());
@@ -430,8 +366,66 @@ public final class OperatorConversationReturnService {
         }
     }
 
+    private TransitionResult applyDecision(String contactId, ReceptionConversation deciding,
+                                           HermesResumeGateway.ResumeDecision decision, boolean synthetic,
+                                           HermesResumeGateway.Action providerAction) {
+        if (decision == null || decision.action() == null) {
+            return failSafeHuman(contactId, deciding, "INVALID_RESUME_DECISION");
+        }
+        if (decision.action() == HermesResumeGateway.Action.RETURN_TO_HUMAN) {
+            return transitionHumanRefused(saveState(deciding, deciding.returnResumeToHuman(
+                    "retomada devolvida à arquiteta", clock.instant())));
+        }
+        boolean proactiveRequested = decision.action() == HermesResumeGateway.Action.SEND_MESSAGE;
+        if (proactiveRequested && !provenResumeStep(deciding, decision)) {
+            return failSafeHuman(contactId, deciding, "UNPROVEN_RESUME_STEP");
+        }
+        if (proactiveRequested && !safeResumeMessage(decision.message())) {
+            return failSafeHuman(contactId, deciding, "UNSAFE_RESUME_MESSAGE");
+        }
+        ReceptionConversation completed = saveState(deciding, deciding.completeResume(
+                decision.action().name(), decision.message(), clock.instant()));
+        OperatorConversationResumeProvider.ProactiveDelivery delivery;
+        if (proactiveRequested) {
+            locks.requireHeld(completed.id());
+            appendResumeOutbound(completed, completed.resumeId(), decision.message());
+            delivery = provider.deliverProactive(contactId, completed.id(), decision.message(), synthetic,
+                    () -> customerWindowOpen(completed.id()), () -> locks.requireHeld(completed.id()));
+        } else if (providerAction == HermesResumeGateway.Action.SEND_MESSAGE) {
+            delivery = new OperatorConversationResumeProvider.ProactiveDelivery("SKIPPED_WINDOW_CLOSED", false);
+        } else {
+            delivery = new OperatorConversationResumeProvider.ProactiveDelivery(NOT_APPLICABLE, false);
+        }
+        return new TransitionResult(Outcome.URBA_CONFIRMED, "URBA",
+                completed.resumeStatus().name(), completed.resumeId(), completed.version(),
+                delivery.status(), delivery.delivered());
+    }
+
+    private List<ReceptionMessage> orderedTranscript(String conversationId) {
+        return transcript.findByConversationId(conversationId).stream()
+                .sorted(Comparator.comparing(ReceptionMessage::createdAt)
+                        .thenComparing(ReceptionMessage::eventId))
+                .toList();
+    }
+
+    private void requireSameTranscript(List<ReceptionMessage> messages, String conversationId) {
+        if (!orderedTranscript(conversationId).equals(messages)) {
+            throw new IllegalStateException("conversation transcript changed during resume");
+        }
+    }
+
+    private ReceptionConversation saveState(ReceptionConversation current, ReceptionConversation next) {
+        locks.requireHeld(current.id());
+        try {
+            return conversations.saveExpected(next, current.version());
+        } catch (ConversationVersionConflictException conflict) {
+            throw race(current.contactId(), current.version());
+        }
+    }
+
     private TransitionResult failSafeHuman(String contactId, ReceptionConversation expectedState,
                                            String failureCode) {
+        locks.requireHeld(expectedState.id());
         ReceptionConversation current = conversations.findByContactId(contactId)
                 .orElseThrow(() -> new IllegalStateException(
                         "conversation disappeared during return transition"));
@@ -469,50 +463,19 @@ public final class OperatorConversationReturnService {
     private TransitionResult transitionAlreadyUrba(ReceptionConversation conversation) {
         return new TransitionResult(Outcome.URBA_ALREADY_RETURNED, "URBA",
                 conversation.resumeStatus().name(), conversation.resumeId(),
-                conversation.version(), "NOT_APPLICABLE", false);
+                conversation.version(), NOT_APPLICABLE, false);
     }
 
     private TransitionResult transitionHumanRefused(ReceptionConversation conversation) {
-        return new TransitionResult(Outcome.HUMAN_REFUSED, "HUMAN",
+        return new TransitionResult(Outcome.HUMAN_REFUSED, HUMAN,
                 conversation.resumeStatus().name(), conversation.resumeId(),
-                conversation.version(), "NOT_APPLICABLE", false);
+                conversation.version(), NOT_APPLICABLE, false);
     }
 
     private TransitionResult transitionHumanFailed(ReceptionConversation conversation) {
-        return new TransitionResult(Outcome.HUMAN_FAILED, "HUMAN",
+        return new TransitionResult(Outcome.HUMAN_FAILED, HUMAN,
                 conversation.resumeStatus().name(), conversation.resumeId(),
-                conversation.version(), "NOT_APPLICABLE", false);
-    }
-
-    private ProactiveDelivery deliverProactive(String contactId, String conversationId,
-                                                String message, boolean synthetic) {
-        if (message == null || message.isBlank()) {
-            return new ProactiveDelivery("NOT_APPLICABLE", false);
-        }
-        if (synthetic) {
-            return new ProactiveDelivery("SIMULATED", false);
-        }
-        Optional<String> address = resolveRecipient(contactId);
-        if (address.isEmpty()) {
-            return new ProactiveDelivery("SKIPPED_RECIPIENT_UNAVAILABLE", false);
-        }
-        if (address.get().startsWith("poc:")) {
-            return new ProactiveDelivery("SIMULATED", false);
-        }
-        if (!customerWindowOpen(conversationId)) {
-            return new ProactiveDelivery("SKIPPED_WINDOW_CLOSED", false);
-        }
-        if (whatsapp == null) {
-            return new ProactiveDelivery("DELIVERY_FAILED", false);
-        }
-        try {
-            whatsapp.sendTextMessage(address.get(), message);
-            return new ProactiveDelivery("SENT", true);
-        } catch (RuntimeException failure) {
-            LOGGER.warn("proactive resume message delivery failed conversationRef={} reason={}",
-                    conversationId, failure.getClass().getSimpleName());
-            return new ProactiveDelivery("DELIVERY_FAILED", false);
-        }
+                conversation.version(), NOT_APPLICABLE, false);
     }
 
     private void appendResumeOutbound(ReceptionConversation conversation, String resumeId,
@@ -531,40 +494,7 @@ public final class OperatorConversationReturnService {
     }
 
     private boolean customerWindowOpen(String conversationId) {
-        Instant now = clock.instant();
-        return transcript.findByConversationId(conversationId).stream()
-                .filter(message -> message.direction() == ReceptionMessageDirection.INBOUND
-                        && message.senderType() == ReceptionMessageSender.CONTACT)
-                .map(ReceptionMessage::createdAt)
-                .max(Comparator.naturalOrder())
-                .map(lastInbound -> now.isBefore(lastInbound.plus(CUSTOMER_SERVICE_WINDOW)))
-                .orElse(false);
-    }
-
-    private boolean isSyntheticContact(String contactId) {
-        return resolveRecipient(contactId).map(OperatorConversationReturnService::isSyntheticRecipient)
-                .orElseGet(() -> contactId.startsWith("poc:"));
-    }
-
-    private Optional<String> resolveRecipient(String contactId) {
-        if (addresses == null) {
-            return contactId.startsWith("poc:") ? Optional.of(contactId) : Optional.empty();
-        }
-        return addresses.findAddress(contactId)
-                .filter(value -> !value.isBlank())
-                .or(() -> contactId.startsWith("poc:")
-                        ? Optional.of(contactId) : Optional.empty());
-    }
-
-    private static boolean isSyntheticRecipient(String address) {
-        return address.startsWith("poc:");
-    }
-
-    private String resolveSessionId(String contactId) {
-        if (hermesSessions == null) {
-            return contactId;
-        }
-        return hermesSessions.resolve(contactId).sessionId();
+        return OperatorCustomerWindow.isOpen(transcript.findByConversationId(conversationId), clock.instant());
     }
 
     private static HermesResumeGateway trackingGateway(
@@ -646,10 +576,10 @@ public final class OperatorConversationReturnService {
         operational.put("paymentStatus", conversation.paymentStatus().name());
         operational.put("selectedService", conversation.selectedService());
         operational.put("nextOperationalAction",
-                conversation.paymentStatus() == PaymentStatus.CONFIRMED ? "BRIEFING" : "NONE");
+                conversation.paymentStatus() == PaymentStatus.CONFIRMED ? BRIEFING : "NONE");
         Map<String, Object> directive = new LinkedHashMap<>();
         directive.put("allowedActions", List.of("SEND_MESSAGE", "WAIT", "RETURN_TO_HUMAN"));
-        directive.put("allowedNextSteps", List.of("BRIEFING", "SUPPORT", "NONE"));
+        directive.put("allowedNextSteps", List.of(BRIEFING, "SUPPORT", "NONE"));
         directive.put("authorityPolicy", "HUMAN_CASE_DECISIONS_OVERRIDE_CATALOG");
         directive.put("operationalState", operational);
         return directive;
@@ -673,13 +603,13 @@ public final class OperatorConversationReturnService {
         return conversation.paymentStatus() == PaymentStatus.CONFIRMED
                 && conversation.selectedService() != null
                 && decision.nextStep() != null
-                && "BRIEFING".equalsIgnoreCase(decision.nextStep());
+                && BRIEFING.equalsIgnoreCase(decision.nextStep());
     }
 
     private static String transitionFor(Outcome outcome) {
         return switch (outcome) {
             case URBA_CONFIRMED, URBA_ALREADY_RETURNED -> "HUMAN->URBA";
-            case HUMAN_REFUSED, HUMAN_FAILED, VERSION_CONFLICT -> "HUMAN->HUMAN";
+            case HUMAN_REFUSED, HUMAN_FAILED, VERSION_CONFLICT -> HUMAN_TO_HUMAN;
             case UNCERTAIN -> "-";
         };
     }
@@ -690,7 +620,7 @@ public final class OperatorConversationReturnService {
             case URBA_ALREADY_RETURNED -> "already_urba";
             case HUMAN_REFUSED -> "resume_refused";
             case HUMAN_FAILED -> "resume_failed";
-            case VERSION_CONFLICT -> "version_conflict";
+            case VERSION_CONFLICT -> VERSION_CONFLICT;
             case UNCERTAIN -> "uncertain";
         };
     }
@@ -711,14 +641,14 @@ public final class OperatorConversationReturnService {
         };
     }
 
-    private ReturnResponse responseFrom(OperatorConversationReturnRecord record, boolean duplicate) {
-        String proactiveStatus = record.proactiveStatus() == null
-                ? "NOT_APPLICABLE" : record.proactiveStatus();
-        return new ReturnResponse(record.contactId(), record.ownership(), record.resumeStatus(),
-                record.resumeId(), record.resultingVersion(), duplicate,
-                responseResult(record.outcome()),
-                new ProactiveMessage(proactiveStatus, record.proactiveDelivered()),
-                messageFor(record.outcome()));
+    private ReturnResponse responseFrom(OperatorConversationReturnRecord receipt, boolean duplicate) {
+        String proactiveStatus = receipt.proactiveStatus() == null
+                ? NOT_APPLICABLE : receipt.proactiveStatus();
+        return new ReturnResponse(receipt.contactId(), receipt.ownership(), receipt.resumeStatus(),
+                receipt.resumeId(), receipt.resultingVersion(), duplicate,
+                responseResult(receipt.outcome()),
+                new ProactiveMessage(proactiveStatus, receipt.proactiveDelivered()),
+                messageFor(receipt.outcome()));
     }
 
     private OperatorConversationReturnException versionConflict(ReceptionConversation conversation,
@@ -729,11 +659,13 @@ public final class OperatorConversationReturnService {
 
     private void audit(OperatorIdentity.Principal actor, String conversationRef,
                        String transition, String result, String resumeId, String proactive) {
-        AUDIT.info("event=operator_conversation_return at={} action={} operatorId={} "
-                        + "conversationRef={} transition={} result={} resumeId={} proactive={}",
-                clock.instant(), OperatorConversationReturnRecord.ACTION_RETURN_TO_URBA,
-                actor.id(), reference(conversationRef), transition, result,
-                reference(resumeId), reference(proactive));
+        if (LOGGER.isInfoEnabled()) {
+            LOGGER.info("event=operator_conversation_return at={} action={} operatorId={} "
+                            + "conversationRef={} transition={} result={} resumeId={} proactive={}",
+                    clock.instant(), OperatorConversationReturnRecord.ACTION_RETURN_TO_URBA,
+                    actor.id(), reference(conversationRef), transition, result,
+                    reference(resumeId), reference(proactive));
+        }
     }
 
     private static String reference(String value) {
@@ -758,7 +690,6 @@ public final class OperatorConversationReturnService {
                                     String resumeId, long version, String proactiveStatus,
                                     boolean proactiveDelivered) { }
 
-    private record ProactiveDelivery(String status, boolean delivered) { }
 
     private static final class ReturnRace extends RuntimeException {
         private final transient ReceptionConversation conversation;

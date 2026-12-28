@@ -9,6 +9,7 @@ import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 
 public final class MongoHumanAttendanceGateway implements HumanAttendanceGateway {
@@ -16,14 +17,10 @@ public final class MongoHumanAttendanceGateway implements HumanAttendanceGateway
     private final SpringDataHumanAttendanceRepository repository;
     private final MongoTemplate template;
 
-    public MongoHumanAttendanceGateway(SpringDataHumanAttendanceRepository repository) {
-        this(repository, null);
-    }
-
     public MongoHumanAttendanceGateway(SpringDataHumanAttendanceRepository repository,
                                        MongoTemplate template) {
-        this.repository = repository;
-        this.template = template;
+        this.repository = Objects.requireNonNull(repository, "repository");
+        this.template = Objects.requireNonNull(template, "template");
     }
 
     @Override
@@ -43,9 +40,6 @@ public final class MongoHumanAttendanceGateway implements HumanAttendanceGateway
 
     @Override
     public boolean claim(HumanAttendance attendance) {
-        if (template == null) {
-            return HumanAttendanceGateway.super.claim(attendance);
-        }
         try {
             template.insert(toDocument(attendance), COLLECTION);
             return true;
@@ -56,9 +50,6 @@ public final class MongoHumanAttendanceGateway implements HumanAttendanceGateway
 
     @Override
     public List<HumanAttendance> findUnattributed() {
-        if (template == null) {
-            return List.of();
-        }
         Query query = Query.query(unattributed());
         return template.find(query, HumanAttendanceDocument.class, COLLECTION).stream()
                 .map(MongoHumanAttendanceGateway::toDomain)
@@ -67,32 +58,15 @@ public final class MongoHumanAttendanceGateway implements HumanAttendanceGateway
 
     @Override
     public boolean deleteUnattributed(String conversationId) {
-        if (template == null) {
-            return HumanAttendanceGateway.super.deleteUnattributed(conversationId);
-        }
         Query query = Query.query(new Criteria().andOperator(
                 Criteria.where("_id").is(conversationId), unattributed()));
         return template.remove(query, COLLECTION).getDeletedCount() > 0;
     }
 
     @Override
-    public boolean deleteIfOwnedBy(String conversationId, String operatorId) {
-        if (template == null) {
-            return HumanAttendanceGateway.super.deleteIfOwnedBy(conversationId, operatorId);
-        }
-        if (operatorId == null || operatorId.isBlank()) {
-            return false;
-        }
-        Query query = Query.query(Criteria.where("_id").is(conversationId)
-                .and("operatorId").is(operatorId)
-                .and("status").is(HumanAttendanceStatus.ASSUMED.name()));
-        return template.remove(query, COLLECTION).getDeletedCount() > 0;
-    }
-
-    @Override
     public List<HumanAttendance> findByOperatorId(String operatorId) {
-        if (template == null || operatorId == null || operatorId.isBlank()) {
-            return HumanAttendanceGateway.super.findByOperatorId(operatorId);
+        if (operatorId == null || operatorId.isBlank()) {
+            return List.of();
         }
         Query query = Query.query(Criteria.where("operatorId").is(operatorId)
                 .and("status").is(HumanAttendanceStatus.ASSUMED.name()));
@@ -103,9 +77,6 @@ public final class MongoHumanAttendanceGateway implements HumanAttendanceGateway
 
     @Override
     public boolean releaseOwnedBy(String conversationId, String operatorId) {
-        if (template == null) {
-            return HumanAttendanceGateway.super.releaseOwnedBy(conversationId, operatorId);
-        }
         if (operatorId == null || operatorId.isBlank()) {
             return false;
         }
@@ -117,9 +88,6 @@ public final class MongoHumanAttendanceGateway implements HumanAttendanceGateway
 
     @Override
     public boolean releaseIfUnchanged(HumanAttendance expected) {
-        if (template == null) {
-            return HumanAttendanceGateway.super.releaseIfUnchanged(expected);
-        }
         Criteria criteria = new Criteria("_id").is(expected.conversationId())
                 .and("status").is(expected.status().name())
                 .and("assumedAt").is(expected.assumedAt())

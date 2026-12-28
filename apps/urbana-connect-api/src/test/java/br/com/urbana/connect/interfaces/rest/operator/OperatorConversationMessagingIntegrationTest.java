@@ -1,23 +1,14 @@
 package br.com.urbana.connect.interfaces.rest.operator;
 
 import br.com.urbana.connect.application.operator.OperatorConversationMessagingService;
-import br.com.urbana.connect.application.operator.OperatorConversationMutationGuard;
 import br.com.urbana.connect.application.operator.OperatorMessagingException;
 import br.com.urbana.connect.application.operator.identity.OperatorIdentity;
 import br.com.urbana.connect.domain.conversation.port.out.ProviderMessageRejectedException;
-import br.com.urbana.connect.domain.conversation.port.out.WhatsAppMessageGateway;
-import br.com.urbana.connect.domain.operator.port.out.OperatorMessageOperationGateway;
-import br.com.urbana.connect.domain.reception.port.out.ChannelAddressGateway;
-import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
-import br.com.urbana.connect.domain.reception.port.out.ReceptionTranscriptGateway;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.Cookie;
 import org.bson.Document;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -25,29 +16,20 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
-import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.springframework.test.web.servlet.ResultActions;
 import org.testcontainers.containers.MongoDBContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
-import java.time.Clock;
 import java.time.Duration;
-import java.time.Instant;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -55,10 +37,11 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static br.com.urbana.connect.interfaces.rest.operator.OperatorRaceTestSupport.awaitWaitingSend;
+import static br.com.urbana.connect.interfaces.rest.operator.OperatorRaceTestSupport.observeBusyLease;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -76,57 +59,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 @Testcontainers
 @ExtendWith(OutputCaptureExtension.class)
-class OperatorConversationMessagingIntegrationTest {
-    private static final String ORIGIN = "https://panel.example.test";
-    private static final String SESSION = "/api/operator/session";
-    private static final String CONVERSATIONS = "/api/operator/conversations";
-    private static final ObjectMapper JSON = new ObjectMapper();
-    private static final String CEO_EMAIL = "ceo-msg@example.test";
-    private static final String PASSWORD = "example long test password";
-    private static final String ATTENDANT_A_ID = "attendant-msg-0001";
-    private static final String ATTENDANT_A_EMAIL = "atendente-msg-a@example.test";
-    private static final String ATTENDANT_B_ID = "attendant-msg-0002";
-    private static final String ATTENDANT_B_EMAIL = "atendente-msg-b@example.test";
-    private static final String ATTENDANT_PASSWORD = "attendant long message password";
-    private static final String PASSWORD_HASH = new BCryptPasswordEncoder(12).encode(ATTENDANT_PASSWORD);
-    private static final String ADDRESS = "5500000000101";
-    private static final String SYNTHETIC_ADDRESS = "5500000000999";
-    private static final Instant BASE = Instant.parse("2026-12-23T12:00:00Z");
-
+class OperatorConversationMessagingIntegrationTest extends OperatorConversationMessagingTestSupport {
     @Container
     static final MongoDBContainer mongo = new MongoDBContainer("mongo:6.0.5");
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
         registry.add("spring.data.mongodb.uri", () -> mongo.getReplicaSetUrl("operator-messaging-test"));
-    }
-
-    @MockitoBean
-    WhatsAppMessageGateway whatsAppMessageGateway;
-
-    @Autowired MockMvc mvc;
-    @Autowired MongoTemplate mongoTemplate;
-    @Autowired OperatorIdentity identity;
-    @Autowired MutableClock clock;
-    @Autowired ReceptionConversationGateway conversationsGateway;
-    @Autowired ReceptionTranscriptGateway transcriptGateway;
-    @Autowired ChannelAddressGateway addressGateway;
-    @Autowired OperatorMessageOperationGateway operationGateway;
-    @Autowired OperatorConversationMutationGuard mutationGuard;
-
-    @BeforeEach
-    void resetDatabase() {
-        reset(whatsAppMessageGateway);
-        clock.now = BASE;
-        for (String collection : new String[]{"reception_conversations", "reception_messages",
-                "reception_human_attendance", "reception_channel_addresses",
-                "operator_message_operations", "operator_conversation_locks", "operator_accounts",
-                "operator_sessions", "operator_login_limits"}) {
-            mongoTemplate.remove(new Query(), collection);
-        }
-        identity.bootstrapCeo(CEO_EMAIL, "CEO de teste", PASSWORD);
-        insertAccount(ATTENDANT_A_ID, "Atendente A", ATTENDANT_A_EMAIL, "ATTENDANT");
-        insertAccount(ATTENDANT_B_ID, "Atendente B", ATTENDANT_B_EMAIL, "ATTENDANT");
     }
 
     @Test
@@ -467,12 +406,12 @@ class OperatorConversationMessagingIntegrationTest {
                 "Oi", BASE.minusSeconds(1800));
         Cookie attendant = signIn(ATTENDANT_A_EMAIL, ATTENDANT_PASSWORD);
         AtomicInteger calls = new AtomicInteger();
-        CountDownLatch entered = new CountDownLatch(1);
+        CompletableFuture<Long> channelOwner = new CompletableFuture<>();
         CountDownLatch release = new CountDownLatch(1);
         doAnswer(invocation -> {
             calls.incrementAndGet();
-            entered.countDown();
-            if (!release.await(5, TimeUnit.SECONDS)) {
+            channelOwner.complete(Thread.currentThread().threadId());
+            if (!release.await(10, TimeUnit.SECONDS)) {
                 throw new IllegalStateException("adapter release timed out");
             }
             return null;
@@ -497,8 +436,7 @@ class OperatorConversationMessagingIntegrationTest {
                 }));
             }
             start.countDown();
-            assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
-            Thread.sleep(150);
+            awaitWaitingSend(channelOwner.get(10, TimeUnit.SECONDS));
             release.countDown();
             List<MvcResult> results = new ArrayList<>();
             for (Future<MvcResult> future : futures) {
@@ -759,6 +697,7 @@ class OperatorConversationMessagingIntegrationTest {
         AtomicInteger calls = new AtomicInteger();
         CountDownLatch entered = new CountDownLatch(1);
         CountDownLatch allowFinish = new CountDownLatch(1);
+        CountDownLatch busyLease = observeBusyLease(mongoTemplate, "conv-msg-release-race");
         doAnswer(invocation -> {
             calls.incrementAndGet();
             entered.countDown();
@@ -786,7 +725,7 @@ class OperatorConversationMessagingIntegrationTest {
                                     .contentType(MediaType.APPLICATION_JSON)
                                     .content(reasonBody("Liberação durante resposta")))
                     .andReturn());
-            Thread.sleep(250);
+            assertThat(busyLease.await(5, TimeUnit.SECONDS)).isTrue();
             assertThat(release.isDone()).isFalse();
             allowFinish.countDown();
             MvcResult responseResult = response.get(15, TimeUnit.SECONDS);
@@ -916,143 +855,8 @@ class OperatorConversationMessagingIntegrationTest {
                 .doesNotContain("audit-key-closed");
     }
 
-    private ResultActions send(String contactId, String key, String text, Cookie cookie)
-            throws Exception {
-        return sendWithHeaders(contactId, key, text, cookie, Map.of());
-    }
-
-    private ResultActions sendWithHeaders(String contactId, String key, String text, Cookie cookie,
-                                          Map<String, String> headers) throws Exception {
-        var request = post(CONVERSATIONS + "/" + contactId + "/messages")
-                .header(HttpHeaders.ORIGIN, ORIGIN)
-                .cookie(cookie)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(textBody(text));
-        if (key != null) {
-            request.header("Idempotency-Key", key);
-        }
-        for (Map.Entry<String, String> header : headers.entrySet()) {
-            request.header(header.getKey(), header.getValue());
-        }
-        return mvc.perform(request);
-    }
-
-    private static String textBody(String text) throws Exception {
-        return JSON.writeValueAsString(Map.of("text", text));
-    }
-
-    private static String reconcileBody(String key, String outcome) throws Exception {
-        return JSON.writeValueAsString(Map.of("idempotencyKey", key, "outcome", outcome));
-    }
-
-    private static String reasonBody(String reason) throws Exception {
-        return JSON.writeValueAsString(Map.of("reason", reason));
-    }
-
-    private static String body(MvcResult result) {
-        try {
-            return result.getResponse().getContentAsString();
-        } catch (Exception failure) {
-            throw new IllegalStateException(failure);
-        }
-    }
-
-    private Cookie signIn(String email, String password) throws Exception {
-        ResultActions response = mvc.perform(post(SESSION)
-                .header(HttpHeaders.ORIGIN, ORIGIN)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"email\":\"" + email + "\",\"password\":\"" + password + "\"}"))
-                .andExpect(status().isOk());
-        String header = response.andReturn().getResponse().getHeader(HttpHeaders.SET_COOKIE);
-        assertThat(header).startsWith("__Host-urbana-operator=");
-        return new Cookie("__Host-urbana-operator", header.split(";", 2)[0].split("=", 2)[1]);
-    }
-
-    private String accountId(String email) {
-        Document account = mongoTemplate.findOne(Query.query(
-                        org.springframework.data.mongodb.core.query.Criteria.where("email").is(email)),
-                Document.class, "operator_accounts");
-        assertThat(account).isNotNull();
-        return account.getString("_id");
-    }
-
-    private List<Document> outboundMessages(String conversationId) {
-        return mongoTemplate.find(Query.query(
-                        org.springframework.data.mongodb.core.query.Criteria.where("conversationId")
-                                .is(conversationId).and("direction").is("OUTBOUND")),
-                Document.class, "reception_messages");
-    }
-
-    private void insertAccount(String id, String name, String email, String role) {
-        Document account = new Document("_id", id)
-                .append("name", name)
-                .append("email", email)
-                .append("role", role)
-                .append("active", true)
-                .append("passwordHash", PASSWORD_HASH);
-        mongoTemplate.insert(account, "operator_accounts");
-    }
-
-    private void saveConversation(String id, String contactId, String mode, String reason,
-                                  String service, long version, Instant updatedAt) {
-        Document conversation = new Document("_id", id)
-                .append("contactId", contactId)
-                .append("mode", mode)
-                .append("commercialStage", service == null ? "DISCOVERY" : "ICP")
-                .append("selectedService", service)
-                .append("termsStatus", "NOT_PRESENTED")
-                .append("paymentStatus", "NOT_STARTED")
-                .append("handoffReason", reason)
-                .append("createdAt", updatedAt.minusSeconds(60))
-                .append("updatedAt", updatedAt)
-                .append("version", version)
-                .append("resumeStatus", "NONE")
-                .append("resumeBoundarySequence", 0);
-        mongoTemplate.insert(conversation, "reception_conversations");
-    }
-
-    private void saveAttendance(String conversationId, String operatorId, Instant at) {
-        Document attendance = new Document("_id", conversationId)
-                .append("status", "ASSUMED")
-                .append("assumedAt", at)
-                .append("updatedAt", at);
-        if (operatorId != null) {
-            attendance.append("operatorId", operatorId);
-        }
-        mongoTemplate.insert(attendance, "reception_human_attendance");
-    }
-
-    private void saveAddress(String contactId, String address) {
-        mongoTemplate.insert(new Document("_id", contactId)
-                .append("address", address)
-                .append("updatedAt", BASE), "reception_channel_addresses");
-    }
-
-    private void saveInbound(String id, String eventId, String conversationId, String contactId,
-                             String text, Instant createdAt) {
-        Document message = new Document("_id", id)
-                .append("eventId", eventId)
-                .append("correlationId", "corr-" + id)
-                .append("conversationId", conversationId)
-                .append("contactId", contactId)
-                .append("direction", "INBOUND")
-                .append("senderType", "CONTACT")
-                .append("type", "TEXT")
-                .append("text", text)
-                .append("createdAt", createdAt);
-        mongoTemplate.insert(message, "reception_messages");
-    }
-
     @TestConfiguration
     static class TimeConfig {
         @Bean @Primary MutableClock operatorClock() { return new MutableClock(); }
-    }
-
-    static final class MutableClock extends Clock {
-        private Instant now = BASE;
-        @Override public ZoneId getZone() { return ZoneOffset.UTC; }
-        @Override public Clock withZone(ZoneId zone) { return Clock.fixed(now, zone); }
-        @Override public Instant instant() { return now; }
-        void advance(Duration duration) { now = now.plus(duration); }
     }
 }

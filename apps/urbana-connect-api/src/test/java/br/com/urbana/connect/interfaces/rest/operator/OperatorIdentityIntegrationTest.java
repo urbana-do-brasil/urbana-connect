@@ -1,7 +1,9 @@
 package br.com.urbana.connect.interfaces.rest.operator;
 
+import br.com.urbana.connect.application.operator.identity.OperatorAccountException;
 import br.com.urbana.connect.application.operator.identity.OperatorIdentity;
 import jakarta.servlet.http.Cookie;
+import org.bson.Document;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -143,6 +145,100 @@ class OperatorIdentityIntegrationTest {
                 .isInstanceOf(IllegalStateException.class);
         signIn(EMAIL, PASSWORD).andExpect(status().isOk())
                 .andExpect(jsonPath("$.name").value("CEO de teste"));
+    }
+
+    @Test
+    void createsVersionedSessionsForExistingAccountsAndAfterPasswordRotation() throws Exception {
+        Query account = Query.query(Criteria.where("email").is(EMAIL));
+        mongoTemplate.updateFirst(account, new Update().unset("credentialVersion"), "operator_accounts");
+
+        Cookie existing = sessionCookie(signIn(EMAIL, PASSWORD).andExpect(status().isOk()));
+        assertThat(mongoTemplate.findOne(new Query(), Document.class, "operator_sessions")
+                .get("credentialVersion", Number.class).longValue()).isZero();
+
+        String replacement = "new example test password";
+        mvc.perform(post(SESSION + "/password").header(HttpHeaders.ORIGIN, ORIGIN).cookie(existing)
+                        .contentType("application/json").content("{\"currentPassword\":\"" + PASSWORD
+                                + "\",\"newPassword\":\"" + replacement + "\"}"))
+                .andExpect(status().isNoContent());
+        mvc.perform(get(SESSION).cookie(existing)).andExpect(status().isUnauthorized());
+
+        Cookie newSession = sessionCookie(signIn(EMAIL, replacement).andExpect(status().isOk()));
+        mvc.perform(get(SESSION).cookie(newSession)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.credentialVersion").doesNotExist());
+        Number accountVersion = mongoTemplate.findOne(account, Document.class, "operator_accounts")
+                .get("credentialVersion", Number.class);
+        Number sessionVersion = mongoTemplate.findOne(new Query(), Document.class, "operator_sessions")
+                .get("credentialVersion", Number.class);
+        assertThat(accountVersion.longValue()).isEqualTo(1);
+        assertThat(sessionVersion.longValue()).isEqualTo(accountVersion.longValue());
+    }
+
+    @Test
+    void bootstrapAndLoginUseTheSameUtf8PasswordLimit() throws Exception {
+        mongoTemplate.remove(new Query(), "operator_accounts");
+        String twelveBytes = "áéíóúç";
+        identity.bootstrapCeo(EMAIL, "CEO de teste", twelveBytes);
+        signIn(EMAIL, twelveBytes).andExpect(status().isOk());
+    }
+
+    @Test
+    void rejectsInvalidBootstrapInputsTokensAndMissingAccounts() {
+        assertThatThrownBy(() -> identity.bootstrapCeo(" ", "Nome", PASSWORD))
+                .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> identity.bootstrapCeo(EMAIL, " ", PASSWORD))
+                .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> identity.bootstrapCeo(EMAIL, "Nome", "short"))
+                .isInstanceOf(IllegalStateException.class);
+        identity.logout("invalid token");
+        assertThat(identity.current("invalid token")).isEmpty();
+        assertThat(identity.activity("invalid token")).isFalse();
+        assertThat(identity.displayName(" ")).isEmpty();
+        assertThat(identity.displayName("missing-id")).isEmpty();
+        assertThatThrownBy(() -> identity.account(" ")).isInstanceOf(OperatorAccountException.class);
+        assertThatThrownBy(() -> identity.account("missing-id")).isInstanceOf(OperatorAccountException.class);
+        assertThatThrownBy(() -> identity.resetAccess("ceo", "missing-id"))
+                .isInstanceOf(OperatorAccountException.class);
+    }
+
+    @Test
+    void rejectsInvalidAttendantInputsAndPasswordChangesAndLongPasswords() throws Exception {
+        OperatorIdentity.Principal ceo = identity.login(EMAIL, PASSWORD).principal();
+        assertThatThrownBy(() -> identity.createAttendant(ceo.id(), " ", "novo@example.test"))
+                .isInstanceOf(OperatorAccountException.class);
+        assertThatThrownBy(() -> identity.createAttendant(ceo.id(), "Novo", "email-invalido"))
+                .isInstanceOf(OperatorAccountException.class);
+        assertThatThrownBy(() -> identity.changePassword(null, PASSWORD, "new long password"))
+                .isInstanceOf(OperatorAccountException.class);
+        assertThatThrownBy(() -> identity.changePassword(ceo, " ", "new long password"))
+                .isInstanceOf(OperatorAccountException.class);
+        assertThatThrownBy(() -> identity.changePassword(ceo, PASSWORD, "short"))
+                .isInstanceOf(OperatorAccountException.class);
+        assertThatThrownBy(() -> identity.changePassword(
+                new OperatorIdentity.Principal("missing", "Sem conta", "missing@example.test", "ATTENDANT"),
+                PASSWORD, "new long password")).isInstanceOf(OperatorAccountException.class);
+        signIn(EMAIL, "á".repeat(40)).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void rejectsForeignOriginMalformedBodiesAndInvalidTrustedOriginConfiguration() throws Exception {
+        mvc.perform(post(SESSION + "/first-access").header(HttpHeaders.ORIGIN, "https://other.example.test")
+                        .contentType("application/json").content("{}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(SESSION + "/first-access").header(HttpHeaders.ORIGIN, ORIGIN)
+                        .contentType("application/json").content("{\"extra\":true}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post(SESSION + "/activity").header(HttpHeaders.ORIGIN, "https://other.example.test"))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(SESSION + "/activity").header(HttpHeaders.ORIGIN, ORIGIN))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(delete(SESSION).header(HttpHeaders.ORIGIN, "https://other.example.test"))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(SESSION).header(HttpHeaders.ORIGIN, ORIGIN)
+                        .contentType("application/json").content("{"))
+                .andExpect(status().isBadRequest());
+        assertThatThrownBy(() -> new OperatorSessionController(identity, "http://insecure.example.test"))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     private ResultActions signIn(String email, String password) throws Exception {
