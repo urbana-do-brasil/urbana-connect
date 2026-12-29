@@ -54,9 +54,7 @@ public final class CommercialPolicyService {
     }
 
     public CommercialPolicyService(TermsDocumentPolicy termsPolicy) {
-        this(ServiceCatalogItem.canonicalCatalog().stream()
-                .map(item -> ServiceFixture.from(item, ""))
-                .toList(), termsPolicy);
+        this(catalog("", termsPolicy), termsPolicy);
     }
 
     public CommercialPolicyService(String localTermsBaseUrl) {
@@ -64,9 +62,7 @@ public final class CommercialPolicyService {
     }
 
     public CommercialPolicyService(String localTermsBaseUrl, TermsDocumentPolicy termsPolicy) {
-        this(ServiceCatalogItem.canonicalCatalog().stream()
-                .map(item -> ServiceFixture.from(item, localTermsBaseUrl))
-                .toList(), termsPolicy);
+        this(catalog(localTermsBaseUrl, termsPolicy), termsPolicy);
     }
 
     public CommercialPolicyService(Collection<ServiceFixture> catalog) {
@@ -519,6 +515,14 @@ public final class CommercialPolicyService {
         return candidate;
     }
 
+    private static List<ServiceFixture> catalog(String localTermsBaseUrl,
+                                                TermsDocumentPolicy termsPolicy) {
+        TermsDocumentPolicy policy = Objects.requireNonNull(termsPolicy, "termsPolicy");
+        return ServiceCatalogItem.canonicalCatalog().stream()
+                .map(item -> ServiceFixture.from(item, localTermsBaseUrl, policy))
+                .toList();
+    }
+
     public String termsUrl(String serviceType) {
         return service(serviceType).termsUrl();
     }
@@ -690,12 +694,17 @@ public final class CommercialPolicyService {
                     List.of(), List.of(), List.of(), List.of(), "legacy adapter");
         }
 
-        private static ServiceFixture from(ServiceCatalogItem item, String localTermsBaseUrl) {
+        private static ServiceFixture from(ServiceCatalogItem item, String localTermsBaseUrl,
+                                           TermsDocumentPolicy termsPolicy) {
             String termsUrl = item.termsResource();
             if (!localTermsBaseUrl.isBlank()) {
+                String base = localTermsBaseUrl.trim().replaceFirst("/+$", "");
                 String slug = item.type().name().toLowerCase(Locale.ROOT).replace('_', '-');
-                termsUrl = localTermsBaseUrl.replaceFirst("/+$", "") + "/termos/" + slug
-                        + "-" + TermsDocumentPolicy.EDITORIAL_MINUTA_VERSION + ".pdf";
+                termsUrl = termsPolicy.approvedFor(item.type().name())
+                        .map(TermsDocumentPolicy.ApprovedDocument::resource)
+                        .filter(resource -> isLocalDocumentForService(resource, base, slug))
+                        .orElse(base + "/termos/" + slug + "-"
+                                + TermsDocumentPolicy.EDITORIAL_MINUTA_VERSION + ".pdf");
             }
             return new ServiceFixture(
                     item.type().name(),
@@ -715,6 +724,14 @@ public final class CommercialPolicyService {
                     item.responsibilities(),
                     item.exclusions(),
                     item.support());
+        }
+
+        private static boolean isLocalDocumentForService(String resource, String base, String slug) {
+            String prefix = base + "/termos/" + slug;
+            if (resource == null || !resource.startsWith(prefix)) {
+                return false;
+            }
+            return resource.substring(prefix.length()).matches("(?:[-_][^/?#]+)?\\.pdf");
         }
 
         public ServiceFixture {

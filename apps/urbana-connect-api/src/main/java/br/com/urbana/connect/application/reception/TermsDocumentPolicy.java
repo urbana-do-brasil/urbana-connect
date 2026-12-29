@@ -5,6 +5,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -63,6 +64,10 @@ public final class TermsDocumentPolicy {
             resource = requireText(resource, "resource");
             version = requireText(version, "version");
         }
+    }
+
+    public Optional<ApprovedDocument> approvedFor(String serviceType) {
+        return Optional.ofNullable(approvedByService.get(canonicalService(serviceType)));
     }
 
     public boolean isDefinitive(String serviceType, String resource, String version) {
