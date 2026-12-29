@@ -69,6 +69,12 @@ A resposta contém apenas `id`, `briefingId`, `briefingRevision`, `chargeId`,
 e contagem de tentativas. Telefone, contato e conteúdo do briefing não fazem
 parte da resposta.
 
+Quando o recurso está habilitado, uma pergunta explícita sobre a agenda no chat
+usa essa mesma leitura durável, filtrada pelo contato e pela conversa. O link
+só é recuperado para unidade com envio aceito pelo canal; unidade pendente ou
+bloqueada recebe o estado real e recuperação segura, sem confirmar entrega
+([detalhes em `notices-whatsapp-t09.md`](notices-whatsapp-t09.md)).
+
 ## Configuração
 
 | Variável | Padrão | Uso |

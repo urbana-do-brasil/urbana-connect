@@ -14,11 +14,16 @@ import br.com.urbana.connect.domain.reception.port.out.ChannelAddressGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionTranscriptGateway;
 import br.com.urbana.connect.application.notice.NoticePreferenceService;
+import br.com.urbana.connect.application.notice.OperationalNoticeService;
 import br.com.urbana.connect.application.reception.ReceptionTurnCoordinator;
 import br.com.urbana.connect.domain.notice.model.NoticeDeliveryReceipt;
 import br.com.urbana.connect.domain.notice.model.NoticePreferenceStatus;
+import br.com.urbana.connect.domain.notice.model.NoticeStatus;
+import br.com.urbana.connect.domain.notice.model.OperationalNotice;
 import br.com.urbana.connect.domain.notice.model.OutboundNotice;
 import br.com.urbana.connect.domain.notice.port.out.NoticeTransport;
+import br.com.urbana.connect.domain.scheduling.model.UnitSchedulingHandoff;
+import br.com.urbana.connect.domain.scheduling.port.out.UnitSchedulingHandoffGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.MongoReceptionTranscriptGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataReceptionMessageRepository;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -53,9 +58,11 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.ArrayDeque;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Queue;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 
@@ -163,7 +170,11 @@ class SchedulingHandoffIntegrationTest {
     @Autowired
     private SchedulingHandoffService scheduling;
     @Autowired
+    private UnitSchedulingHandoffGateway handoffs;
+    @Autowired
     private NoticePreferenceService preferences;
+    @Autowired
+    private OperationalNoticeService notices;
     @Autowired
     private MutableClock clock;
 
@@ -242,6 +253,184 @@ class SchedulingHandoffIntegrationTest {
         scheduling.reconcileApproved();
         assertThat(queue(ARCHITECT_TOKEN).get("items")).hasSize(2);
         assertThat(TRANSPORT.sent).hasSize(2);
+    }
+
+    @Test
+    void approvalDeliversOneLinkPerUnitAfterWithdrawalOrAbsenceAndRepeatedApprovalDoesNotDuplicate()
+            throws Exception {
+        conversation("conv-shared", "poc:ana", false, START.minus(Duration.ofHours(1)));
+        String withdrawn = awaitingReviewWithPreference("sala-recusada", "conv-shared", "poc:ana",
+                "Sala", NoticePreferenceStatus.WITHDRAWN);
+        String absent = awaitingReviewWithPreference("cozinha-sem-escolha", "conv-shared", "poc:ana",
+                "Cozinha", null);
+
+        approve(withdrawn).andExpect(status().isOk());
+        approve(absent).andExpect(status().isOk());
+        assertThat(scheduling.reconcileApproved()).isEqualTo(2);
+
+        assertThat(preferences.find("poc:ana", "unit-sala-recusada").orElseThrow().status())
+                .isEqualTo(NoticePreferenceStatus.WITHDRAWN);
+        assertThat(preferences.find("poc:ana", "unit-cozinha-sem-escolha")).isEmpty();
+        assertThat(TRANSPORT.attempts).hasSize(2);
+        assertThat(TRANSPORT.sent).hasSize(2);
+        assertThat(TRANSPORT.sent).extracting(OutboundNotice::body)
+                .anySatisfy(body -> assertThat(body)
+                        .contains("Decor Interiores (Sala)", BOOKING_URL)
+                        .doesNotContain("Cozinha"))
+                .anySatisfy(body -> assertThat(body)
+                        .contains("Decor Interiores (Cozinha)", BOOKING_URL)
+                        .doesNotContain("Sala"));
+        JsonNode queue = queue(ARCHITECT_TOKEN);
+        assertThat(queue.get("items")).hasSize(2);
+        for (JsonNode item : queue.get("items")) {
+            assertThat(item.get("deliveryStatus").asText()).isEqualTo("HANDOFF_READY");
+            assertThat(item.get("bookingUrl").asText()).isEqualTo(BOOKING_URL);
+            assertThat(item.get("sentAt").isNull()).isFalse();
+        }
+
+        // Repeating one approval and reconciling twice never creates a second handoff or send.
+        approve(withdrawn).andExpect(status().isOk())
+                .andExpect(jsonPath("$.duplicate").value(true));
+        scheduling.reconcileApproved();
+        scheduling.reconcileApproved();
+        scheduling.dispatchPending();
+        assertThat(TRANSPORT.attempts).hasSize(2);
+        assertThat(queue(ARCHITECT_TOKEN).get("items")).hasSize(2);
+
+        var views = scheduling.handoffsFor("poc:ana", "conv-shared");
+        assertThat(views).hasSize(2);
+        var reply = SchedulingQueryResponder.respond(views);
+        assertThat(reply.channelMessage())
+                .contains("Decor Interiores (Sala)", "Decor Interiores (Cozinha)",
+                        BOOKING_URL, "já foi encaminhado");
+        assertThat(reply.storedMessage()).doesNotContain(BOOKING_URL, "https://");
+        assertThat(scheduling.handoffsFor("poc:bia", "conv-shared")).isEmpty();
+    }
+
+    @Test
+    void failedDeliveryBacksOffAndRecoversOnceAfterTheRetryInterval() throws Exception {
+        conversation("conv-retry", "poc:ana", false, START.minus(Duration.ofHours(1)));
+        String briefing = awaitingReview("retry", "conv-retry", "poc:ana", "Sala");
+        TRANSPORT.queue(NoticeDeliveryReceipt.rejected("INVALID_RECIPIENT"));
+
+        approve(briefing).andExpect(status().isOk());
+        scheduling.reconcileApproved();
+
+        UnitSchedulingHandoff failed = handoffs.findByBriefingRevision(briefing, 1).orElseThrow();
+        OperationalNotice notice = notices.find("notice:approved:" + failed.id()).orElseThrow();
+        assertThat(failed.isQueued()).isTrue();
+        assertThat(failed.deliveryBlockedReason()).isEqualTo("DELIVERY_REJECTED");
+        assertThat(failed.sentAt()).isNull();
+        assertThat(notice.status()).isEqualTo(NoticeStatus.PENDING);
+        assertThat(notice.blockedReason()).isEqualTo("DELIVERY_REJECTED");
+        assertThat(TRANSPORT.attempts).hasSize(1);
+        assertThat(TRANSPORT.sent).isEmpty();
+        var failedReply = SchedulingQueryResponder.respond(
+                scheduling.handoffsFor("poc:ana", "conv-retry"));
+        assertThat(failedReply.channelMessage())
+                .contains("recusou", "ainda não foi", "arquiteta")
+                .doesNotContain(BOOKING_URL);
+
+        // The next automatic ticks inside send-timeout must not hammer the provider.
+        scheduling.reconcileApproved();
+        scheduling.dispatchPending();
+        assertThat(TRANSPORT.attempts).hasSize(1);
+        UnitSchedulingHandoff stillFailed = handoffs.findByBriefingRevision(briefing, 1).orElseThrow();
+        assertThat(stillFailed.deliveryBlockedReason()).isEqualTo("DELIVERY_REJECTED");
+        assertThat(notices.find(notice.id()).orElseThrow().version()).isEqualTo(notice.version());
+
+        clock.advance(Duration.ofMinutes(2).plusSeconds(1));
+        scheduling.reconcileApproved();
+
+        UnitSchedulingHandoff recovered = handoffs.findByBriefingRevision(briefing, 1).orElseThrow();
+        assertThat(recovered.isHandoffReady()).isTrue();
+        assertThat(recovered.sentAt()).isNotNull();
+        assertThat(recovered.deliveryBlockedReason()).isNull();
+        assertThat(TRANSPORT.attempts).hasSize(2);
+        assertThat(TRANSPORT.sent).hasSize(1);
+        assertThat(SchedulingQueryResponder.respond(
+                scheduling.handoffsFor("poc:ana", "conv-retry")).channelMessage())
+                .contains("Decor Interiores (Sala)", BOOKING_URL, "já foi encaminhado");
+
+        scheduling.reconcileApproved();
+        scheduling.dispatchPending();
+        assertThat(TRANSPORT.attempts).hasSize(2);
+    }
+
+    @Test
+    void missingRecipientBlocksWithoutTransportAndRecoversAfterAddressIsRecorded() throws Exception {
+        conversation("conv-no-address", "poc:bia", false, START.minus(Duration.ofHours(1)), false);
+        String briefing = awaitingReview("sem-canal", "conv-no-address", "poc:bia", "Sala");
+
+        approve(briefing).andExpect(status().isOk());
+        scheduling.reconcileApproved();
+
+        UnitSchedulingHandoff blocked = handoffs.findByBriefingRevision(briefing, 1).orElseThrow();
+        OperationalNotice notice = notices.find("notice:approved:" + blocked.id()).orElseThrow();
+        assertThat(blocked.isQueued()).isTrue();
+        assertThat(blocked.deliveryBlockedReason()).isEqualTo("RECIPIENT_UNAVAILABLE");
+        assertThat(blocked.sentAt()).isNull();
+        assertThat(notice.status()).isEqualTo(NoticeStatus.PENDING);
+        assertThat(notice.blockedReason()).isEqualTo("WAITING_RECIPIENT");
+        assertThat(TRANSPORT.attempts).isEmpty();
+        assertThat(TRANSPORT.sent).isEmpty();
+        assertThat(SchedulingQueryResponder.respond(
+                scheduling.handoffsFor("poc:bia", "conv-no-address")).channelMessage())
+                .contains("ainda não foi enviado", "número", "arquiteta")
+                .doesNotContain(BOOKING_URL);
+
+        addresses.remember("poc:bia", "5511888888888");
+        scheduling.dispatchPending();
+
+        UnitSchedulingHandoff recovered = handoffs.findByBriefingRevision(briefing, 1).orElseThrow();
+        assertThat(recovered.isHandoffReady()).isTrue();
+        assertThat(recovered.sentAt()).isNotNull();
+        assertThat(TRANSPORT.attempts).hasSize(1);
+        assertThat(TRANSPORT.sent).hasSize(1);
+        scheduling.reconcileApproved();
+        scheduling.dispatchPending();
+        assertThat(TRANSPORT.attempts).hasSize(1);
+    }
+
+    @Test
+    void unknownDeliveryIsNeverResentAndRecoversAfterOperatorConfirmation() throws Exception {
+        conversation("conv-unknown", "poc:ana", false, START.minus(Duration.ofHours(1)));
+        String briefing = awaitingReview("unknown", "conv-unknown", "poc:ana", "Sala");
+        TRANSPORT.queue(NoticeDeliveryReceipt.unknown("META_TIMEOUT"));
+
+        approve(briefing).andExpect(status().isOk());
+        scheduling.reconcileApproved();
+
+        UnitSchedulingHandoff uncertain = handoffs.findByBriefingRevision(briefing, 1).orElseThrow();
+        OperationalNotice notice = notices.find("notice:approved:" + uncertain.id()).orElseThrow();
+        assertThat(uncertain.isQueued()).isTrue();
+        assertThat(uncertain.deliveryBlockedReason()).isEqualTo("DELIVERY_UNKNOWN");
+        assertThat(notice.status()).isEqualTo(NoticeStatus.UNKNOWN);
+        assertThat(notice.blockedReason()).isEqualTo("DELIVERY_UNKNOWN");
+        assertThat(TRANSPORT.attempts).hasSize(1);
+        assertThat(TRANSPORT.sent).isEmpty();
+
+        scheduling.reconcileApproved();
+        scheduling.dispatchPending();
+        assertThat(TRANSPORT.attempts).hasSize(1);
+        assertThat(SchedulingQueryResponder.respond(
+                scheduling.handoffsFor("poc:ana", "conv-unknown")).channelMessage())
+                .contains("Não tenho confirmação", "não vou reenviar automaticamente", "arquiteta")
+                .doesNotContain(BOOKING_URL);
+
+        OperationalNotice resolved = notices.resolveUnknown(notice.id(), notice.version(),
+                true, "wamid-operator-confirmed").orElseThrow();
+        assertThat(resolved.status()).isEqualTo(NoticeStatus.SENT);
+
+        scheduling.dispatchPending();
+        UnitSchedulingHandoff recovered = handoffs.findByBriefingRevision(briefing, 1).orElseThrow();
+        assertThat(recovered.isHandoffReady()).isTrue();
+        assertThat(recovered.sentAt()).isNotNull();
+        assertThat(recovered.deliveryBlockedReason()).isNull();
+        assertThat(TRANSPORT.attempts).hasSize(1);
+        scheduling.reconcileApproved();
+        scheduling.dispatchPending();
+        assertThat(TRANSPORT.attempts).hasSize(1);
     }
 
     @Test
@@ -360,6 +549,12 @@ class SchedulingHandoffIntegrationTest {
 
     private String awaitingReview(String suffix, String conversationId, String contactId,
                                   String environment) {
+        return awaitingReviewWithPreference(suffix, conversationId, contactId, environment,
+                NoticePreferenceStatus.GRANTED);
+    }
+
+    private String awaitingReviewWithPreference(String suffix, String conversationId, String contactId,
+                                                String environment, NoticePreferenceStatus decision) {
         Instant now = clock.instant();
         String unitId = "unit-" + suffix;
         BriefingDraft draft = new BriefingDraft("briefing-" + suffix, "charge-" + suffix,
@@ -368,21 +563,31 @@ class SchedulingHandoffIntegrationTest {
                 "notas privadas", BriefingDraft.AWAITING_REVIEW, now.minus(Duration.ofMinutes(30)),
                 null, null, List.of(), List.of(), 1, now.minus(Duration.ofHours(1)),
                 now.minus(Duration.ofMinutes(30)), 1);
-        preferences.offer(contactId, unitId, conversationId, "terms-" + suffix,
-                "outbound-terms-" + suffix, now);
-        preferences.recordChoice(contactId, unitId, NoticePreferenceStatus.GRANTED,
-                "choice-" + suffix, "event-choice-" + suffix, "AVISOS SIM", now);
+        if (decision != null) {
+            preferences.offer(contactId, unitId, conversationId, "terms-" + suffix,
+                    "outbound-terms-" + suffix, now);
+            preferences.recordChoice(contactId, unitId, decision,
+                    "choice-" + suffix, "event-choice-" + suffix,
+                    decision == NoticePreferenceStatus.GRANTED ? "AVISOS SIM" : "AVISOS NÃO", now);
+        }
         return drafts.create(draft).id();
     }
 
     private void conversation(String conversationId, String contactId, boolean human, Instant lastInbound) {
+        conversation(conversationId, contactId, human, lastInbound, true);
+    }
+
+    private void conversation(String conversationId, String contactId, boolean human,
+                              Instant lastInbound, boolean rememberAddress) {
         ReceptionConversation conversation = conversations.save(ReceptionConversation.start(
                 conversationId, contactId, clock.instant().minus(Duration.ofHours(2))));
         if (human) {
             conversations.save(conversation.requestHumanHandoff("pedido de atendimento", clock.instant()));
         }
         inbound(conversationId, contactId, lastInbound);
-        addresses.remember(contactId, phoneFor(contactId));
+        if (rememberAddress) {
+            addresses.remember(contactId, phoneFor(contactId));
+        }
     }
 
     private void inbound(String conversationId, String contactId, Instant at) {
@@ -397,16 +602,31 @@ class SchedulingHandoffIntegrationTest {
     }
 
     static final class RecordingNoticeTransport implements NoticeTransport {
+        private final List<OutboundNotice> attempts = new CopyOnWriteArrayList<>();
         private final List<OutboundNotice> sent = new CopyOnWriteArrayList<>();
+        private final Queue<NoticeDeliveryReceipt> queued = new ArrayDeque<>();
 
         @Override
         public NoticeDeliveryReceipt send(OutboundNotice notice) {
-            sent.add(notice);
-            return NoticeDeliveryReceipt.accepted("fake-" + sent.size());
+            attempts.add(notice);
+            NoticeDeliveryReceipt receipt = queued.poll();
+            if (receipt == null) {
+                receipt = NoticeDeliveryReceipt.accepted("fake-" + attempts.size());
+            }
+            if (receipt.outcome() == br.com.urbana.connect.domain.notice.model.NoticeDeliveryOutcome.ACCEPTED) {
+                sent.add(notice);
+            }
+            return receipt;
+        }
+
+        void queue(NoticeDeliveryReceipt receipt) {
+            queued.add(receipt);
         }
 
         void clear() {
+            attempts.clear();
             sent.clear();
+            queued.clear();
         }
     }
 

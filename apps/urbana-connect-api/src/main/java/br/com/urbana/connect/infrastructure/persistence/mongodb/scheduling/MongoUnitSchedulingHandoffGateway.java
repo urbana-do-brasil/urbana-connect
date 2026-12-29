@@ -53,6 +53,15 @@ public final class MongoUnitSchedulingHandoffGateway implements UnitSchedulingHa
     }
 
     @Override
+    public List<UnitSchedulingHandoff> findByContactId(String contactId) {
+        if (contactId == null || contactId.isBlank()) {
+            return List.of();
+        }
+        return repository.findByContactIdOrderByQueuedAtAscIdAsc(contactId).stream()
+                .map(this::toDomain).toList();
+    }
+
+    @Override
     public List<UnitSchedulingHandoff> findQueued() {
         return repository.findByStatusOrderByQueuedAtAscIdAsc(UnitSchedulingHandoff.QUEUED).stream()
                 .map(this::toDomain).toList();

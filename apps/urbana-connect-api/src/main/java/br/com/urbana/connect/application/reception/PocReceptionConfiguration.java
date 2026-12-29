@@ -12,6 +12,7 @@ import br.com.urbana.connect.application.payment.OrderPaymentRouter;
 import br.com.urbana.connect.application.payment.PixCheckoutService;
 import br.com.urbana.connect.application.reception.tools.DomainToolInvocationUseCase;
 import br.com.urbana.connect.application.notice.NoticePreferenceService;
+import br.com.urbana.connect.application.scheduling.SchedulingHandoffService;
 import br.com.urbana.connect.application.reception.tools.DomainToolService;
 import br.com.urbana.connect.application.reception.tools.StatefulDomainToolService;
 import br.com.urbana.connect.domain.conversation.port.out.WhatsAppMessageGateway;
@@ -271,6 +272,7 @@ public class PocReceptionConfiguration {
             ObjectProvider<AiFundsGate> aiFundsGate,
             ObjectProvider<NoticePreferenceService> noticePreferences,
              ObjectProvider<BriefingLinkDeliveryService> briefingLinks,
+             ObjectProvider<SchedulingHandoffService> schedulingHandoffs,
              PrivateLinkDelivery privateLinks,
              ObjectProvider<br.com.urbana.connect.domain.reception.port.out.HandoffConfirmationGateway> handoffConfirmations,
             @Value("${hermes.poc.delay-threshold:5s}") String delayThreshold) {
@@ -282,6 +284,7 @@ public class PocReceptionConfiguration {
         aiFundsGate.ifAvailable(orchestrator::setAiFundsGate);
         noticePreferences.ifAvailable(orchestrator::setNoticePreferenceService);
         briefingLinks.ifAvailable(orchestrator::setBriefingLinkDeliveryService);
+        schedulingHandoffs.ifAvailable(orchestrator::setSchedulingHandoffLookup);
         orchestrator.setPrivateLinkDelivery(privateLinks);
         handoffConfirmations.ifAvailable(orchestrator::setHandoffConfirmationGateway);
         return orchestrator;

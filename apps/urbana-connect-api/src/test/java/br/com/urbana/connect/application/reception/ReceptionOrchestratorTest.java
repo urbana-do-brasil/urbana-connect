@@ -40,6 +40,8 @@ import br.com.urbana.connect.domain.reception.port.out.TermsConsentAuditGateway;
 import br.com.urbana.connect.application.notice.NoticePreferenceService;
 import br.com.urbana.connect.application.payment.BriefingLinkDeliveryService;
 import br.com.urbana.connect.application.payment.PaymentProperties;
+import br.com.urbana.connect.application.scheduling.SchedulingHandoffLookup;
+import br.com.urbana.connect.application.scheduling.SchedulingHandoffService;
 import br.com.urbana.connect.domain.briefing.port.out.BriefingRetentionGateway;
 import br.com.urbana.connect.domain.payment.model.AsaasPixCharge;
 import br.com.urbana.connect.domain.payment.model.JointCharge;
@@ -48,6 +50,7 @@ import br.com.urbana.connect.domain.payment.port.out.JointChargeGateway;
 import br.com.urbana.connect.domain.payment.port.out.PaymentChargeGateway;
 import br.com.urbana.connect.domain.notice.model.NoticePreference;
 import br.com.urbana.connect.domain.notice.model.NoticePreferenceStatus;
+import br.com.urbana.connect.domain.scheduling.model.UnitSchedulingHandoff;
 import br.com.urbana.connect.domain.notice.port.out.NoticePreferenceGateway;
 import br.com.urbana.connect.domain.funds.model.AiFundsState;
 import br.com.urbana.connect.application.funds.AiFundsGate;
@@ -1880,6 +1883,84 @@ class ReceptionOrchestratorTest {
                         .contains("Reenviei o link")
                         .doesNotContain("https://"));
         assertThat(charges.current.briefingTokenHash()).isNotEqualTo("old-hash");
+    }
+
+    @Test
+    void schedulingQueryReturnsTheReadyAgendaWithoutCallingHermesOrStoringTheLink() {
+        MemoryConversation conversations = new MemoryConversation();
+        conversations.value = ReceptionConversation.start("conversation-1", "poc:ana", NOW)
+                .bindContractingUnit("unit-1", "Sala", "message-environment", NOW)
+                .selectService("DECOR_INTERIORES", NOW);
+        MemoryTranscript transcript = new MemoryTranscript();
+        CapturingSessions sessions = new CapturingSessions();
+        ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
+                new HermesSessionService(sessions, new MemoryLinks()), conversations, new MemoryFacts(),
+                transcript, new MemoryTurns(), new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                Clock.fixed(NOW, ZoneOffset.UTC));
+        String booking = "https://calendar.app.google/fixture-booking";
+        SchedulingHandoffLookup lookup = (contactId, conversationId) -> List.of(
+                new SchedulingHandoffService.SchedulingHandoffView(
+                        "handoff-1", "briefing-1", 1, "charge-1", "unit-1",
+                        "DECOR_INTERIORES", "Decor Interiores", "Sala", booking,
+                        UnitSchedulingHandoff.HANDOFF_READY, NOW.minusSeconds(60), NOW.minusSeconds(30),
+                        NOW.minusSeconds(30), null, NOW.minusSeconds(30), 1, true));
+        orchestrator.setSchedulingHandoffLookup(lookup);
+
+        ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(new InboundConversationEvent(
+                "agenda-query-1", "poc:ana", ReceptionMessageType.TEXT,
+                "Pode reenviar o link da agenda?", NOW.plusSeconds(5)));
+
+        assertThat(receipt.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.COMPLETED);
+        assertThat(receipt.output().message())
+                .contains("Decor Interiores (Sala)", booking, "já foi encaminhado")
+                .doesNotContain("briefing");
+        assertThat(sessions.chatCalls).isZero();
+        assertThat(transcript.messages).filteredOn(message ->
+                message.direction() == ReceptionMessageDirection.OUTBOUND)
+                .singleElement()
+                .satisfies(message -> assertThat(message.text())
+                        .contains("Link da agenda")
+                        .doesNotContain(booking, "https://"));
+    }
+
+    @Test
+    void schedulingQueryAndHermesClaimNeverConfirmADeliveryWithoutChannelConfirmation() {
+        MemoryConversation conversations = new MemoryConversation();
+        conversations.value = ReceptionConversation.start("conversation-1", "poc:ana", NOW)
+                .bindContractingUnit("unit-1", "Sala", "message-environment", NOW)
+                .selectService("DECOR_INTERIORES", NOW);
+        MemoryTranscript transcript = new MemoryTranscript();
+        CapturingSessions sessions = new CapturingSessions("Enviei o link da agenda para você.");
+        ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
+                new HermesSessionService(sessions, new MemoryLinks()), conversations, new MemoryFacts(),
+                transcript, new MemoryTurns(), new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                Clock.fixed(NOW, ZoneOffset.UTC));
+        String booking = "https://calendar.app.google/fixture-booking";
+        SchedulingHandoffLookup lookup = (contactId, conversationId) -> List.of(
+                new SchedulingHandoffService.SchedulingHandoffView(
+                        "handoff-1", "briefing-1", 1, "charge-1", "unit-1",
+                        "DECOR_INTERIORES", "Decor Interiores", "Sala", booking,
+                        UnitSchedulingHandoff.QUEUED, NOW.minusSeconds(60), null, null,
+                        "RECIPIENT_UNAVAILABLE", NOW.minusSeconds(30), 1, false));
+        orchestrator.setSchedulingHandoffLookup(lookup);
+
+        ReceptionOrchestrator.TurnReceipt direct = orchestrator.process(new InboundConversationEvent(
+                "agenda-blocked-1", "poc:ana", ReceptionMessageType.TEXT,
+                "Qual é o link da agenda?", NOW.plusSeconds(5)));
+        assertThat(direct.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.COMPLETED);
+        assertThat(direct.output().message())
+                .contains("ainda não foi enviado", "número", "arquiteta")
+                .doesNotContain(booking, "já foi encaminhado");
+        assertThat(sessions.chatCalls).isZero();
+
+        ReceptionOrchestrator.TurnReceipt modelClaim = orchestrator.process(new InboundConversationEvent(
+                "agenda-claim-2", "poc:ana", ReceptionMessageType.TEXT,
+                "E aí, já mandou?", NOW.plusSeconds(10)));
+        assertThat(modelClaim.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.COMPLETED);
+        assertThat(sessions.chatCalls).isOne();
+        assertThat(modelClaim.output().message())
+                .contains("ainda não foi enviado")
+                .doesNotContain("Enviei o link da agenda", booking, "https://");
     }
 
     @Test

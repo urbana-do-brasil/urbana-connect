@@ -7,6 +7,7 @@ import br.com.urbana.connect.domain.conversation.port.out.WhatsAppMessageGateway
 import br.com.urbana.connect.application.reception.tools.DomainToolInvocationUseCase;
 import br.com.urbana.connect.application.reception.tools.DomainToolService;
 import br.com.urbana.connect.application.reception.tools.StatefulDomainToolService;
+import br.com.urbana.connect.application.scheduling.SchedulingHandoffService;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataChannelAddressRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataContractingOrderRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataHandoffConfirmationRepository;
@@ -57,6 +58,7 @@ class PocReceptionConfigurationTest {
                 mock(SpringDataChannelAddressRepository.class);
         SpringDataPocPendingEventRepository pendingEventRepository = mock(SpringDataPocPendingEventRepository.class);
         SpringDataTermsConsentAuditRepository termsConsentAuditRepository = mock(SpringDataTermsConsentAuditRepository.class);
+        SchedulingHandoffService schedulingHandoffs = mock(SchedulingHandoffService.class);
         new ApplicationContextRunner()
                 .withUserConfiguration(PocReceptionConfiguration.class, ReceptionCoreConfiguration.class,
                         ControllerConfiguration.class)
@@ -73,6 +75,7 @@ class PocReceptionConfigurationTest {
                 .withBean(SpringDataPocPendingEventRepository.class, () -> pendingEventRepository)
                 .withBean(SpringDataTermsConsentAuditRepository.class, () -> termsConsentAuditRepository)
                 .withBean(MongoTemplate.class, () -> mongoTemplate)
+                .withBean(SchedulingHandoffService.class, () -> schedulingHandoffs)
                 .withBean(WhatsAppMessageGateway.class, () -> mock(WhatsAppMessageGateway.class))
                 .withBean(RestClient.Builder.class, RestClient::builder)
                 .withPropertyValues(
@@ -83,6 +86,9 @@ class PocReceptionConfigurationTest {
                 .run(context -> {
                     assertCoreBeans(context);
                     assertTimingAndGatewayWiring(context, mongoTemplate);
+                    assertThat(ReflectionTestUtils.getField(
+                            context.getBean(ReceptionOrchestrator.class), "schedulingHandoffs"))
+                            .isSameAs(schedulingHandoffs);
                 });
     }
 

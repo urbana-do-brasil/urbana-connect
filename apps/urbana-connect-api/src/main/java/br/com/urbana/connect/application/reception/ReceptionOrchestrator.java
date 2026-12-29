@@ -5,6 +5,9 @@ import br.com.urbana.connect.application.notice.NoticePreferenceService;
 import br.com.urbana.connect.application.payment.BriefingLinkDeliveryService;
 import br.com.urbana.connect.application.payment.BriefingLinkRequestDetector;
 import br.com.urbana.connect.application.reception.tools.StatefulDomainToolService;
+import br.com.urbana.connect.application.scheduling.SchedulingHandoffLookup;
+import br.com.urbana.connect.application.scheduling.SchedulingQueryDetector;
+import br.com.urbana.connect.application.scheduling.SchedulingQueryResponder;
 import br.com.urbana.connect.application.funds.AiFundsGate;
 import br.com.urbana.connect.application.funds.AiFundsHandoff;
 import br.com.urbana.connect.domain.reception.model.AgentNextAction;
@@ -123,6 +126,7 @@ public final class ReceptionOrchestrator {
     private AiFundsGate aiFunds;
     private NoticePreferenceService noticePreferences;
     private BriefingLinkDeliveryService briefingLinks;
+    private SchedulingHandoffLookup schedulingHandoffs;
     private PrivateLinkDelivery privateLinks;
     private final Map<String, NonProspectPolicy.State> nonProspectStates = new ConcurrentHashMap<>();
     private final Map<String, LongAdder> hermesChatCallsByContact = new ConcurrentHashMap<>();
@@ -238,6 +242,11 @@ public final class ReceptionOrchestrator {
     /** Optional additive wiring for a reactive, non-billed briefing locator reissue. */
     public void setBriefingLinkDeliveryService(BriefingLinkDeliveryService briefingLinks) {
         this.briefingLinks = briefingLinks;
+    }
+
+    /** Optional additive read-only lookup for durable scheduling state. */
+    public void setSchedulingHandoffLookup(SchedulingHandoffLookup schedulingHandoffs) {
+        this.schedulingHandoffs = schedulingHandoffs;
     }
 
     public void setPrivateLinkDelivery(PrivateLinkDelivery privateLinks) {
@@ -1258,6 +1267,27 @@ public final class ReceptionOrchestrator {
                         TurnStatus.COMPLETED, channel, null);
             }
         }
+        if (schedulingHandoffs != null && SchedulingQueryDetector.matches(inboundText)) {
+            var handoffViews = schedulingHandoffs.handoffsFor(first.contactId(), initial.id());
+            var reply = SchedulingQueryResponder.respond(handoffViews);
+            if (privateLinks != null) {
+                for (var confirmed : SchedulingQueryResponder.confirmedLinks(handoffViews)) {
+                    privateLinks.showSchedulingInSimulator(initial, confirmed.unitLabel(),
+                            confirmed.bookingUrl());
+                }
+            }
+            appendOutbound(initial, last.eventId() + ":scheduling-query",
+                    turn.correlationId(), reply.storedMessage());
+            AgentOutput stored = new AgentOutput(reply.storedMessage(),
+                    AgentNextAction.AWAIT_CUSTOMER);
+            ReceptionTurn completed = turn.complete(AgentUsage.empty(), clock.instant(), stored);
+            turns.save(completed);
+            metrics.recordTurn(completed);
+            AgentOutput channel = new AgentOutput(reply.channelMessage(),
+                    AgentNextAction.AWAIT_CUSTOMER);
+            return new TurnReceipt(last.eventId(), turn.correlationId(),
+                    TurnStatus.COMPLETED, channel, null);
+        }
         ReceptionConversation beforeChat = initial;
         Optional<InboundConversationEvent> interactiveSelection = events.stream()
                 .filter(event -> event.type() == ReceptionMessageType.INTERACTIVE
@@ -1340,6 +1370,18 @@ public final class ReceptionOrchestrator {
         // a customer-safe checkpoint instead of becoming an application
         // failure or exposing an internal rejection.
         AgentOutput candidate = parser.parse(chat.content());
+        if (schedulingHandoffs != null
+                && SchedulingQueryDetector.claimsLinkSent(candidate.message())) {
+            var handoffViews = schedulingHandoffs.handoffsFor(first.contactId(), canonical.id());
+            boolean confirmed = !handoffViews.isEmpty()
+                    && handoffViews.stream().allMatch(view ->
+                    view.handoffReady() || view.sentAt() != null);
+            if (!confirmed) {
+                candidate = new AgentOutput(
+                        SchedulingQueryResponder.respond(handoffViews).storedMessage(),
+                        AgentNextAction.AWAIT_CUSTOMER);
+            }
+        }
         AgentOutput output;
         try {
             output = policy.reconcileOutput(candidate, canonical);

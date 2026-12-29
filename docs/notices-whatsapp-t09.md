@@ -144,10 +144,21 @@ PENDING -> CLAIMED -> SENDING -> SENT
 - Claim expirada antes de `SENDING` volta para `PENDING` com segurança, pois o
   provedor ainda não foi chamado. `SENDING` expirado vira `UNKNOWN`; nunca há
   reenvio cego.
-- Rejeição conhecida volta para `PENDING` e o reconciliador aplica o intervalo
-  de `send-timeout` antes de tentar novamente.
+- Rejeição conhecida volta para `PENDING` e todo despacho automático (inclusive
+  o reconciliador de agendamento) aplica o intervalo de `send-timeout` antes de
+  tentar novamente, sem alterar o handoff durante a espera (`RETRY_BACKOFF`).
 - `resolveUnknown` é o seam do operador: registra `SENT` somente depois de
   confirmação externa, ou cancela com referência. Não envia nada.
+- **Consulta de agenda no chat (#126).** Com o agendamento habilitado, uma
+  pergunta explícita sobre agenda, horário ou link da agenda é respondida pelo
+  backend com o estado durável do handoff daquele contato e conversa, sem
+  chamar o modelo nem reenviar a ficha. O link só aparece quando o canal aceitou
+  o envio (`HANDOFF_READY` ou `sentAt` registrado); nesse caso a resposta do
+  canal recupera o link da unidade correta e o transcript guarda só a versão
+  sem URL. Unidades pendentes ou bloqueadas recebem o estado real e uma
+  orientação de recuperação, nunca o link ou a confirmação de envio. Uma
+  afirmação do modelo de que o link já foi enviado também é substituída por
+  esse estado quando o canal ainda não confirmou o encaminhamento.
 - O aviso aprovado atualiza o handoff com **uma** transição atômica
   (`QUEUED -> HANDOFF_READY`, com `sentAt` e `handoffReadyAt`). Se o processo
   cair entre o aceite do provedor e essa transição, o próximo ciclo encontra o

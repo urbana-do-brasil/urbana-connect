@@ -83,6 +83,19 @@ public final class PrivateLinkDelivery {
                                 List.of(message(conversation, text, now))));
     }
 
+    public void showSchedulingInSimulator(ReceptionConversation conversation, String unitLabel, String url) {
+        if (!conversation.contactId().startsWith("poc:")) {
+            return;
+        }
+        Instant now = clock.instant();
+        String text = "Agenda (" + unitLabel + "): " + url;
+        simulator.compute(new LocalRecipient(conversation.contactId(), Kind.SCHEDULING, unitLabel),
+                (recipient, previous) -> previous != null && previous.expiresAt().isAfter(now)
+                        && previous.messages().getFirst().text().endsWith(": " + url)
+                        ? previous : new LocalDelivery(now.plus(Duration.ofHours(24)),
+                                List.of(message(conversation, text, now))));
+    }
+
     @Scheduled(fixedDelay = 60_000)
     public void discardExpiredSimulatorMessages() {
         Instant now = clock.instant();
@@ -99,7 +112,8 @@ public final class PrivateLinkDelivery {
     public enum Kind {
         FISCAL("Dados fiscais"),
         MINOR_CONSENT("Consentimento do responsável legal"),
-        BRIEFING("Briefing");
+        BRIEFING("Briefing"),
+        SCHEDULING("Agenda");
 
         private final String label;
 

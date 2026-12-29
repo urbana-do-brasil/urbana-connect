@@ -457,7 +457,7 @@ class OperationalNoticeServiceTest {
     }
 
     @Test
-    void aKnownRejectionCanBeRetriedButIsNotTreatedAsSent() {
+    void aKnownRejectionWaitsTheSendTimeoutBeforeRetryAndIsNotTreatedAsSent() {
         grantConsent();
         inboundAt(NOW.minus(Duration.ofMinutes(5)));
         OperationalNotice notice = service.paymentApproved(charge()).orElseThrow();
@@ -468,6 +468,12 @@ class OperationalNoticeServiceTest {
         assertThat(notices.findById(notice.id()).orElseThrow().status())
                 .isEqualTo(NoticeStatus.PENDING);
 
+        NoticeDispatchResult tooSoon = service.dispatch(notice.id());
+        assertThat(tooSoon.sent()).isFalse();
+        assertThat(tooSoon.reason()).isEqualTo(OperationalNoticeService.RETRY_BACKOFF);
+        assertThat(transport.sent).hasSize(1);
+
+        clock.advance(properties.effectiveSendTimeout());
         NoticeDispatchResult retried = service.dispatch(notice.id());
         assertThat(retried.sent()).isTrue();
         assertThat(transport.sent).hasSize(2);
