@@ -168,7 +168,8 @@ function showRecorded(code = '') {
   success.hidden = false;
   const pixSelected = pixCheckout && paymentMethod === 'PIX';
   const cardSelected = pixCheckout && paymentMethod === 'CREDIT_CARD';
-  document.getElementById('legacy-next-step').hidden = pixCheckout;
+  const legacySelected = !pixCheckout || !paymentMethod;
+  document.getElementById('legacy-next-step').hidden = !legacySelected;
   document.getElementById('card-next-step').hidden = !cardSelected;
   pixForm.hidden = !pixSelected;
   const field = pixForm.elements.namedItem('verificationCode');
