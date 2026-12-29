@@ -1169,12 +1169,23 @@ public final class StatefulDomainToolService implements DomainToolService {
     }
 
     private static boolean isNotInformedValue(String value) {
-        return switch (normalizeToken(value)) {
+        String token = normalizeToken(value);
+        boolean sentinel = switch (token) {
             case "NAO_INFORMADO", "PREFIRO_NAO_RESPONDER", "PREFIRO_NAO_INFORMAR",
                     "PREFER_NOT_TO_ANSWER", "NAO_QUERO_INFORMAR", "NAO_QUERO_RESPONDER",
                     "SEM_INFORMACAO" -> true;
             default -> false;
         };
+        if (sentinel) {
+            return true;
+        }
+        return token.equals("PULAR")
+                || token.matches("(?:PODE_|PREFIRO_|QUERO_|VOU_)?PULAR(?:_[A-Z0-9_]+)?")
+                || token.endsWith("SEM_RESPONDER")
+                || token.endsWith("SEM_INFORMAR")
+                || token.equals("RECUSO")
+                || token.startsWith("RECUSO_")
+                || token.endsWith("_RECUSO");
     }
 
     private static String normalizeEnvironment(String value) {

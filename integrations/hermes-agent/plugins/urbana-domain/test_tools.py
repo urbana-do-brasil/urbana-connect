@@ -313,6 +313,7 @@ class PluginToolsTest(unittest.TestCase):
         self.assertIn("preserve as respostas voluntárias", normalized)
         self.assertIn("pular o perfil não dispensa", normalized)
         self.assertIn("responsável legal", normalized)
+        self.assertIn("depois das verificações obrigatórias, apresente os termos", normalized)
         self.assertIn("o sistema inclui a oferta de avisos", normalized)
 
     def test_offer_clarity_puts_price_limit_and_next_question_first_for_all_services(self):

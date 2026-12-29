@@ -387,6 +387,37 @@ class StatefulDomainToolServiceTest {
     }
 
     @Test
+    void acceptsShortSkipProfilePhrasesAsNotInformedForEveryOptionalField() {
+        for (String phrase : List.of("pular perfil", "pode pular o perfil",
+                "pular todas as perguntas", "recuso responder")) {
+            MemoryConversation conversations = new MemoryConversation();
+            MemoryFacts facts = new MemoryFacts();
+            MemoryTranscript transcript = new MemoryTranscript();
+            conversations.value = ReceptionConversation.start("contact-1", NOW);
+            transcript.messages.put("message-skip", message("message-skip", phrase));
+            StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+                    conversations, facts, transcript);
+
+            for (String type : List.of("PRONOUN_PREFERENCE", "FIRST_TIME_HIRING", "OCCUPATION")) {
+                tools.execute(DomainToolName.UPDATE_CUSTOMER_FACT, "contact-1",
+                        Map.of("factType", type, "value", phrase, "confidence", "CONFIRMED"),
+                        context("message-skip"));
+            }
+
+            assertThat(facts.values)
+                    .extracting(CustomerFact::type, CustomerFact::value, CustomerFact::confidence)
+                    .containsExactlyInAnyOrder(
+                            org.assertj.core.groups.Tuple.tuple("PRONOUN_PREFERENCE", "NÃO INFORMADO", FactConfidence.CONFIRMED),
+                            org.assertj.core.groups.Tuple.tuple("FIRST_TIME_HIRING", "NÃO INFORMADO", FactConfidence.CONFIRMED),
+                            org.assertj.core.groups.Tuple.tuple("OCCUPATION", "NÃO INFORMADO", FactConfidence.CONFIRMED));
+            @SuppressWarnings("unchecked")
+            List<String> missing = (List<String>) tools.execute(DomainToolName.GET_CUSTOMER_PROFILE,
+                    "contact-1", Map.of(), context("message-skip")).get("missingIcpFields");
+            assertThat(missing).isEmpty();
+        }
+    }
+
+    @Test
     void confirmsTheCorrectedServiceWhenTheSameMessageNegatesThePreviousNeed() {
         MemoryConversation conversations = new MemoryConversation();
         MemoryFacts facts = new MemoryFacts();
