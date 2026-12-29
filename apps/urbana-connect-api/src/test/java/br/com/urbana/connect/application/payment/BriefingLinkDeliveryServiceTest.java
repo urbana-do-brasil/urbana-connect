@@ -466,6 +466,105 @@ class BriefingLinkDeliveryServiceTest {
         assertThat(charges.current.briefingTokenHash()).isEqualTo("new-hash");
     }
 
+    @Test
+    void fichaVocabularyResolvesSingleEligibleBriefingWithoutChangingSelection() {
+        MemoryCharges charges = new MemoryCharges();
+        charges.current = releasedCharge("old-hash");
+        var service = service(new MemoryConversations(conversation()), charges,
+                new MemoryJointCharges(), BASE, new MemoryRetentions());
+
+        var generic = service.reissueRequestedLink(CONTACT,
+                "reenvie o link da ficha", NOW);
+        assertThat(generic.outcome())
+                .isEqualTo(BriefingLinkDeliveryService.ReissueResult.Outcome.REISSUED);
+        assertThat(generic.unitId()).isEqualTo(UNIT);
+        assertThat(generic.environmentLabel()).isEqualTo("sala");
+        assertThat(generic.linkOptional()).isPresent();
+
+        var byEnvironment = service.reissueRequestedLink(CONTACT,
+                "link da ficha da sala", NOW.plusSeconds(1));
+        assertThat(byEnvironment.outcome())
+                .isEqualTo(BriefingLinkDeliveryService.ReissueResult.Outcome.REISSUED);
+        assertThat(byEnvironment.unitId()).isEqualTo(UNIT);
+        assertThat(byEnvironment.environmentLabel()).isEqualTo("sala");
+        assertThat(byEnvironment.linkOptional()).isPresent();
+    }
+
+    @Test
+    void fichaVocabularyWithTwoEligibleBriefingsRequiresClarificationAndPreservesUnknownProtection() {
+        MemoryCharges charges = new MemoryCharges();
+        charges.current = pendingNewPurchaseCharge();
+        MemoryJointCharges joints = new MemoryJointCharges(releasedJointCharge());
+        var service = service(newPurchase(), charges, joints, BASE, new MemoryRetentions());
+
+        var ambiguous = service.reissueRequestedLink(CONTACT,
+                "link da ficha", NOW.plusSeconds(30));
+        assertThat(ambiguous.outcome())
+                .isEqualTo(BriefingLinkDeliveryService.ReissueResult.Outcome.CLARIFICATION_REQUIRED);
+        assertThat(ambiguous.linkOptional()).isEmpty();
+        assertThat(ambiguous.options()).containsExactlyInAnyOrder("sala", "quarto");
+        assertThat(ambiguous.pendingOptions()).containsExactly("varanda");
+        assertThat(joints.saves).isEmpty();
+        assertThat(charges.saves).isEmpty();
+
+        var selected = service.reissueRequestedLink(CONTACT,
+                "reenvie o link da ficha do quarto", NOW.plusSeconds(31));
+        assertThat(selected.outcome())
+                .isEqualTo(BriefingLinkDeliveryService.ReissueResult.Outcome.REISSUED);
+        assertThat(selected.unitId()).isEqualTo("unit-quarto");
+        assertThat(selected.environmentLabel()).isEqualTo("quarto");
+        String token = tokenOf(selected.linkOptional().orElseThrow());
+        assertThat(joints.current.itemByContractingUnitId("unit-quarto").orElseThrow()
+                .briefingTokenHash()).isEqualTo(hash(token));
+        assertThat(joints.current.itemByContractingUnitId(UNIT).orElseThrow()
+                .briefingTokenHash()).isEqualTo("hash-sala");
+        int savesBeforeUnknown = joints.saves.size();
+        String hashBeforeUnknown = joints.current.itemByContractingUnitId("unit-quarto")
+                .orElseThrow().briefingTokenHash();
+
+        var unknown = service.reissueRequestedLink(CONTACT,
+                "link da ficha da cozinha", NOW.plusSeconds(32));
+        assertThat(unknown.outcome())
+                .isEqualTo(BriefingLinkDeliveryService.ReissueResult.Outcome.UNKNOWN_UNIT);
+        assertThat(unknown.linkOptional()).isEmpty();
+        assertThat(unknown.options()).containsExactlyInAnyOrder("sala", "quarto");
+        assertThat(joints.saves).hasSize(savesBeforeUnknown);
+        assertThat(joints.current.itemByContractingUnitId("unit-quarto").orElseThrow()
+                .briefingTokenHash()).isEqualTo(hashBeforeUnknown);
+    }
+
+    @Test
+    void fichaVocabularyKeepsServiceAndEnvironmentSelectionForRepeatedSalas() {
+        MemoryCharges charges = new MemoryCharges();
+        charges.current = pendingNewPurchaseCharge();
+        MemoryJointCharges joints = new MemoryJointCharges(jointChargeWithTwoSalas());
+        var service = service(newPurchase(), charges, joints, BASE, new MemoryRetentions());
+
+        var ambiguous = service.reissueRequestedLink(CONTACT,
+                "link da ficha da sala", NOW.plusSeconds(30));
+        assertThat(ambiguous.outcome())
+                .isEqualTo(BriefingLinkDeliveryService.ReissueResult.Outcome.CLARIFICATION_REQUIRED);
+        assertThat(ambiguous.options()).containsExactlyInAnyOrder(
+                "sala (Decor Interiores)", "sala (Decor Pintura)");
+        assertThat(ambiguous.linkOptional()).isEmpty();
+
+        var selected = service.reissueRequestedLink(CONTACT,
+                "link da ficha da sala do Decor Pintura", NOW.plusSeconds(31));
+        assertThat(selected.outcome())
+                .isEqualTo(BriefingLinkDeliveryService.ReissueResult.Outcome.REISSUED);
+        assertThat(selected.unitId()).isEqualTo("unit-sala-pintura");
+        assertThat(joints.current.itemByContractingUnitId("unit-sala-interiores").orElseThrow()
+                .briefingTokenHash()).isEqualTo("hash-sala-interiores");
+
+        var unknown = service.reissueRequestedLink(CONTACT,
+                "link da ficha da sala do Decor Reforma", NOW.plusSeconds(32));
+        assertThat(unknown.outcome())
+                .isEqualTo(BriefingLinkDeliveryService.ReissueResult.Outcome.UNKNOWN_UNIT);
+        assertThat(unknown.linkOptional()).isEmpty();
+        assertThat(unknown.options()).containsExactlyInAnyOrder(
+                "sala (Decor Interiores)", "sala (Decor Pintura)");
+    }
+
     private static MemoryConversations newPurchase() {
         return new MemoryConversations(ReceptionConversation.start("conversation-1", CONTACT, NOW)
                 .bindContractingUnit("unit-new", "varanda", "new-message", NOW.plusSeconds(20)));

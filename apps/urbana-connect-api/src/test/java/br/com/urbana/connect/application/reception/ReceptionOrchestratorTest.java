@@ -45,6 +45,7 @@ import br.com.urbana.connect.application.scheduling.SchedulingHandoffService;
 import br.com.urbana.connect.domain.briefing.port.out.BriefingRetentionGateway;
 import br.com.urbana.connect.domain.payment.model.AsaasPixCharge;
 import br.com.urbana.connect.domain.payment.model.JointCharge;
+import br.com.urbana.connect.domain.payment.model.JointChargeItemDraft;
 import br.com.urbana.connect.domain.payment.model.PaymentCharge;
 import br.com.urbana.connect.domain.payment.port.out.JointChargeGateway;
 import br.com.urbana.connect.domain.payment.port.out.PaymentChargeGateway;
@@ -59,6 +60,7 @@ import br.com.urbana.connect.domain.reception.model.ReceptionMessageDirection;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.reflect.Method;
 import java.time.Clock;
@@ -79,6 +81,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -1887,6 +1890,220 @@ class ReceptionOrchestratorTest {
         assertThat(charges.current.briefingTokenHash()).isNotEqualTo("old-hash");
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"reenvie o link da ficha", "link da ficha da sala"})
+    void fichaRequestReissuesSingleEligibleBriefingThroughOrchestrator(String message) {
+        MemoryConversation conversations = new MemoryConversation();
+        conversations.value = ReceptionConversation.start("conversation-1", "poc:ana", NOW)
+                .bindContractingUnit("unit-1", "sala", "message-environment", NOW)
+                .selectService("DECOR_INTERIORES", NOW);
+        MemoryTranscript transcript = new MemoryTranscript();
+        CapturingSessions sessions = new CapturingSessions();
+        MemoryCharges charges = new MemoryCharges();
+        charges.current = releasedCharge();
+        PaymentProperties properties = new PaymentProperties();
+        properties.setBriefingBaseUrl("https://briefing.urbana.test");
+        ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
+                new HermesSessionService(sessions, new MemoryLinks()), conversations, new MemoryFacts(),
+                transcript, new MemoryTurns(), new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                Clock.fixed(NOW, ZoneOffset.UTC));
+        BriefingLinkDeliveryService linkDelivery = new BriefingLinkDeliveryService(
+                conversations, charges, new EmptyJointCharges(), properties);
+        BriefingRetentionGateway retentions = mock(BriefingRetentionGateway.class);
+        when(retentions.findByContractingUnitId(anyString())).thenReturn(Optional.empty());
+        linkDelivery.setBriefingRetentionGateway(retentions);
+        orchestrator.setBriefingLinkDeliveryService(linkDelivery);
+        PrivateLinkDelivery privateLinks = mock(PrivateLinkDelivery.class);
+        orchestrator.setPrivateLinkDelivery(privateLinks);
+
+        ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(new InboundConversationEvent(
+                "ficha-link-1", "poc:ana", ReceptionMessageType.TEXT, message, NOW.plusSeconds(5)));
+
+        assertThat(receipt.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.COMPLETED);
+        assertThat(receipt.output()).isNotNull();
+        String firstLine = receipt.output().message().lines().findFirst().orElseThrow();
+        String link = firstLine.substring(firstLine.indexOf("https://"));
+        assertThat(receipt.output().message())
+                .contains("ficha do ambiente (briefing) — sala",
+                        "https://briefing.urbana.test/briefing/",
+                        "confirmação pelo WhatsApp");
+        assertThat(sessions.chatCalls).isZero();
+        verify(privateLinks).showBriefingInSimulator(conversations.value, "unit-1", "sala", link);
+        verifyNoMoreInteractions(privateLinks);
+        assertThat(transcript.messages).filteredOn(outbound ->
+                        outbound.direction() == ReceptionMessageDirection.OUTBOUND)
+                .singleElement()
+                .satisfies(outbound -> assertThat(outbound.text())
+                        .contains("Reenviei o link da ficha do ambiente (briefing)")
+                        .doesNotContain("https://"));
+        assertThat(charges.current.briefingTokenHash()).isNotEqualTo("old-hash");
+    }
+
+    @Test
+    void fichaRequestWithTwoEligibleBriefingsAsksClarificationAndHonorsEnvironment() {
+        MemoryConversation conversations = new MemoryConversation();
+        conversations.value = ReceptionConversation.start("conversation-1", "poc:ana", NOW)
+                .bindContractingUnit("unit-1", "sala", "message-environment", NOW)
+                .selectService("DECOR_INTERIORES", NOW);
+        MemoryTranscript transcript = new MemoryTranscript();
+        CapturingSessions sessions = new CapturingSessions();
+        MemoryCharges charges = new MemoryCharges();
+        MemoryJointCharges joints = new MemoryJointCharges(releasedJointBriefing());
+        PaymentProperties properties = new PaymentProperties();
+        properties.setBriefingBaseUrl("https://briefing.urbana.test");
+        ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
+                new HermesSessionService(sessions, new MemoryLinks()), conversations, new MemoryFacts(),
+                transcript, new MemoryTurns(), new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                Clock.fixed(NOW, ZoneOffset.UTC));
+        BriefingLinkDeliveryService linkDelivery = new BriefingLinkDeliveryService(
+                conversations, charges, joints, properties);
+        BriefingRetentionGateway retentions = mock(BriefingRetentionGateway.class);
+        when(retentions.findByContractingUnitId(anyString())).thenReturn(Optional.empty());
+        linkDelivery.setBriefingRetentionGateway(retentions);
+        orchestrator.setBriefingLinkDeliveryService(linkDelivery);
+        PrivateLinkDelivery privateLinks = mock(PrivateLinkDelivery.class);
+        orchestrator.setPrivateLinkDelivery(privateLinks);
+        String salaHash = joints.current.itemByContractingUnitId("unit-1").orElseThrow()
+                .briefingTokenHash();
+        String quartoHash = joints.current.itemByContractingUnitId("unit-quarto").orElseThrow()
+                .briefingTokenHash();
+
+        ReceptionOrchestrator.TurnReceipt ambiguous = orchestrator.process(new InboundConversationEvent(
+                "ficha-ambiguo", "poc:ana", ReceptionMessageType.TEXT,
+                "reenvie o link da ficha", NOW.plusSeconds(5)));
+        assertThat(ambiguous.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.COMPLETED);
+        assertThat(ambiguous.output().message())
+                .contains("mais de uma ficha do ambiente (briefing)", "sala", "quarto",
+                        "link da ficha do ambiente")
+                .doesNotContain("https://");
+        assertThat(sessions.chatCalls).isZero();
+        verifyNoInteractions(privateLinks);
+        assertThat(joints.current.itemByContractingUnitId("unit-1").orElseThrow()
+                .briefingTokenHash()).isEqualTo(salaHash);
+        assertThat(joints.current.itemByContractingUnitId("unit-quarto").orElseThrow()
+                .briefingTokenHash()).isEqualTo(quartoHash);
+
+        ReceptionOrchestrator.TurnReceipt selected = orchestrator.process(new InboundConversationEvent(
+                "ficha-sala", "poc:ana", ReceptionMessageType.TEXT,
+                "link da ficha da sala", NOW.plusSeconds(6)));
+        assertThat(selected.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.COMPLETED);
+        String selectedLine = selected.output().message().lines().findFirst().orElseThrow();
+        String selectedLink = selectedLine.substring(selectedLine.indexOf("https://"));
+        assertThat(selected.output().message())
+                .contains("ficha do ambiente (briefing) — sala",
+                        "https://briefing.urbana.test/briefing/")
+                .doesNotContain("quarto");
+        assertThat(sessions.chatCalls).isZero();
+        verify(privateLinks).showBriefingInSimulator(
+                conversations.value, "unit-1", "sala", selectedLink);
+        assertThat(joints.current.itemByContractingUnitId("unit-1").orElseThrow()
+                .briefingTokenHash()).isNotEqualTo(salaHash);
+        assertThat(joints.current.itemByContractingUnitId("unit-quarto").orElseThrow()
+                .briefingTokenHash()).isEqualTo(quartoHash);
+
+        ReceptionOrchestrator.TurnReceipt unknown = orchestrator.process(new InboundConversationEvent(
+                "ficha-cozinha", "poc:ana", ReceptionMessageType.TEXT,
+                "link da ficha da cozinha", NOW.plusSeconds(7)));
+        assertThat(unknown.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.COMPLETED);
+        assertThat(unknown.output().message())
+                .contains("Não encontrei uma ficha do ambiente (briefing)",
+                        "sala", "quarto", "link da ficha do ambiente")
+                .doesNotContain("https://", "cozinha (", "unit_", "joint-");
+        assertThat(sessions.chatCalls).isZero();
+        verifyNoMoreInteractions(privateLinks);
+    }
+
+    @Test
+    void humanModeBlocksFichaLinkReissueWithoutLinkOrTokenChange() {
+        MemoryConversation conversations = new MemoryConversation();
+        conversations.value = ReceptionConversation.start("conversation-1", "poc:ana", NOW)
+                .bindContractingUnit("unit-1", "sala", "message-environment", NOW)
+                .selectService("DECOR_INTERIORES", NOW)
+                .requestHumanHandoff("cliente pediu uma pessoa", NOW);
+        MemoryTranscript transcript = new MemoryTranscript();
+        CapturingSessions sessions = new CapturingSessions();
+        MemoryCharges charges = new MemoryCharges();
+        charges.current = releasedCharge();
+        String hashBefore = charges.current.briefingTokenHash();
+        PaymentProperties properties = new PaymentProperties();
+        properties.setBriefingBaseUrl("https://briefing.urbana.test");
+        ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
+                new HermesSessionService(sessions, new MemoryLinks()), conversations, new MemoryFacts(),
+                transcript, new MemoryTurns(), new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                Clock.fixed(NOW, ZoneOffset.UTC));
+        BriefingLinkDeliveryService linkDelivery = new BriefingLinkDeliveryService(
+                conversations, charges, new EmptyJointCharges(), properties);
+        BriefingRetentionGateway retentions = mock(BriefingRetentionGateway.class);
+        when(retentions.findByContractingUnitId(anyString())).thenReturn(Optional.empty());
+        linkDelivery.setBriefingRetentionGateway(retentions);
+        orchestrator.setBriefingLinkDeliveryService(linkDelivery);
+        PrivateLinkDelivery privateLinks = mock(PrivateLinkDelivery.class);
+        orchestrator.setPrivateLinkDelivery(privateLinks);
+
+        ReceptionOrchestrator.TurnReceipt first = orchestrator.process(new InboundConversationEvent(
+                "human-ficha-1", "poc:ana", ReceptionMessageType.TEXT,
+                "reenvie o link da ficha", NOW.plusSeconds(5)));
+        ReceptionOrchestrator.TurnReceipt second = orchestrator.process(new InboundConversationEvent(
+                "human-ficha-2", "poc:ana", ReceptionMessageType.TEXT,
+                "link da ficha da sala", NOW.plusSeconds(6)));
+
+        assertThat(first.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.BLOCKED_BY_HUMAN);
+        assertThat(second.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.BLOCKED_BY_HUMAN);
+        assertThat(first.output()).isNull();
+        assertThat(second.output()).isNull();
+        assertThat(sessions.chatCalls).isZero();
+        verifyNoInteractions(privateLinks);
+        assertThat(charges.current.briefingTokenHash()).isEqualTo(hashBefore);
+        assertThat(transcript.messages).filteredOn(message ->
+                        message.direction() == ReceptionMessageDirection.OUTBOUND)
+                .allSatisfy(outbound -> assertThat(outbound.text())
+                        .doesNotContain("https://", "briefing", "ficha"));
+        assertThat(transcript.messages).allSatisfy(message ->
+                assertThat(message.text()).doesNotContain("https://", "ficha do ambiente (briefing)"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "Pode reenviar o link da ficha fiscal?",
+            "Pode reenviar o link de pagamento?",
+            "Pode reenviar o link da agenda?"})
+    void fichaFiscalPaymentLinkAndAgendaDoNotTriggerBriefingReissueThroughOrchestrator(String message) {
+        MemoryConversation conversations = new MemoryConversation();
+        conversations.value = ReceptionConversation.start("conversation-1", "poc:ana", NOW)
+                .bindContractingUnit("unit-1", "sala", "message-environment", NOW)
+                .selectService("DECOR_INTERIORES", NOW);
+        MemoryTranscript transcript = new MemoryTranscript();
+        CapturingSessions sessions = new CapturingSessions(
+                "{\"message\":\"resposta do modelo\",\"nextAction\":\"AWAIT_CUSTOMER\"}");
+        MemoryCharges charges = new MemoryCharges();
+        charges.current = releasedCharge();
+        PaymentProperties properties = new PaymentProperties();
+        properties.setBriefingBaseUrl("https://briefing.urbana.test");
+        ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
+                new HermesSessionService(sessions, new MemoryLinks()), conversations, new MemoryFacts(),
+                transcript, new MemoryTurns(), new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                Clock.fixed(NOW, ZoneOffset.UTC));
+        BriefingLinkDeliveryService linkDelivery = new BriefingLinkDeliveryService(
+                conversations, charges, new EmptyJointCharges(), properties);
+        BriefingRetentionGateway retentions = mock(BriefingRetentionGateway.class);
+        when(retentions.findByContractingUnitId(anyString())).thenReturn(Optional.empty());
+        linkDelivery.setBriefingRetentionGateway(retentions);
+        orchestrator.setBriefingLinkDeliveryService(linkDelivery);
+        PrivateLinkDelivery privateLinks = mock(PrivateLinkDelivery.class);
+        orchestrator.setPrivateLinkDelivery(privateLinks);
+
+        ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(new InboundConversationEvent(
+                "non-briefing-ficha", "poc:ana", ReceptionMessageType.TEXT, message, NOW.plusSeconds(5)));
+
+        assertThat(receipt.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.COMPLETED);
+        assertThat(receipt.output().message())
+                .contains("resposta do modelo")
+                .doesNotContain("https://", "ficha do ambiente (briefing)");
+        assertThat(sessions.chatCalls).isOne();
+        verifyNoInteractions(privateLinks);
+        assertThat(charges.current.briefingTokenHash()).isEqualTo("old-hash");
+    }
+
     @Test
     void schedulingQueryReturnsTheReadyAgendaWithoutCallingHermesOrStoringTheLink() {
         MemoryConversation conversations = new MemoryConversation();
@@ -2594,6 +2811,53 @@ class ReceptionOrchestratorTest {
         }
         @Override public PaymentCharge create(PaymentCharge charge) { return current = charge; }
         @Override public PaymentCharge save(PaymentCharge charge) { return current = charge; }
+        @Override public boolean markReleased(String chargeId, String providerStatus, Instant now) {
+            return false;
+        }
+    }
+
+    private static JointCharge releasedJointBriefing() {
+        return JointCharge.pendingCreation("joint-1", "poc:ana", "conversation-1",
+                        List.of(jointDraft("unit-1", "sala", "DECOR_INTERIORES", "Decor Interiores"),
+                                jointDraft("unit-quarto", "quarto", "DECOR_PINTURA", "Decor Pintura")),
+                        Map.of("unit-1", "hash-sala", "unit-quarto", "hash-quarto"),
+                        "joint-idem", NOW)
+                .activate(new AsaasPixCharge("pay-joint", "PENDING",
+                        "https://sandbox.asaas.com/i/pay-joint", "PIX", null, null), NOW.plusSeconds(1))
+                .makeCurrent(NOW.plusSeconds(2))
+                .release(NOW.plusSeconds(3));
+    }
+
+    private static JointChargeItemDraft jointDraft(String unitId, String environment,
+                                                   String serviceType, String serviceName) {
+        return new JointChargeItemDraft(unitId, "conversation-1", serviceType, serviceName,
+                environment, "environment-message-" + unitId, "terms-" + unitId,
+                "https://fixtures.urbana.local/terms/" + serviceType.toLowerCase(),
+                "v1", "acceptance-message-" + unitId, "acceptance-event-" + unitId,
+                "Aceito os termos", NOW.minusSeconds(10), new java.math.BigDecimal("400.00"));
+    }
+
+    private static final class MemoryJointCharges implements JointChargeGateway {
+        JointCharge current;
+
+        private MemoryJointCharges(JointCharge current) {
+            this.current = current;
+        }
+
+        @Override public Optional<JointCharge> findById(String id) {
+            return current != null && current.id().equals(id) ? Optional.of(current) : Optional.empty();
+        }
+        @Override public Optional<JointCharge> findByIdempotencyKey(String key) { return Optional.empty(); }
+        @Override public Optional<JointCharge> findCurrentByContactId(String contactId) {
+            return Optional.ofNullable(current);
+        }
+        @Override public Optional<JointCharge> findByProviderChargeId(String id) { return Optional.empty(); }
+        @Override public Optional<JointCharge> findByBriefingTokenHash(String hash) { return Optional.empty(); }
+        @Override public List<JointCharge> findByContactId(String contactId) {
+            return current == null ? List.of() : List.of(current);
+        }
+        @Override public JointCharge create(JointCharge charge) { return current = charge; }
+        @Override public JointCharge save(JointCharge charge) { return current = charge; }
         @Override public boolean markReleased(String chargeId, String providerStatus, Instant now) {
             return false;
         }

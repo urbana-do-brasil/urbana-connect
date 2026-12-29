@@ -1306,7 +1306,7 @@ public final class ReceptionOrchestrator {
                 turns.save(completed);
                 metrics.recordTurn(completed);
                 String label = reissued.environmentLabel();
-                String labelSuffix = label == null || label.isBlank() ? "" : " (" + label + ")";
+                String labelSuffix = label == null || label.isBlank() ? "" : " — " + label;
                 AgentOutput channel = new AgentOutput(
                         "Aqui está o link da sua ficha do ambiente (briefing)"
                                 + labelSuffix + ": " + link
@@ -1769,14 +1769,16 @@ public final class ReceptionOrchestrator {
         return switch (result.outcome()) {
             case CLARIFICATION_REQUIRED -> briefingClarificationMessage(result);
             case UNKNOWN_UNIT -> briefingUnknownUnitMessage(result);
-            case PAYMENT_PENDING -> "O briefing" + target
-                    + " ainda não foi liberado. Ele fica disponível após a confirmação do pagamento.";
+            case PAYMENT_PENDING -> "A ficha do ambiente (briefing)" + target
+                    + " ainda não foi liberada. Ela fica disponível após a confirmação do pagamento.";
             case PAYMENT_UNDER_REVIEW -> "O pagamento" + target
-                    + " está em conferência. O briefing será liberado após a confirmação.";
-            case NOT_RELEASED -> "O briefing" + target
+                    + " está em conferência. A ficha do ambiente (briefing) será liberada após a confirmação.";
+            case NOT_RELEASED -> "A ficha do ambiente (briefing)" + target
                     + " ainda não está disponível. A contratação desse ambiente ainda não foi concluída.";
-            case UNAVAILABLE -> "Não é possível reenviar o briefing" + target + " no momento.";
-            case NO_BRIEFING -> "Ainda não há um briefing liberado para reenvio nesta conversa.";
+            case UNAVAILABLE -> "Não é possível reenviar a ficha do ambiente (briefing)" + target
+                    + " no momento.";
+            case NO_BRIEFING -> "Ainda não há uma ficha do ambiente (briefing) liberada para reenvio "
+                    + "nesta conversa.";
             case REISSUED -> "";
         };
     }
@@ -1787,10 +1789,10 @@ public final class ReceptionOrchestrator {
         List<String> pending = result.pendingOptions();
         StringBuilder message = new StringBuilder();
         if (released.size() > 1) {
-            message.append("Você tem mais de um briefing liberado: ")
+            message.append("Você tem mais de uma ficha do ambiente (briefing) liberada: ")
                     .append(joinPortuguese(released)).append(". ");
         } else if (released.size() == 1) {
-            message.append("Encontrei mais de um briefing para ")
+            message.append("Encontrei mais de uma ficha do ambiente (briefing) para ")
                     .append(released.getFirst()).append(". ");
         } else {
             message.append("Encontrei mais de uma contratação com esse nome. ");
@@ -1801,15 +1803,15 @@ public final class ReceptionOrchestrator {
         }
         if (!released.isEmpty()) {
             boolean needsService = released.stream().anyMatch(option -> option.contains(" ("));
-            message.append("Qual deles você quer receber? Responda com o ambiente");
+            message.append("Qual delas você quer receber? Responda com o ambiente");
             if (needsService) {
                 message.append(", o serviço");
             }
-            message.append(" e a expressão “link do briefing”, por exemplo: ")
+            message.append(" e a expressão “link da ficha do ambiente”, por exemplo: ")
                     .append(exampleBriefingRequest(released.getFirst())).append(".");
         } else {
-            message.append("Qual deles você quer consultar? Responda com o ambiente, o serviço "
-                    + "e a expressão “link do briefing”.");
+            message.append("Qual delas você quer consultar? Responda com o ambiente, o serviço "
+                    + "e a expressão “link da ficha do ambiente”.");
         }
         return message.toString();
     }
@@ -1819,9 +1821,9 @@ public final class ReceptionOrchestrator {
         List<String> released = result.options();
         List<String> pending = result.pendingOptions();
         StringBuilder message = new StringBuilder(
-                "Não encontrei um briefing para esse ambiente ou serviço.");
+                "Não encontrei uma ficha do ambiente (briefing) para esse ambiente ou serviço.");
         if (!released.isEmpty()) {
-            message.append(" Você tem briefing liberado para ")
+            message.append(" Você tem ficha do ambiente (briefing) liberada para ")
                     .append(joinPortuguese(released)).append(".");
         }
         String pendingSentence = pendingOptionsSentence(pending);
@@ -1834,7 +1836,7 @@ public final class ReceptionOrchestrator {
             if (needsService) {
                 message.append(", o serviço");
             }
-            message.append(" e a expressão “link do briefing”, por exemplo: ")
+            message.append(" e a expressão “link da ficha do ambiente”, por exemplo: ")
                     .append(exampleBriefingRequest(released.getFirst())).append(".");
         } else {
             message.append(" Confira o ambiente ou o serviço e tente novamente.");
@@ -1847,10 +1849,10 @@ public final class ReceptionOrchestrator {
             return "";
         }
         if (pending.size() == 1) {
-            return "O briefing de " + pending.getFirst()
+            return "A ficha do ambiente (briefing) de " + pending.getFirst()
                     + " ainda aguarda a confirmação do pagamento.";
         }
-        return "Os briefings de " + joinPortuguese(pending)
+        return "As fichas do ambiente (briefing) de " + joinPortuguese(pending)
                 + " ainda aguardam a confirmação do pagamento.";
     }
 
@@ -1859,9 +1861,9 @@ public final class ReceptionOrchestrator {
         if (separator > 0 && option.endsWith(")")) {
             String environment = option.substring(0, separator);
             String service = option.substring(separator + 2, option.length() - 1);
-            return "link do briefing para " + environment + " com " + service;
+            return "link da ficha do ambiente para " + environment + " com " + service;
         }
-        return "link do briefing para " + option;
+        return "link da ficha do ambiente para " + option;
     }
 
     private static String joinPortuguese(List<String> values) {

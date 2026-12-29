@@ -47,7 +47,7 @@ public final class BriefingLinkDeliveryService {
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final int TOKEN_BYTES = 32;
     private static final Set<String> GENERIC_REQUEST_WORDS = Set.copyOf(List.of(
-            "briefing", "questionario", "link", "url", "endereco", "acesso",
+            "briefing", "questionario", "ficha", "fichas", "link", "url", "endereco", "acesso",
             "reenviar", "reenvie", "reenvio", "manda", "mandar", "mande", "perdi",
             "perdido", "recuperar", "recupere", "receber", "recebo", "enviar", "envie",
             "envia", "agenda", "agendamento", "agendar",

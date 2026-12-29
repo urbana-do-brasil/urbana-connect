@@ -390,7 +390,8 @@ class RecurringPurchaseRegressionIntegrationTest {
         assertThat(ambiguousTurn.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.COMPLETED);
         assertThat(ambiguousTurn.output()).isNotNull();
         assertThat(ambiguousTurn.output().message())
-                .contains("mais de um briefing", "sala", "quarto", "varanda", "Qual deles")
+                .contains("mais de uma ficha do ambiente (briefing)", "sala", "quarto", "varanda",
+                        "Qual delas")
                 .doesNotContain("https://");
         assertThat(sessions.chatCalls).isZero();
         List<ReceptionMessage> ambiguousOutbound = transcript.findByConversationId(CONVERSATION)
@@ -402,7 +403,7 @@ class RecurringPurchaseRegressionIntegrationTest {
                 "briefing-varanda-pendente-103", CONTACT, ReceptionMessageType.TEXT,
                 "Pode reenviar o link do briefing da varanda?", turnAt.plusSeconds(1)));
         assertThat(pendingTurn.output().message())
-                .contains("varanda", "ainda não foi liberado", "pagamento")
+                .contains("varanda", "ainda não foi liberada", "pagamento")
                 .doesNotContain("https://");
         assertThat(sessions.chatCalls).isZero();
 
@@ -410,7 +411,7 @@ class RecurringPurchaseRegressionIntegrationTest {
                 "briefing-quarto-103", CONTACT, ReceptionMessageType.TEXT,
                 "Pode reenviar o link do briefing do quarto?", turnAt.plusSeconds(2)));
         assertThat(quartoTurn.output().message())
-                .contains("briefing (quarto)", "http://localhost:8080/briefing/");
+                .contains("ficha do ambiente (briefing) — quarto", "http://localhost:8080/briefing/");
         assertThat(sessions.chatCalls).isZero();
         List<ReceptionMessage> quartoOutbound = transcript.findByConversationId(CONVERSATION)
                 .stream().filter(message -> message.direction() == ReceptionMessageDirection.OUTBOUND)
@@ -423,7 +424,7 @@ class RecurringPurchaseRegressionIntegrationTest {
                 "briefing-cozinha-103", CONTACT, ReceptionMessageType.TEXT,
                 "Pode reenviar o link do briefing da cozinha?", turnAt.plusSeconds(3)));
         assertThat(unknownTurn.output().message())
-                .contains("Não encontrei", "sala", "quarto", "link do briefing")
+                .contains("Não encontrei", "sala", "quarto", "link da ficha do ambiente")
                 .doesNotContain("https://", "unit_", "charge-");
         assertThat(sessions.chatCalls).isZero();
 
@@ -450,7 +451,8 @@ class RecurringPurchaseRegressionIntegrationTest {
                 "briefing-atual-outra-103", CONTACT, ReceptionMessageType.TEXT,
                 "Pode reenviar o link do briefing?", afterPaymentAt));
         assertThat(currentReleasedTurn.output().message())
-                .contains("mais de um briefing", "sala", "quarto", "varanda", "Qual deles")
+                .contains("mais de uma ficha do ambiente (briefing)", "sala", "quarto", "varanda",
+                        "Qual delas")
                 .doesNotContain("https://");
         assertThat(sessions.chatCalls).isZero();
         assertThat(unitCharges.findById(secondChargeId).orElseThrow().briefingTokenHash())
@@ -511,7 +513,7 @@ class RecurringPurchaseRegressionIntegrationTest {
                 "Pode reenviar o link do briefing da sala?", turnAt));
         assertThat(ambiguous.output().message())
                 .contains("sala (Decor Interiores)", "sala (Decor Pintura)",
-                        "serviço", "link do briefing")
+                        "serviço", "link da ficha do ambiente")
                 .doesNotContain("https://", "unit_", "charge-");
         assertThat(sessions.chatCalls).isZero();
         assertThat(jointCharges.findById(chargeId).orElseThrow()
@@ -526,7 +528,7 @@ class RecurringPurchaseRegressionIntegrationTest {
                 "Pode reenviar o link do briefing da sala do Decor Pintura?",
                 turnAt.plusSeconds(1)));
         assertThat(selected.output().message())
-                .contains("briefing (sala)", "http://localhost:8080/briefing/");
+                .contains("ficha do ambiente (briefing) — sala", "http://localhost:8080/briefing/");
         assertThat(sessions.chatCalls).isZero();
         String selectedLine = selected.output().message().lines().findFirst().orElseThrow();
         String selectedUrl = selectedLine.substring(selectedLine.indexOf("http://"));
@@ -542,7 +544,7 @@ class RecurringPurchaseRegressionIntegrationTest {
                 "Pode reenviar o link do briefing do Decor Interiores?",
                 turnAt.plusSeconds(2)));
         assertThat(other.output().message())
-                .contains("briefing (sala)", "http://localhost:8080/briefing/");
+                .contains("ficha do ambiente (briefing) — sala", "http://localhost:8080/briefing/");
         assertThat(sessions.chatCalls).isZero();
         String otherLine = other.output().message().lines().findFirst().orElseThrow();
         String otherUrl = otherLine.substring(otherLine.indexOf("http://"));

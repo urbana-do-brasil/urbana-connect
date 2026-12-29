@@ -390,6 +390,15 @@ class PluginToolsTest(unittest.TestCase):
         self.assertIn("confirme o serviço, o ambiente e a intenção", description)
         self.assertIn("incluir decor pintura para o quarto no pedido em aberto", description)
 
+    def test_reissue_vocabulary_distinguishes_ficha_from_fiscal_payment_and_agenda(self):
+        soul = (Path(__file__).resolve().parents[2] / "profile" / "SOUL.md").read_text()
+        collapsed = " ".join(soul.lower().split())
+        self.assertIn("inclusive dizendo “ficha”, “briefing” ou “questionário”", collapsed)
+        self.assertIn("não trate a ficha fiscal nem o link de pagamento como esse reenvio", collapsed)
+        self.assertIn("se a pessoa perguntar pela agenda, trate a pergunta como agendamento", collapsed)
+        self.assertIn("sem oferecer o link da ficha", collapsed)
+        self.assertIn("o backend reenvia o localizador da unidade liberada", collapsed)
+
     def test_paid_and_pending_order_guidance_preserves_previous_purchase_without_new_payment(self):
         soul = (Path(__file__).resolve().parents[2] / "profile" / "SOUL.md").read_text()
         collapsed = " ".join(soul.lower().split())

@@ -36,4 +36,27 @@ class BriefingLinkRequestDetectorTest {
         assertThat(BriefingLinkRequestDetector.matches("Não preciso do briefing agora")).isFalse();
         assertThat(BriefingLinkRequestDetector.matches(null)).isFalse();
     }
+
+    @Test
+    void recognizesFichaDoAmbienteAsTheSameBriefingVocabularyAs105() {
+        assertThat(BriefingLinkRequestDetector.matches("reenvie o link da ficha")).isTrue();
+        assertThat(BriefingLinkRequestDetector.matches("link da ficha da sala")).isTrue();
+        assertThat(BriefingLinkRequestDetector.matches("Pode reenviar o link da ficha do ambiente?")).isTrue();
+        assertThat(BriefingLinkRequestDetector.matches("Como acesso a ficha?")).isTrue();
+        assertThat(BriefingLinkRequestDetector.matches("Manda a ficha do ambiente de novo")).isTrue();
+        assertThat(BriefingLinkRequestDetector.matches(
+                "Pode reenviar o link da ficha depois do pagamento?")).isTrue();
+    }
+
+    @Test
+    void doesNotConfuseFichaFiscalPaymentLinkOrAgendaWithBriefing() {
+        assertThat(BriefingLinkRequestDetector.matches("Pode reenviar o link da ficha fiscal?")).isFalse();
+        assertThat(BriefingLinkRequestDetector.matches("Qual é o link da ficha fiscal?")).isFalse();
+        assertThat(BriefingLinkRequestDetector.matches("Me manda o link da ficha de dados fiscais")).isFalse();
+        assertThat(BriefingLinkRequestDetector.matches("Pode reenviar o link de pagamento?")).isFalse();
+        assertThat(BriefingLinkRequestDetector.matches("Me manda o link do pagamento")).isFalse();
+        assertThat(BriefingLinkRequestDetector.matches("Qual é o link do Pix?")).isFalse();
+        assertThat(BriefingLinkRequestDetector.matches("Reenvie o link da agenda")).isFalse();
+        assertThat(BriefingLinkRequestDetector.matches("Pode reenviar o link da agenda?")).isFalse();
+    }
 }
