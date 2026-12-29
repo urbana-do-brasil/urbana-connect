@@ -272,7 +272,7 @@ class HumanHandoffServiceTest {
         when(turns.save(any(ReceptionTurn.class))).thenAnswer(invocation -> invocation.getArgument(0));
         when(hermes.resolve("poc:ana")).thenReturn(new HermesSessionService.SessionResolution(
                 "session-1", false, false, AgentSessionLink.active("poc:ana", "session-1", NOW)));
-        when(hermes.chat(eq("poc:ana"), any())).thenReturn(new br.com.urbana.connect.domain.reception.port.out.HermesSessionsGateway.HermesChatResult(
+        when(hermes.chat(eq("poc:ana"), any(), any())).thenReturn(new br.com.urbana.connect.domain.reception.port.out.HermesSessionsGateway.HermesChatResult(
                 "session-1", "session-1", "{\"message\":\"Vou transferir você agora.\",\"nextAction\":\"HANDOFF\",\"handoffReason\":\"pedido\"}",
                 br.com.urbana.connect.domain.reception.model.AgentUsage.empty(), Map.of()));
         when(invocations.findByTurnId(any())).thenReturn(List.of(new DomainToolInvocation(

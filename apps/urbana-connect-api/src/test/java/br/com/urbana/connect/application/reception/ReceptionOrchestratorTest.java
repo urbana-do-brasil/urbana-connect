@@ -29,6 +29,7 @@ import br.com.urbana.connect.domain.reception.model.AgentSessionLink;
 import br.com.urbana.connect.domain.reception.port.out.CustomerFactGateway;
 import br.com.urbana.connect.domain.reception.port.out.DomainToolInvocationGateway;
 import br.com.urbana.connect.domain.reception.port.out.HermesSessionsGateway;
+import br.com.urbana.connect.domain.reception.port.out.HermesSessionsGateway.HermesHistorySnapshot;
 import br.com.urbana.connect.domain.reception.port.out.HermesResumeGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionTranscriptGateway;
@@ -187,6 +188,275 @@ class ReceptionOrchestratorTest {
     private static InboundConversationEvent firstEvent() {
         return new InboundConversationEvent("first", "poc:ana",
                 br.com.urbana.connect.domain.reception.model.ReceptionMessageType.TEXT, "Quero pintar a sala", NOW);
+    }
+
+    @Test
+    void retriesTitleConflictRejectedBeforeDispatchOnceAndKeepsTheOriginalTurn() {
+        MemoryConversation conversations = new MemoryConversation();
+        MemoryTranscript transcript = new MemoryTranscript();
+        MemoryTurns turns = new MemoryTurns();
+        FakeSessions sessions = new FakeSessions("unused") {
+            @Override public String createSession(String contactId) {
+                if (++createdSessions == 1) {
+                    throw HermesSessionsException.fromStatus(400, "invalid_title");
+                }
+                return "new-session";
+            }
+
+            @Override public HermesChatResult chat(String sessionId, HermesChatRequest request) {
+                chatCalls++;
+                assertThat(sessionId).isEqualTo("new-session");
+                assertThat(request.input()).isEqualTo("Quero pintar a sala");
+                return new HermesChatResult(sessionId, sessionId,
+                        "{\"message\":\"atendida\",\"nextAction\":\"AWAIT_CUSTOMER\"}", AgentUsage.empty(), Map.of());
+            }
+        };
+        ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
+                new HermesSessionService(sessions, new MemoryLinks()), conversations, new MemoryFacts(),
+                transcript, turns, new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC));
+
+        ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(firstEvent());
+
+        assertThat(receipt.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.COMPLETED);
+        assertThat(sessions.createdSessions).isEqualTo(2);
+        assertThat(sessions.chatCalls).isOne();
+        assertThat(transcript.messages).filteredOn(message ->
+                message.direction() == ReceptionMessageDirection.OUTBOUND)
+                .singleElement().satisfies(message -> assertThat(message.text()).contains("atendida"));
+    }
+
+    @Test
+    void guidesWhenLostSessionReplacementCannotBeCreatedInsteadOfReconcilingAnUnsentChat() {
+        MemoryConversation conversations = new MemoryConversation();
+        MemoryTranscript transcript = new MemoryTranscript();
+        MemoryTurns turns = new MemoryTurns();
+        MemoryLinks links = new MemoryLinks();
+        links.value = AgentSessionLink.active("poc:ana", "lost-session", NOW);
+        FakeSessions sessions = new FakeSessions("unused") {
+            @Override public String createSession(String contactId) {
+                createdSessions++;
+                throw HermesSessionsException.fromTransport(new java.net.SocketTimeoutException());
+            }
+
+            @Override public HermesChatResult chat(String sessionId, HermesChatRequest request) {
+                chatCalls++;
+                assertThat(sessionId).isEqualTo("lost-session");
+                throw HermesSessionsException.fromStatus(404, "session missing");
+            }
+        };
+        ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
+                new HermesSessionService(sessions, links), conversations, new MemoryFacts(),
+                transcript, turns, new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC));
+
+        ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(firstEvent());
+
+        assertThat(receipt.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.COMPLETED);
+        assertThat(receipt.output().message()).contains("reenvie");
+        assertThat(sessions.chatCalls).isOne();
+        assertThat(sessions.createdSessions).isOne();
+        assertThat(transcript.messages).extracting(ReceptionMessage::direction)
+                .containsExactlyInAnyOrder(ReceptionMessageDirection.INBOUND, ReceptionMessageDirection.OUTBOUND);
+        assertThat(turns.values.values()).singleElement().satisfies(turn -> {
+            assertThat(turn.status()).isEqualTo(ReceptionTurnStatus.COMPLETED);
+            assertThat(turn.hermesSessionId()).isEqualTo("lost-session");
+        });
+        assertThat(orchestrator.process(firstEvent()).status())
+                .isEqualTo(ReceptionOrchestrator.TurnStatus.DUPLICATE);
+        assertThat(sessions.chatCalls).isOne();
+    }
+
+    @Test
+    void replaysOriginalTurnOnceOnReplacementSessionAndKeepsActiveLinkConsistent() {
+        MemoryConversation conversations = new MemoryConversation();
+        MemoryTranscript transcript = new MemoryTranscript();
+        MemoryTurns turns = new MemoryTurns();
+        MemoryLinks links = new MemoryLinks();
+        links.value = AgentSessionLink.active("poc:ana", "lost-session", NOW);
+        List<String> chatSessions = new ArrayList<>();
+        FakeSessions sessions = new FakeSessions("unused") {
+            @Override public String createSession(String contactId) {
+                createdSessions++;
+                return "replacement-session";
+            }
+
+            @Override public HermesChatResult chat(String sessionId, HermesChatRequest request) {
+                chatCalls++;
+                chatSessions.add(sessionId);
+                if ("lost-session".equals(sessionId)) {
+                    throw HermesSessionsException.fromStatus(404, "session missing");
+                }
+                assertThat(sessionId).isEqualTo("replacement-session");
+                assertThat(request.input()).isEqualTo("Quero pintar a sala");
+                return new HermesChatResult("replacement-session", "replacement-session",
+                        "{\"message\":\"retomada\",\"nextAction\":\"AWAIT_CUSTOMER\"}", AgentUsage.empty(), Map.of());
+            }
+        };
+        ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
+                new HermesSessionService(sessions, links), conversations, new MemoryFacts(),
+                transcript, turns, new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC));
+
+        ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(firstEvent());
+
+        assertThat(receipt.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.COMPLETED);
+        assertThat(chatSessions).containsExactly("lost-session", "replacement-session");
+        assertThat(links.value.hermesSessionId()).isEqualTo("replacement-session");
+        assertThat(turns.values.values()).singleElement().satisfies(turn -> {
+            assertThat(turn.status()).isEqualTo(ReceptionTurnStatus.COMPLETED);
+            assertThat(turn.hermesSessionId()).isEqualTo("replacement-session");
+        });
+        assertThat(transcript.messages).filteredOn(message ->
+                message.direction() == ReceptionMessageDirection.OUTBOUND)
+                .singleElement().satisfies(message -> assertThat(message.text()).contains("retomada"));
+    }
+
+    @Test
+    void ambiguousChatAfterLostSessionRecoveryRebindsAndReconcilesOnReplacementSession() {
+        MemoryConversation conversations = new MemoryConversation();
+        MemoryTranscript transcript = new MemoryTranscript();
+        MemoryTurns turns = new MemoryTurns();
+        MemoryLinks links = new MemoryLinks();
+        links.value = AgentSessionLink.active("poc:ana", "lost-session", NOW);
+        FakeSessions sessions = new FakeSessions("unused") {
+            int replacementSnapshots;
+
+            @Override public String createSession(String contactId) {
+                createdSessions++;
+                return "replacement-session";
+            }
+
+            @Override public HermesChatResult chat(String sessionId, HermesChatRequest request) {
+                chatCalls++;
+                if ("lost-session".equals(sessionId)) {
+                    throw HermesSessionsException.fromStatus(404, "session missing");
+                }
+                assertThat(sessionId).isEqualTo("replacement-session");
+                throw HermesSessionsException.ambiguous("timeout after dispatch");
+            }
+
+            @Override public HermesHistorySnapshot historySnapshot(String sessionId) {
+                if ("lost-session".equals(sessionId)) {
+                    return new HermesHistorySnapshot("old-before", List.of(
+                            new HermesHistoryMessage("user", "histórico antigo")));
+                }
+                if (replacementSnapshots++ == 0) {
+                    return new HermesHistorySnapshot("replacement-before", List.of());
+                }
+                return new HermesHistorySnapshot("replacement-after", List.of(
+                        new HermesHistoryMessage("user", "Quero pintar a sala"),
+                        new HermesHistoryMessage("assistant",
+                                "{\"message\":\"resposta recuperada\",\"nextAction\":\"AWAIT_CUSTOMER\"}")));
+            }
+        };
+        ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
+                new HermesSessionService(sessions, links), conversations, new MemoryFacts(),
+                transcript, turns, new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC));
+
+        ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(firstEvent());
+
+        assertThat(receipt.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.RECONCILING);
+        assertThat(receipt.output()).isNull();
+        assertThat(sessions.chatCalls).isEqualTo(2);
+        ReceptionTurn pending = turns.values.values().stream().findFirst().orElseThrow();
+        assertThat(pending.status()).isEqualTo(ReceptionTurnStatus.RECONCILING);
+        assertThat(pending.hermesSessionId()).isEqualTo("replacement-session");
+        assertThat(pending.historyCheckpoint()).isEqualTo("replacement-before|0");
+        assertThat(links.value.hermesSessionId()).isEqualTo("replacement-session");
+        assertThat(transcript.messages).filteredOn(message ->
+                message.direction() == ReceptionMessageDirection.OUTBOUND).isEmpty();
+
+        ReceptionTurnReconciliationService reconciliation = new ReceptionTurnReconciliationService(
+                new HermesSessionService(sessions, links), conversations, transcript, turns,
+                java.time.Clock.fixed(NOW.plusSeconds(5), java.time.ZoneOffset.UTC));
+
+        assertThat(reconciliation.reconcile(pending.id())).hasValueSatisfying(text ->
+                assertThat(text).contains("resposta recuperada"));
+        assertThat(turns.values.values()).singleElement().satisfies(turn ->
+                assertThat(turn.status()).isEqualTo(ReceptionTurnStatus.COMPLETED));
+        assertThat(transcript.messages).filteredOn(message ->
+                message.direction() == ReceptionMessageDirection.OUTBOUND)
+                .singleElement().satisfies(message -> assertThat(message.text()).contains("resposta recuperada"));
+    }
+
+    @Test
+    void humanTakeoverDuringLostSessionRecoveryDoesNotDispatchReplacementChat() {
+        MemoryConversation conversations = new MemoryConversation();
+        MemoryTranscript transcript = new MemoryTranscript();
+        MemoryTurns turns = new MemoryTurns();
+        MemoryLinks links = new MemoryLinks();
+        links.value = AgentSessionLink.active("poc:ana", "lost-session", NOW);
+        FakeSessions sessions = new FakeSessions("unused") {
+            @Override public String createSession(String contactId) {
+                createdSessions++;
+                conversations.value = conversations.value.requestHumanHandoff("arquiteta assumiu", NOW);
+                return "replacement-session";
+            }
+
+            @Override public HermesChatResult chat(String sessionId, HermesChatRequest request) {
+                chatCalls++;
+                if ("lost-session".equals(sessionId)) {
+                    throw HermesSessionsException.fromStatus(404, "session missing");
+                }
+                throw new AssertionError("replacement chat must not dispatch in human mode");
+            }
+        };
+        ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
+                new HermesSessionService(sessions, links), conversations, new MemoryFacts(),
+                transcript, turns, new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC));
+
+        ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(firstEvent());
+
+        assertThat(receipt.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.BLOCKED_BY_HUMAN);
+        assertThat(receipt.output()).isNull();
+        assertThat(sessions.chatCalls).isOne();
+        assertThat(transcript.messages).extracting(ReceptionMessage::direction)
+                .containsExactly(ReceptionMessageDirection.INBOUND);
+        assertThat(turns.values.values()).singleElement().satisfies(turn ->
+                assertThat(turn.status()).isEqualTo(ReceptionTurnStatus.BLOCKED_BY_HUMAN));
+    }
+
+    @Test
+    void preDispatchFailureAfterLostSessionRecoveryGuidesWithoutLeakingHermesText() {
+        MemoryConversation conversations = new MemoryConversation();
+        MemoryTranscript transcript = new MemoryTranscript();
+        MemoryTurns turns = new MemoryTurns();
+        MemoryLinks links = new MemoryLinks();
+        links.value = AgentSessionLink.active("poc:ana", "lost-session", NOW);
+        FakeSessions sessions = new FakeSessions("unused") {
+            @Override public String createSession(String contactId) {
+                createdSessions++;
+                return "replacement-session";
+            }
+
+            @Override public HermesChatResult chat(String sessionId, HermesChatRequest request) {
+                chatCalls++;
+                if ("lost-session".equals(sessionId)) {
+                    throw HermesSessionsException.fromStatus(404, "session missing");
+                }
+                throw HermesSessionsException.preDispatch("secret=provider-token");
+            }
+        };
+        ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
+                new HermesSessionService(sessions, links), conversations, new MemoryFacts(),
+                transcript, turns, new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC));
+
+        ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(firstEvent());
+
+        assertThat(receipt.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.COMPLETED);
+        assertThat(receipt.output().message()).contains("reenvie").doesNotContain("secret", "provider-token");
+        assertThat(sessions.chatCalls).isEqualTo(2);
+        assertThat(links.value.hermesSessionId()).isEqualTo("replacement-session");
+        assertThat(transcript.messages).filteredOn(message ->
+                message.direction() == ReceptionMessageDirection.OUTBOUND)
+                .singleElement().satisfies(message -> assertThat(message.text())
+                        .contains("reenvie").doesNotContain("secret", "provider-token"));
+        assertThat(turns.values.values()).singleElement().satisfies(turn ->
+                assertThat(turn.status()).isEqualTo(ReceptionTurnStatus.COMPLETED));
     }
 
     @Test

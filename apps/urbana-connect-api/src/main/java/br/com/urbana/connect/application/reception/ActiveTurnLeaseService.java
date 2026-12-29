@@ -208,6 +208,11 @@ public class ActiveTurnLeaseService {
     private static boolean isAmbiguousHermesFailure(Throwable failure) {
         Throwable current = failure;
         while (current != null) {
+            if (current instanceof HermesSessionService.SessionRecoveryException) {
+                // No customer chat was dispatched, even when session creation
+                // timed out ambiguously; the lease must not stay held.
+                return false;
+            }
             if (current instanceof HttpHermesSessionsGateway.HermesSessionsException exception
                     && exception.phase() == HttpHermesSessionsGateway.HermesFailurePhase.POST_DISPATCH_AMBIGUOUS) {
                 return true;

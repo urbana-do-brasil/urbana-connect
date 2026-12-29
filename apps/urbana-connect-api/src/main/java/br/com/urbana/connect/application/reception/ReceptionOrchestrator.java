@@ -1047,7 +1047,7 @@ public final class ReceptionOrchestrator {
                     () -> runTurn(List.of(event), conversation, activeRetryTurn));
         } catch (RuntimeException exception) {
             recordLeaseBlockIfApplicable(exception, activeRetryTurn);
-            return failedTurn(List.of(event), conversation, retryTurn, exception);
+            return handleTurnFailure(List.of(event), conversation, activeRetryTurn, exception);
         }
     }
 
@@ -1055,8 +1055,10 @@ public final class ReceptionOrchestrator {
         try {
             return hermes.resolve(contactId);
         } catch (HermesSessionsException failure) {
-            // No chat has been sent. Only retry a rejected connection or session conflict.
-            if (!failure.retryAllowed() || (failure.status() != 0 && failure.status() != 409)
+            // No chat has been sent. Retry once a rejected connection or a
+            // session title/id conflict (Hermes uses 400 invalid_title and 409).
+            if (!failure.retryAllowed()
+                    || (failure.status() != 0 && failure.status() != 400 && failure.status() != 409)
                     || conversations.findByContactId(contactId).orElseThrow().isHuman()
                     || !paidInferenceAllowed()) {
                 throw failure;
@@ -1074,7 +1076,7 @@ public final class ReceptionOrchestrator {
     }
 
     private TurnReceipt sessionUnavailable(InboundConversationEvent last, ReceptionTurn turn,
-                                           HermesSessionsException failure) {
+                                           RuntimeException failure) {
         ReceptionConversation current = conversations.findByContactId(last.contactId()).orElseThrow();
         if (current.isHuman()) {
             return blockForExistingHuman(turn, last.eventId());
@@ -1082,9 +1084,13 @@ public final class ReceptionOrchestrator {
         if (!paidInferenceAllowed()) {
             return blockRunningTurnForAiFunds(turn, last.eventId());
         }
-        // An ambiguous create may have left an empty session, never a chat to reconcile.
+        // A failed session resolution/recovery can leave an empty session,
+        // never a chat to reconcile. No automated message was dispatched.
         LOGGER.warn("reception_session_unavailable correlationId={} phase={} status={}",
-                turn.correlationId(), failure.phase(), failure.status());
+                turn.correlationId(),
+                failure instanceof HermesSessionsException hermesFailure
+                        ? hermesFailure.phase() : failure.getClass().getSimpleName(),
+                failure instanceof HermesSessionsException hermesFailure ? hermesFailure.status() : 0);
         AgentOutput output = new AgentOutput(
                 "Não consegui iniciar o atendimento. Por favor, reenvie sua mensagem por aqui em alguns instantes.",
                 AgentNextAction.AWAIT_CUSTOMER);
@@ -1130,7 +1136,7 @@ public final class ReceptionOrchestrator {
                     () -> runTurn(events, conversation, activeTurn));
         } catch (RuntimeException exception) {
             recordLeaseBlockIfApplicable(exception, activeTurn);
-            return failedTurn(events, conversation, turn, exception);
+            return handleTurnFailure(events, conversation, activeTurn, exception);
         }
     }
 
@@ -1307,6 +1313,7 @@ public final class ReceptionOrchestrator {
         hermesChatCallsByContact.computeIfAbsent(first.contactId(), ignored -> new LongAdder()).increment();
         HermesSessionsGateway.HermesChatResult chat = chatWithDelayTracking(first.contactId(),
                 new HermesSessionsGateway.HermesChatRequest(input, images, null, null, null), turn);
+        turn = rebindTurnIfSessionChanged(turn, chat.effectiveSessionId());
         ReceptionConversation canonical = conversations.findByContactId(first.contactId()).orElse(beforeChat);
         // An inbound message cannot accept terms that Hermes has only just
         // prepared in this same turn.  Only the pre-chat checkpoint above may
@@ -1421,7 +1428,9 @@ public final class ReceptionOrchestrator {
                 },
                 thresholdNanos, TimeUnit.NANOSECONDS);
         try {
-            return hermes.chat(contactId, request);
+            return hermes.chat(contactId, request, () ->
+                    paidInferenceAllowed() && conversations.findByContactId(contactId)
+                            .map(conversation -> !conversation.isHuman()).orElse(false));
         } finally {
             chatFinished.set(true);
             if (!delayedRecorded.get()
@@ -1481,6 +1490,43 @@ public final class ReceptionOrchestrator {
                         selection.occurredAt())));
         facts.save(CustomerFact.confirmed(contactId, "SELECTED_SERVICE", serviceType,
                 selection.eventId(), selection.occurredAt()));
+    }
+
+    private TurnReceipt handleTurnFailure(List<InboundConversationEvent> events,
+                                          ReceptionConversation conversation,
+                                          ReceptionTurn turn,
+                                          RuntimeException exception) {
+        ReceptionTurn current = turns.findById(turn.id()).orElse(turn);
+        if (exception instanceof HermesSessionService.SessionRecoveryException) {
+            return sessionUnavailable(events.getLast(), current, exception);
+        }
+        if (exception instanceof HermesSessionService.RecoveredChatFailureException recovered) {
+            if (!current.isTerminal()) {
+                ReceptionTurn rebound = current.rebindSession(recovered.sessionId(), recovered.historyCheckpoint());
+                if (rebound != current) {
+                    ReceptionTurn saved = turns.save(rebound);
+                    current = saved == null ? rebound : saved;
+                }
+            }
+            return failedTurn(events, conversation, current, recovered.failure());
+        }
+        return failedTurn(events, conversation, current, exception);
+    }
+
+    private ReceptionTurn rebindTurnIfSessionChanged(ReceptionTurn turn, String sessionId) {
+        if (sessionId == null || sessionId.isBlank() || sessionId.equals(turn.hermesSessionId())) {
+            return turn;
+        }
+        ReceptionTurn current = turns.findById(turn.id()).orElse(turn);
+        if (current.isTerminal() || current.status() == ReceptionTurnStatus.RECONCILING) {
+            return current;
+        }
+        ReceptionTurn rebound = current.rebindSession(sessionId);
+        if (rebound == current) {
+            return current;
+        }
+        ReceptionTurn saved = turns.save(rebound);
+        return saved == null ? rebound : saved;
     }
 
     private TurnReceipt failedTurn(List<InboundConversationEvent> events,

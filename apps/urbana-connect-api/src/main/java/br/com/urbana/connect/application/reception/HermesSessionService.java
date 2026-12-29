@@ -7,6 +7,7 @@ import br.com.urbana.connect.infrastructure.hermes.HttpHermesSessionsGateway;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.function.BooleanSupplier;
 
 /** Resolves the persistent Hermes session without rebuilding normal history. */
 public class HermesSessionService {
@@ -28,8 +29,14 @@ public class HermesSessionService {
         Instant now = clock.instant();
         return links.findActiveByContactId(contactId)
                 .map(link -> {
-                    AgentSessionLink touched = links.touchActive(contactId, link.hermesSessionId(), now);
-                    return new SessionResolution(touched.hermesSessionId(), false, false, touched);
+                    try {
+                        AgentSessionLink touched = links.touchActive(contactId, link.hermesSessionId(), now);
+                        return new SessionResolution(touched.hermesSessionId(), false, false, touched);
+                    } catch (IllegalStateException race) {
+                        AgentSessionLink winner = links.findActiveByContactId(contactId)
+                                .orElseThrow(() -> race);
+                        return new SessionResolution(winner.hermesSessionId(), false, false, winner);
+                    }
                 })
                 .orElseGet(() -> create(contactId, now, false));
     }
@@ -39,6 +46,17 @@ public class HermesSessionService {
     }
 
     public HermesSessionsGateway.HermesChatResult chat(String contactId, HermesSessionsGateway.HermesChatRequest request) {
+        return chat(contactId, request, () -> true);
+    }
+
+    /**
+     * Sends the turn to the persistent session. A missing Hermes session is
+     * replaced once and receives the original turn once, but only while the
+     * caller still permits automated dispatch. Failures before that dispatch
+     * are reported as session unavailability, never as an ambiguous chat.
+     */
+    public HermesSessionsGateway.HermesChatResult chat(String contactId, HermesSessionsGateway.HermesChatRequest request,
+                                                       BooleanSupplier recoveryDispatchAllowed) {
         SessionResolution resolution = resolve(contactId);
         try {
             HermesSessionsGateway.HermesChatResult result = sessions.chat(resolution.sessionId(), request);
@@ -47,7 +65,7 @@ public class HermesSessionService {
             if (exception.status() != 404) {
                 throw exception;
             }
-            return recoverLostSession(contactId, resolution.link(), request);
+            return recoverLostSession(contactId, resolution.link(), request, recoveryDispatchAllowed);
         }
     }
 
@@ -74,10 +92,42 @@ public class HermesSessionService {
     }
 
     private HermesSessionsGateway.HermesChatResult recoverLostSession(String contactId, AgentSessionLink previous,
-                                                                        HermesSessionsGateway.HermesChatRequest request) {
-        SessionResolution replacement = recover(contactId, previous.hermesSessionId());
-        HermesSessionsGateway.HermesChatResult result = sessions.chat(replacement.sessionId(), request);
+                                                                        HermesSessionsGateway.HermesChatRequest request,
+                                                                        BooleanSupplier recoveryDispatchAllowed) {
+        if (recoveryDispatchAllowed != null && !recoveryDispatchAllowed.getAsBoolean()) {
+            throw new SessionRecoveryException("session recovery blocked before replacement", null);
+        }
+        SessionResolution replacement;
+        try {
+            replacement = recover(contactId, previous.hermesSessionId());
+        } catch (RuntimeException failure) {
+            throw new SessionRecoveryException("session replacement could not be created", failure);
+        }
+        if (recoveryDispatchAllowed != null && !recoveryDispatchAllowed.getAsBoolean()) {
+            throw new SessionRecoveryException("session recovery blocked before dispatch", null);
+        }
+        String checkpoint = captureHistoryCheckpoint(replacement.sessionId());
+        HermesSessionsGateway.HermesChatResult result;
+        try {
+            result = sessions.chat(replacement.sessionId(), request);
+        } catch (RuntimeException failure) {
+            if (failure instanceof HttpHermesSessionsGateway.HermesSessionsException hermesFailure
+                    && hermesFailure.phase()
+                    == HttpHermesSessionsGateway.HermesFailurePhase.PRE_DISPATCH) {
+                throw new SessionRecoveryException("replacement chat rejected before dispatch", failure);
+            }
+            throw new RecoveredChatFailureException(replacement.sessionId(), checkpoint, failure);
+        }
         return reconcileRotation(contactId, replacement.link(), result);
+    }
+
+    private String captureHistoryCheckpoint(String sessionId) {
+        try {
+            HermesSessionsGateway.HermesHistorySnapshot snapshot = sessions.historySnapshot(sessionId);
+            return snapshot.stableCursor().map(cursor -> cursor + "|" + snapshot.messages().size()).orElse(null);
+        } catch (RuntimeException ignored) {
+            return null;
+        }
     }
 
     private HermesSessionsGateway.HermesChatResult reconcileRotation(String contactId, AgentSessionLink current,
@@ -98,6 +148,39 @@ public class HermesSessionService {
         AgentSessionLink link = AgentSessionLink.active(contactId, sessionId, now);
         AgentSessionLink saved = links.createIfAbsent(link);
         return new SessionResolution(saved.hermesSessionId(), saved.hermesSessionId().equals(sessionId), recovered, saved);
+    }
+
+    /** No chat was dispatched; the turn may be safely guided or blocked. */
+    public static final class SessionRecoveryException extends RuntimeException {
+        public SessionRecoveryException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
+    /** The replacement chat may have been dispatched; its session/checkpoint are authoritative. */
+    public static final class RecoveredChatFailureException extends RuntimeException {
+        private final String sessionId;
+        private final String historyCheckpoint;
+        private final RuntimeException failure;
+
+        public RecoveredChatFailureException(String sessionId, String historyCheckpoint, RuntimeException failure) {
+            super("replacement chat failed after session recovery", failure);
+            this.sessionId = sessionId;
+            this.historyCheckpoint = historyCheckpoint;
+            this.failure = failure;
+        }
+
+        public String sessionId() {
+            return sessionId;
+        }
+
+        public String historyCheckpoint() {
+            return historyCheckpoint;
+        }
+
+        public RuntimeException failure() {
+            return failure;
+        }
     }
 
     public record SessionResolution(String sessionId, boolean created, boolean recovered, AgentSessionLink link) {

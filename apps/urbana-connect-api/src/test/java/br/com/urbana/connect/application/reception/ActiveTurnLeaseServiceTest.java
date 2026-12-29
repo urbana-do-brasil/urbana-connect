@@ -96,6 +96,21 @@ class ActiveTurnLeaseServiceTest {
     }
 
     @Test
+    void releasesLeaseWhenRecoveryFailedBeforeAnyChatDispatchEvenIfCreateTimedOut() {
+        FakeLeaseGateway gateway = new FakeLeaseGateway();
+        ActiveTurnLeaseService service = new ActiveTurnLeaseService(gateway,
+                Clock.fixed(now, ZoneOffset.UTC), Duration.ofSeconds(30));
+
+        assertThatThrownBy(() -> service.withLease("session-1", "turn-1", "contact-1", "message-1", () -> {
+            throw new HermesSessionService.SessionRecoveryException("replacement create timed out",
+                    br.com.urbana.connect.infrastructure.hermes.HttpHermesSessionsGateway.HermesSessionsException
+                            .ambiguous("create timeout"));
+        })).isInstanceOf(HermesSessionService.SessionRecoveryException.class);
+
+        assertThat(gateway.current("session-1").status()).isEqualTo(ActiveTurnLeaseStatus.REVOKED);
+    }
+
+    @Test
     void refreshesLeaseDuringLongActionAndStopsHeartbeatsAfterFinally() throws Exception {
         FakeLeaseGateway gateway = new FakeLeaseGateway();
         ActiveTurnLeaseService service = new ActiveTurnLeaseService(gateway,
