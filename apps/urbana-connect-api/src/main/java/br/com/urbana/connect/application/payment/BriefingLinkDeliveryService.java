@@ -60,9 +60,13 @@ public final class BriefingLinkDeliveryService {
     }
 
     /**
-     * Only fall back to an earlier release while the new unit has no charge.
-     * Empty means there is no released briefing to reissue; callers must not
-     * turn that into a link, a guessed unit or a promise.
+     * Prefer the current released unit. If the projected unit has no released
+     * briefing yet, including while a new charge is pending, recover the most
+     * recent released briefing from an earlier order of the same conversation.
+     * A released current unit that cannot be reissued (for example, blocked by
+     * retention) never falls back to another unit. Empty means there is no
+     * released briefing to reissue; callers must not turn that into a link, a
+     * guessed unit or a promise.
      */
     public Optional<String> reissueCurrentLink(String contactId, Instant now) {
         Objects.requireNonNull(contactId, "contactId");
@@ -81,7 +85,7 @@ public final class BriefingLinkDeliveryService {
         if (current.isPresent()) {
             return current;
         }
-        if (unitHasCharge(contactId, unitId)) {
+        if (unitHasReleasedCharge(contactId, unitId)) {
             return Optional.empty();
         }
         return reissuePreviousLink(conversation, base, now);
@@ -106,12 +110,13 @@ public final class BriefingLinkDeliveryService {
 
     private record ReleasedUnit(String id, Instant releasedAt) { }
 
-    private boolean unitHasCharge(String contactId, String unitId) {
-        if (charges.findCurrentByContractingUnitId(unitId).isPresent()) {
+    private boolean unitHasReleasedCharge(String contactId, String unitId) {
+        if (charges.findCurrentByContractingUnitId(unitId).map(PaymentCharge::released).orElse(false)) {
             return true;
         }
         return jointCharges.findByContactId(contactId).stream()
-                .anyMatch(charge -> charge.itemByContractingUnitId(unitId).isPresent());
+                .anyMatch(charge -> charge.itemByContractingUnitId(unitId)
+                        .map(JointChargeItem::released).orElse(false));
     }
 
     private Optional<String> reissueUnit(ReceptionConversation conversation, String unitId,

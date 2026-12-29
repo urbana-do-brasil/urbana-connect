@@ -78,6 +78,24 @@ class BriefingLinkDeliveryServiceTest {
     }
 
     @Test
+    void pendingNewOrderStillRecoversThePreviousReleasedBriefingWithoutTouchingItsCharge() {
+        MemoryCharges charges = new MemoryCharges();
+        charges.previousReleased = releasedCharge("old-hash");
+        charges.current = PaymentCharge.pendingCreation("charge-new", "conversation-1", CONTACT,
+                        "unit-new", "DECOR_INTERIORES", "terms-new",
+                        "https://fixtures.urbana.local/terms", new BigDecimal("400.00"),
+                        "new-hash", "idem-new", NOW.plusSeconds(20))
+                .activate(new AsaasPixCharge("pay-new", "PENDING",
+                        "https://sandbox.asaas.com/i/pay-new", "PIX", null, null), NOW.plusSeconds(21));
+        var service = service(newPurchase(), charges, new MemoryJointCharges(), BASE, new MemoryRetentions());
+
+        assertThat(service.reissueCurrentLink(CONTACT, NOW.plusSeconds(30))).isPresent();
+        assertThat(charges.saves).hasSize(1);
+        assertThat(charges.previousReleased.briefingTokenHash()).isNotEqualTo("old-hash");
+        assertThat(charges.current.briefingTokenHash()).isEqualTo("new-hash");
+    }
+
+    @Test
     void recurringOrderSkipsDisposedUnitsWhenRecoveringAnOlderJointBriefing() {
         MemoryJointCharges joints = new MemoryJointCharges(releasedJointCharge());
         var disposed = retention(UNIT, BriefingRetention.DISPOSED);
@@ -403,13 +421,18 @@ class BriefingLinkDeliveryServiceTest {
     }
 
     private static final class MemoryCharges implements PaymentChargeGateway {
+        private PaymentCharge previousReleased;
         private PaymentCharge current;
         private final List<String> hashes = new ArrayList<>();
         private final List<PaymentCharge> saves = new ArrayList<>();
 
         @Override
         public Optional<PaymentCharge> findById(String id) {
-            return Optional.ofNullable(current);
+            if (current != null && current.id().equals(id)) {
+                return Optional.of(current);
+            }
+            return previousReleased != null && previousReleased.id().equals(id)
+                    ? Optional.of(previousReleased) : Optional.empty();
         }
 
         @Override
@@ -419,7 +442,11 @@ class BriefingLinkDeliveryServiceTest {
 
         @Override
         public Optional<PaymentCharge> findCurrentByContractingUnitId(String contractingUnitId) {
-            return Optional.ofNullable(current).filter(charge -> charge.contractingUnitId().equals(contractingUnitId));
+            if (current != null && current.contractingUnitId().equals(contractingUnitId)) {
+                return Optional.of(current);
+            }
+            return previousReleased != null && previousReleased.contractingUnitId().equals(contractingUnitId)
+                    ? Optional.of(previousReleased) : Optional.empty();
         }
 
         @Override
@@ -429,13 +456,23 @@ class BriefingLinkDeliveryServiceTest {
 
         @Override
         public Optional<PaymentCharge> findByBriefingTokenHash(String briefingTokenHash) {
-            return current != null && current.briefingTokenHash().equals(briefingTokenHash)
-                    ? Optional.of(current) : Optional.empty();
+            if (current != null && current.briefingTokenHash().equals(briefingTokenHash)) {
+                return Optional.of(current);
+            }
+            return previousReleased != null && previousReleased.briefingTokenHash().equals(briefingTokenHash)
+                    ? Optional.of(previousReleased) : Optional.empty();
         }
 
         @Override
         public List<PaymentCharge> findByConversationId(String conversationId) {
-            return current == null ? List.of() : List.of(current);
+            List<PaymentCharge> values = new ArrayList<>();
+            if (previousReleased != null) {
+                values.add(previousReleased);
+            }
+            if (current != null) {
+                values.add(current);
+            }
+            return values;
         }
 
         @Override
@@ -446,7 +483,11 @@ class BriefingLinkDeliveryServiceTest {
 
         @Override
         public PaymentCharge save(PaymentCharge charge) {
-            current = charge;
+            if (previousReleased != null && previousReleased.id().equals(charge.id())) {
+                previousReleased = charge;
+            } else {
+                current = charge;
+            }
             hashes.add(charge.briefingTokenHash());
             saves.add(charge);
             return charge;

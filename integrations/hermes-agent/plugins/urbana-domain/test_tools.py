@@ -390,6 +390,17 @@ class PluginToolsTest(unittest.TestCase):
         self.assertIn("confirme o serviço, o ambiente e a intenção", description)
         self.assertIn("incluir decor pintura para o quarto no pedido em aberto", description)
 
+    def test_paid_and_pending_order_guidance_preserves_previous_purchase_without_new_payment(self):
+        soul = (Path(__file__).resolve().parents[2] / "profile" / "SOUL.md").read_text()
+        collapsed = " ".join(soul.lower().split())
+        self.assertIn("se `get_open_order` retornar `payment_pending`, não solicite nova cobrança", collapsed)
+        self.assertIn("não encaminhe para atendimento humano só por haver uma compra paga", collapsed)
+        self.assertIn("não sugira pagar novamente pelo pedido anterior", collapsed)
+        description = plugin._schema("add_order_item")["description"].lower()
+        self.assertIn("depois de um pedido pago, um novo item abre automaticamente um novo pedido",
+                      description)
+        self.assertIn("preservando o anterior", description)
+
     def test_handler_forwards_runtime_session_only(self):
         requests = []
 
