@@ -112,7 +112,7 @@ class OperatorConversationReleaseIntegrationTest {
 
     @BeforeEach
     void resetDatabase() {
-        clock.now = Instant.parse("2027-12-23T12:00:00Z");
+        clock.now = Instant.parse("2099-12-23T12:00:00Z");
         failingGateway.reset();
         for (String collection : new String[]{"reception_conversations", "reception_messages",
                 "reception_human_attendance", "operator_accounts", "operator_sessions",
@@ -127,7 +127,7 @@ class OperatorConversationReleaseIntegrationTest {
     @Test
     void deactivationReleasesEachConversationOncePreservingHistoryHumanModeAndPausedUrba(
             CapturedOutput output) throws Exception {
-        Instant base = Instant.parse("2026-12-23T11:00:00Z");
+        Instant base = Instant.parse("2099-12-23T11:00:00Z");
         saveConversation("conv-a1", "poc:a1", "HUMAN", "dúvida técnica",
                 "DECOR_INTERIORES", 2, base);
         saveAttendance("conv-a1", ATTENDANT_A_ID, base, base);
@@ -232,7 +232,7 @@ class OperatorConversationReleaseIntegrationTest {
                         + " subjectId=" + ATTENDANT_A_ID + " conversationRef=conv-a2 result=released")
                 .contains("action=account_deactivate_summary actorId=" + ceoId
                         + " subjectId=" + ATTENDANT_A_ID + " conversationRef=- result=ok examined=2 released=2 skipped=0")
-                .contains("at=2027-12-23T12:00:00Z")
+                .contains("at=2099-12-23T12:00:00Z")
                 .doesNotContain("historico-a1-privado")
                 .doesNotContain("poc:a1")
                 .doesNotContain("poc:a2")
@@ -250,7 +250,7 @@ class OperatorConversationReleaseIntegrationTest {
     @Test
     void individualReleaseRequiresCeoJustificationAndAuditsWithoutContentOrSecrets(
             CapturedOutput output) throws Exception {
-        Instant base = Instant.parse("2026-12-23T11:00:00Z");
+        Instant base = Instant.parse("2099-12-23T11:00:00Z");
         saveConversation("conv-release", "poc:release", "HUMAN", "dúvida técnica",
                 "DECOR_INTERIORES", 4, base);
         saveAttendance("conv-release", ATTENDANT_A_ID, base, base);
@@ -362,7 +362,7 @@ class OperatorConversationReleaseIntegrationTest {
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
                 .andExpect(jsonPath("$.contactId").value("poc:release"))
                 .andExpect(jsonPath("$.status").value("WAITING"))
-                .andExpect(jsonPath("$.releasedAt").value("2027-12-23T12:00:00Z"));
+                .andExpect(jsonPath("$.releasedAt").value("2099-12-23T12:00:00Z"));
 
         assertThat(mongoTemplate.findById("conv-release", Document.class, "reception_human_attendance"))
                 .isNull();
@@ -393,7 +393,7 @@ class OperatorConversationReleaseIntegrationTest {
                 .contains("conversationRef=- result=not_found")
                 .contains("conversationRef=conv-ai result=not_human")
                 .contains("conversationRef=conv-waiting result=not_assumed")
-                .contains("at=2027-12-23T12:00:00Z")
+                .contains("at=2099-12-23T12:00:00Z")
                 .doesNotContain("conteudo-privado-release-123")
                 .doesNotContain("poc:release")
                 .doesNotContain("poc:missing")
@@ -454,7 +454,7 @@ class OperatorConversationReleaseIntegrationTest {
     @Test
     void partialFailureKeepsDurableReleaseAndRepeatRecoversEachConversationOnce(CapturedOutput output)
             throws Exception {
-        Instant base = Instant.parse("2026-12-23T11:00:00Z");
+        Instant base = Instant.parse("2099-12-23T11:00:00Z");
         saveConversation("conv-p1", "poc:p1", "HUMAN", "dúvida técnica",
                 "DECOR_INTERIORES", 2, base);
         saveAttendance("conv-p1", ATTENDANT_A_ID, base, base);
@@ -547,7 +547,7 @@ class OperatorConversationReleaseIntegrationTest {
     @Test
     void concurrentResponseAttemptIsSerializedWithDeactivationAndRejectedAfterRelease()
             throws Exception {
-        Instant base = Instant.parse("2026-12-23T11:00:00Z");
+        Instant base = Instant.parse("2099-12-23T11:00:00Z");
         saveConversation("conv-race-deact", "poc:race-deact", "HUMAN", "dúvida técnica",
                 "DECOR_INTERIORES", 2, base);
         saveAttendance("conv-race-deact", ATTENDANT_A_ID, base, base);
@@ -821,7 +821,7 @@ class OperatorConversationReleaseIntegrationTest {
     }
 
     static final class MutableClock extends Clock {
-        private Instant now = Instant.parse("2027-12-23T12:00:00Z");
+        private Instant now = Instant.parse("2099-12-23T12:00:00Z");
         @Override public ZoneId getZone() { return ZoneOffset.UTC; }
         @Override public Clock withZone(ZoneId zone) { return Clock.fixed(now, zone); }
         @Override public Instant instant() { return now; }

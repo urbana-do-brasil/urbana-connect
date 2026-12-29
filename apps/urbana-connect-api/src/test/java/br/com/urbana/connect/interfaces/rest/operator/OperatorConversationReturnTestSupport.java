@@ -52,7 +52,7 @@ abstract class OperatorConversationReturnTestSupport {
     static final String ATTENDANT_B_EMAIL = "atendente-b@example.test";
     static final String ATTENDANT_PASSWORD = "attendant long test password";
     static final String PASSWORD_HASH = new BCryptPasswordEncoder(12).encode(ATTENDANT_PASSWORD);
-    static final Instant BASE = Instant.parse("2026-12-23T11:00:00Z");
+    static final Instant BASE = Instant.parse("2099-12-23T11:00:00Z");
 
     @MockitoBean HermesResumeGateway resumeGateway;
     @MockitoBean WhatsAppMessageGateway whatsAppMessageGateway;
@@ -65,7 +65,7 @@ abstract class OperatorConversationReturnTestSupport {
 
     @BeforeEach
     void resetDatabase() {
-        clock.now = Instant.parse("2026-12-23T12:00:00Z");
+        clock.now = Instant.parse("2099-12-23T12:00:00Z");
         for (String collection : new String[]{"reception_conversations", "reception_messages",
                 "reception_human_attendance", "reception_channel_addresses",
                 "reception_agent_session_links", "reception_customer_facts",
@@ -245,7 +245,7 @@ abstract class OperatorConversationReturnTestSupport {
     }
 
     static final class MutableClock extends Clock {
-        private Instant now = Instant.parse("2026-12-23T12:00:00Z");
+        private Instant now = Instant.parse("2099-12-23T12:00:00Z");
         @Override public ZoneId getZone() { return ZoneOffset.UTC; }
         @Override public Clock withZone(ZoneId zone) { return Clock.fixed(now, zone); }
         @Override public Instant instant() { return now; }

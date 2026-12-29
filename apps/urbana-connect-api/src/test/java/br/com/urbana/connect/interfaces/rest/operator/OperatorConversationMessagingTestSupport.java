@@ -52,7 +52,7 @@ abstract class OperatorConversationMessagingTestSupport {
     static final String PASSWORD_HASH = new BCryptPasswordEncoder(12).encode(ATTENDANT_PASSWORD);
     static final String ADDRESS = "5500000000101";
     static final String SYNTHETIC_ADDRESS = "5500000000999";
-    static final Instant BASE = Instant.parse("2026-12-23T12:00:00Z");
+    static final Instant BASE = Instant.parse("2099-12-23T12:00:00Z");
 
     @MockitoBean
     WhatsAppMessageGateway whatsAppMessageGateway;

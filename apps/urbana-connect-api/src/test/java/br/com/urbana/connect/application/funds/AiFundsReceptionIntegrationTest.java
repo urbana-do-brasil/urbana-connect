@@ -19,6 +19,7 @@ import br.com.urbana.connect.domain.reception.port.out.HermesSessionsGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionTranscriptGateway;
 import br.com.urbana.connect.interfaces.rest.WebhookCanonicalEventMapper;
+import org.bson.Document;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -127,8 +128,9 @@ class AiFundsReceptionIntegrationTest {
     void resetState() {
         for (String collection : List.of("ai_funds_state", "ai_funds_alerts", "reception_conversations",
                 "reception_messages", "reception_turns", "reception_messages", "customer_facts",
-                "agent_session_links", "active_turn_leases", "human_handoff_notifications",
-                "human_attendance", "channel_addresses", "domain_tool_invocations")) {
+                "agent_session_links", "active_turn_leases", "reception_handoff_notifications",
+                "reception_handoff_confirmations", "human_attendance", "reception_channel_addresses",
+                "domain_tool_invocations")) {
             mongoTemplate.remove(new Query(), collection);
         }
         operatorEmails.clear();
@@ -201,6 +203,34 @@ class AiFundsReceptionIntegrationTest {
         assertThat(operatorEmails.sent()).hasSize(notices);
         verify(hermesSessions, never()).chat(anyString(), any());
         verify(whatsapp, never()).sendTextMessage(anyString(), anyString());
+    }
+
+    @Test
+    void statusQueryAndDuplicateWhileQueuedForMissingBalanceStaySilentAndCreateNoConfirmation() {
+        primeExhaustion();
+        InboundWhatsAppMessage first = message("5511999999999", "wamid-funds-1", "Oi");
+        String contactId = WebhookCanonicalEventMapper.fromWhatsApp(first, NOW).contactId();
+        webhookHandler.handle(first, NOW);
+        int notices = operatorEmails.sent().size();
+
+        InboundWhatsAppMessage status = message("5511999999999", "wamid-funds-status-1",
+                "status do atendimento");
+        webhookHandler.handle(status, NOW.plusSeconds(10));
+        webhookHandler.handle(status, NOW.plusSeconds(10));
+        webhookHandler.handle(message("5511999999999", "wamid-funds-status-2",
+                "Qual o status do atendimento?"), NOW.plusSeconds(20));
+
+        ReceptionConversation conversation = conversations.findByContactId(contactId).orElseThrow();
+        assertThat(conversation.mode()).isEqualTo(ReceptionMode.HUMAN);
+        assertThat(conversation.handoffReason()).isEqualTo(AiFundsHandoff.REASON);
+        assertThat(messages(conversation)).extracting(ReceptionMessage::direction)
+                .containsExactly(ReceptionMessageDirection.INBOUND, ReceptionMessageDirection.INBOUND,
+                        ReceptionMessageDirection.INBOUND);
+        assertThat(operatorEmails.sent()).hasSize(notices);
+        verify(hermesSessions, never()).createSession(anyString());
+        verify(hermesSessions, never()).chat(anyString(), any());
+        verify(whatsapp, never()).sendTextMessage(anyString(), anyString());
+        assertThat(mongoTemplate.findAll(Document.class, "reception_handoff_confirmations")).isEmpty();
     }
 
     @Test

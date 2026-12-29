@@ -886,7 +886,7 @@ class OperatorConversationReturnIntegrationTest extends OperatorConversationRetu
                 .reduce("", (left, right) -> left + "\n" + right);
         assertThat(audit)
                 .contains("event=operator_conversation_return")
-                .contains("at=2026-12-23T12:00:00Z")
+                .contains("at=2099-12-23T12:00:00Z")
                 .contains("action=return_to_urba")
                 .contains("operatorId=" + ATTENDANT_A_ID)
                 .contains("operatorId=" + ATTENDANT_B_ID)

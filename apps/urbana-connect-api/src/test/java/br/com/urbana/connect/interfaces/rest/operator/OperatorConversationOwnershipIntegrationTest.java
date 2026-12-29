@@ -100,7 +100,7 @@ class OperatorConversationOwnershipIntegrationTest {
 
     @BeforeEach
     void resetDatabase() {
-        clock.now = Instant.parse("2026-12-23T12:00:00Z");
+        clock.now = Instant.parse("2099-12-23T12:00:00Z");
         for (String collection : new String[]{"reception_conversations", "reception_messages",
                 "reception_human_attendance", "operator_accounts", "operator_sessions",
                 "operator_login_limits"}) {
@@ -113,7 +113,7 @@ class OperatorConversationOwnershipIntegrationTest {
 
     @Test
     void concurrentAssumptionsHaveExactlyOneWinner() throws Exception {
-        Instant base = Instant.parse("2026-12-23T11:00:00Z");
+        Instant base = Instant.parse("2099-12-23T11:00:00Z");
         saveConversation("conv-race", "poc:race", "HUMAN", "dúvida técnica",
                 "DECOR_INTERIORES", 2, base);
         Cookie attendantA = signIn(ATTENDANT_A_EMAIL, ATTENDANT_PASSWORD);
@@ -161,7 +161,7 @@ class OperatorConversationOwnershipIntegrationTest {
 
     @Test
     void repeatedAssumptionByTheSamePersonIsIdempotentIncludingConcurrentDoubleClick() throws Exception {
-        Instant base = Instant.parse("2026-12-23T11:00:00Z");
+        Instant base = Instant.parse("2099-12-23T11:00:00Z");
         saveConversation("conv-repeat", "poc:repeat", "HUMAN", "orçamento",
                 "DECOR_PINTURA", 1, base);
         Cookie attendantA = signIn(ATTENDANT_A_EMAIL, ATTENDANT_PASSWORD);
@@ -171,13 +171,13 @@ class OperatorConversationOwnershipIntegrationTest {
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
                 .andExpect(jsonPath("$.contactId").value("poc:repeat"))
                 .andExpect(jsonPath("$.status").value("ASSUMED"))
-                .andExpect(jsonPath("$.assumedAt").value("2026-12-23T12:00:00Z"))
+                .andExpect(jsonPath("$.assumedAt").value("2099-12-23T12:00:00Z"))
                 .andExpect(jsonPath("$.duplicate").value(false))
                 .andReturn().getResponse().getContentAsString();
         clock.advance(Duration.ofMinutes(5));
         assume("poc:repeat", attendantA)
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.assumedAt").value("2026-12-23T12:00:00Z"))
+                .andExpect(jsonPath("$.assumedAt").value("2099-12-23T12:00:00Z"))
                 .andExpect(jsonPath("$.duplicate").value(true));
         assertThat(first).doesNotContain("\"duplicate\":true");
 
@@ -204,7 +204,7 @@ class OperatorConversationOwnershipIntegrationTest {
 
     @Test
     void otherPeopleAndCeoCanReadButReceiveConflictWhenAssuming() throws Exception {
-        Instant base = Instant.parse("2026-12-23T11:00:00Z");
+        Instant base = Instant.parse("2099-12-23T11:00:00Z");
         saveConversation("conv-owned", "poc:owned", "HUMAN", "dúvida técnica",
                 "DECOR_INTERIORES", 3, base);
         Cookie attendantA = signIn(ATTENDANT_A_EMAIL, ATTENDANT_PASSWORD);
@@ -252,7 +252,7 @@ class OperatorConversationOwnershipIntegrationTest {
 
     @Test
     void requiresTrustedOriginValidSessionAndAllowedRoleDerivingAuthorshipFromSession() throws Exception {
-        Instant base = Instant.parse("2026-12-23T11:00:00Z");
+        Instant base = Instant.parse("2099-12-23T11:00:00Z");
         saveConversation("conv-guard", "poc:guard", "HUMAN", "dúvida técnica",
                 "DECOR_INTERIORES", 1, base);
         Cookie attendantA = signIn(ATTENDANT_A_EMAIL, ATTENDANT_PASSWORD);
@@ -300,7 +300,7 @@ class OperatorConversationOwnershipIntegrationTest {
 
     @Test
     void logoutAndExpirationDoNotReleaseOwnershipOrReturnConversationToUrba() throws Exception {
-        Instant base = Instant.parse("2026-12-23T11:00:00Z");
+        Instant base = Instant.parse("2099-12-23T11:00:00Z");
         saveConversation("conv-session", "poc:session", "HUMAN", "dúvida técnica",
                 "DECOR_INTERIORES", 2, base);
         Cookie attendantA = signIn(ATTENDANT_A_EMAIL, ATTENDANT_PASSWORD);
@@ -342,7 +342,7 @@ class OperatorConversationOwnershipIntegrationTest {
 
     @Test
     void rejectsMissingNonHumanAndInvalidContactsWithoutChangingState() throws Exception {
-        Instant base = Instant.parse("2026-12-23T11:00:00Z");
+        Instant base = Instant.parse("2099-12-23T11:00:00Z");
         saveConversation("conv-ai", "poc:ai", "AI", null, null, 4, base);
         Cookie attendantA = signIn(ATTENDANT_A_EMAIL, ATTENDANT_PASSWORD);
 
@@ -367,7 +367,7 @@ class OperatorConversationOwnershipIntegrationTest {
 
     @Test
     void rejectsForeignOriginForReadsTooWithoutChangingOwnership() throws Exception {
-        Instant base = Instant.parse("2026-12-23T11:00:00Z");
+        Instant base = Instant.parse("2099-12-23T11:00:00Z");
         saveConversation("conv-read-origin", "poc:read-origin", "HUMAN", "dúvida técnica",
                 "DECOR_INTERIORES", 1, base);
         Cookie attendantA = signIn(ATTENDANT_A_EMAIL, ATTENDANT_PASSWORD);
@@ -384,7 +384,7 @@ class OperatorConversationOwnershipIntegrationTest {
     @Test
     void reconcilesLegacyUnattributedAttendanceIdempotentlyPreservingHistoryAndHumanMode()
             throws Exception {
-        Instant base = Instant.parse("2026-12-23T11:00:00Z");
+        Instant base = Instant.parse("2099-12-23T11:00:00Z");
         saveConversation("conv-legacy-reconcile", "poc:legacy-reconcile", "HUMAN", "reforma",
                 "DECOR_REFORMA", 5, base);
         saveAttendance("conv-legacy-reconcile", null, base, base);
@@ -462,7 +462,7 @@ class OperatorConversationOwnershipIntegrationTest {
     @Test
     void auditsOwnershipAndReconciliationWithoutCopyingContentOrSecrets(CapturedOutput output)
             throws Exception {
-        Instant base = Instant.parse("2026-12-23T11:00:00Z");
+        Instant base = Instant.parse("2099-12-23T11:00:00Z");
         saveConversation("conv-audit-ownership", "poc:audit-ownership", "HUMAN",
                 "dúvida técnica", "DECOR_INTERIORES", 1, base);
         saveMessage("message-secret", "event-secret", "conv-audit-ownership",
@@ -503,7 +503,7 @@ class OperatorConversationOwnershipIntegrationTest {
                 .contains("result=ok")
                 .contains("result=idempotent")
                 .contains("result=conflict")
-                .contains("at=2026-12-23T12:00:00Z")
+                .contains("at=2099-12-23T12:00:00Z")
                 .contains("event=operator_attendance_reconcile")
                 .contains("conversationRef=conv-audit-legacy")
                 .contains("result=released")
@@ -644,7 +644,7 @@ class OperatorConversationOwnershipIntegrationTest {
     }
 
     static final class MutableClock extends Clock {
-        private Instant now = Instant.parse("2026-12-23T12:00:00Z");
+        private Instant now = Instant.parse("2099-12-23T12:00:00Z");
         @Override public ZoneId getZone() { return ZoneOffset.UTC; }
         @Override public Clock withZone(ZoneId zone) { return Clock.fixed(now, zone); }
         @Override public Instant instant() { return now; }

@@ -76,6 +76,40 @@ class HumanHandoffServiceTest {
     }
 
     @Test
+    void statusQueryKeepsFixedNoForecastResponseInsideAndOutsideConventionalHours() {
+        String outsideBusinessHours = statusReplyAt(Instant.parse("2026-12-29T03:00:00Z"));
+        String insideBusinessHours = statusReplyAt(Instant.parse("2026-12-29T15:00:00Z"));
+
+        assertThat(outsideBusinessHours)
+                .isEqualTo(insideBusinessHours)
+                .contains("continua com a equipe neste WhatsApp", "Ainda não há previsão de resposta",
+                        "Não precisa repetir seu pedido")
+                .doesNotContain("horário", "fuso", "expediente", "UTC", "BRT");
+    }
+
+    private static String statusReplyAt(Instant instant) {
+        HermesSessionService hermes = mock(HermesSessionService.class);
+        ReceptionConversationGateway conversations = mock(ReceptionConversationGateway.class);
+        ReceptionTranscriptGateway transcript = mock(ReceptionTranscriptGateway.class);
+        ReceptionTurnGateway turns = mock(ReceptionTurnGateway.class);
+        ReceptionConversation human = ReceptionConversation.start("conversation-1", "poc:ana", instant)
+                .requestHumanHandoff("cliente pediu uma pessoa", instant);
+        when(conversations.findByContactId("poc:ana")).thenReturn(Optional.of(human));
+        when(transcript.appendIfAbsent(any(ReceptionMessage.class))).thenReturn(true);
+        ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(hermes, conversations,
+                mock(CustomerFactGateway.class), transcript, turns, new CommercialPolicyService(),
+                new ReceptionTurnCoordinator(), Clock.fixed(instant, ZoneOffset.UTC));
+        orchestrator.ensureHandoffConfirmation(human);
+        orchestrator.markHandoffConfirmationSent(
+                orchestrator.claimHandoffConfirmation("poc:ana").orElseThrow());
+        var result = orchestrator.process(new InboundConversationEvent("query", "poc:ana",
+                ReceptionMessageType.TEXT, "status do atendimento", instant.plusSeconds(5)));
+        verifyNoInteractions(hermes);
+        verify(conversations, never()).save(any());
+        return result.output().message();
+    }
+
+    @Test
     void humanModePersistsInboundPublishesTheSingleHandoffAckAndBlocksHermes() {
         HermesSessionService hermes = mock(HermesSessionService.class);
         ReceptionConversationGateway conversations = mock(ReceptionConversationGateway.class);
