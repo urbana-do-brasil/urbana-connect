@@ -225,6 +225,8 @@ class PluginToolsTest(unittest.TestCase):
         self.assertIn("vista frontal da fachada ou do muro externo", collapsed)
         self.assertIn("o vídeo é opcional no primeiro envio nos quatro serviços", collapsed)
         self.assertIn("peça apenas esses itens, sem exigir tudo de novo", collapsed)
+        self.assertIn("a ficha do ambiente (briefing) será liberada após o pagamento integral", collapsed)
+        self.assertIn("reenviar o link da ficha do ambiente (briefing)", collapsed)
 
     def test_fiscal_dispatch_only_accepts_explicit_method(self):
         requests = []
