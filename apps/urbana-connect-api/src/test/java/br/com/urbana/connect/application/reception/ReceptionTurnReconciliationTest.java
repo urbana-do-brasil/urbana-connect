@@ -1,9 +1,16 @@
 package br.com.urbana.connect.application.reception;
 
+import br.com.urbana.connect.application.notice.NoticePreferenceService;
 import br.com.urbana.connect.application.reception.tools.StatefulDomainToolService;
+import br.com.urbana.connect.domain.notice.model.NoticePreference;
+import br.com.urbana.connect.domain.notice.model.NoticePreferenceStatus;
+import br.com.urbana.connect.domain.notice.port.out.NoticePreferenceGateway;
 import br.com.urbana.connect.domain.reception.model.AgentUsage;
 import br.com.urbana.connect.domain.reception.model.ActiveTurnLease;
+import br.com.urbana.connect.domain.reception.model.ContractingOrder;
 import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
+import br.com.urbana.connect.domain.reception.model.ReceptionEventIds;
+import br.com.urbana.connect.domain.reception.port.out.ContractingOrderGateway;
 import br.com.urbana.connect.domain.reception.model.CommercialStage;
 import br.com.urbana.connect.domain.reception.model.PaymentStatus;
 import br.com.urbana.connect.domain.reception.model.ReceptionMode;
@@ -31,6 +38,7 @@ import br.com.urbana.connect.domain.reception.port.out.DomainToolInvocationGatew
 import br.com.urbana.connect.domain.reception.port.out.TermsConsentAuditGateway;
 import org.junit.jupiter.api.Test;
 
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -464,6 +472,332 @@ class ReceptionTurnReconciliationTest {
                 .extracting(ReceptionMessage::text).containsExactly("mensagem anterior", "resposta");
     }
 
+    @Test
+    void reconciledTermsOfferIsCanonicalPersistedAndScopedToJointOrder() {
+        MemoryTurns turns = new MemoryTurns();
+        ReceptionTurn turn = ReceptionTurn.queued("turn-terms-offer", "corr-terms-offer", "poc:ana",
+                        "session-1", List.of("message-terms-offer"), NOW, "cursor-1|1")
+                .start(NOW).reconcile("HERMES_TIMEOUT_AFTER_DISPATCH", NOW.plusSeconds(1));
+        turns.save(turn);
+        MemoryConversation conversations = new MemoryConversation();
+        conversations.value = termsConversation();
+        MemoryTranscript transcript = new MemoryTranscript();
+        transcript.messages.add(inbound("message-terms-offer", "conversation-1", "Quero ver os termos", NOW));
+        CommercialPolicyService policy = new CommercialPolicyService();
+        String termsUrl = policy.termsUrl("DECOR_INTERIORES");
+        MemoryAudits audits = new MemoryAudits();
+        MemoryInvocations invocations = new MemoryInvocations(new DomainToolInvocation("invocation-terms-offer",
+                "key-terms-offer", "turn-terms-offer", "session-1", "poc:ana", DomainToolName.PREPARE_ORDER_PAYMENT,
+                "hash", DomainToolInvocationStatus.SUCCEEDED, "OK", Map.of("termsUrl", termsUrl),
+                NOW, NOW.plusSeconds(1)));
+        MemoryPreferences preferences = new MemoryPreferences();
+        ContractingOrder order = ContractingOrder.open("order-conversation-1", "conversation-1", "poc:ana", NOW)
+                .addItem("item-1", "DECOR_INTERIORES", "Decor Interiores", "sala", "message-environment",
+                        "unit-1", new BigDecimal("400.00"), NOW.plusSeconds(1))
+                .addItem("item-2", "DECOR_INTERIORES", "Decor Interiores", "quarto", "message-environment-2",
+                        "unit-2", new BigDecimal("400.00"), NOW.plusSeconds(1));
+        NoticePreferenceService notices = new NoticePreferenceService(preferences, conversations,
+                new MemoryOrders(order));
+        ReceptionTurnReconciliationService service = new ReceptionTurnReconciliationService(
+                new HermesSessionService(sessionsWithResponse("Leia os termos em " + termsUrl
+                        + " e responda Aceito. Se quiser receber avisos, envie AVISOS SIM ou AVISOS NÃO."),
+                        new EmptyLinks()), conversations, transcript, turns,
+                Clock.fixed(NOW.plusSeconds(2), ZoneOffset.UTC),
+                new ReceptionTurnReconciliationService.Dependencies(null, policy,
+                        new TermsAcceptanceUseCase(audits, conversations), invocations, notices));
+
+        Optional<String> reconciled = service.reconcile("turn-terms-offer");
+
+        assertThat(reconciled).isPresent();
+        String message = reconciled.orElseThrow();
+        ReceptionMessage outbound = transcript.messages.stream()
+                .filter(value -> value.direction() == ReceptionMessageDirection.OUTBOUND)
+                .findFirst().orElseThrow();
+        String presentationId = conversations.value.activeTermsConsentId();
+        assertThat(message)
+                .contains(termsUrl, "responda Aceito", NoticePreferenceService.OFFER_TEXT)
+                .containsOnlyOnce("AVISOS SIM").containsOnlyOnce("AVISOS NÃO")
+                .doesNotContain("Se quiser receber avisos");
+        assertThat(outbound.text()).isEqualTo(message);
+        assertThat(conversations.value.termsStatus()).isEqualTo(TermsStatus.PRESENTED);
+        assertThat(conversations.value.paymentStatus()).isEqualTo(PaymentStatus.NOT_STARTED);
+        assertThat(audits.findByPresentationId(presentationId)).hasValueSatisfying(audit -> {
+            assertThat(audit.status()).isEqualTo(TermsConsentStatus.PRESENTED);
+            assertThat(audit.termsOutboundMessageId()).isEqualTo(outbound.id());
+        });
+        assertThat(preferences.find("poc:ana", "unit-1")).hasValueSatisfying(preference -> {
+            assertThat(preference.status()).isEqualTo(NoticePreferenceStatus.OFFERED);
+            assertThat(preference.offerMessageId()).isEqualTo(outbound.id());
+            assertThat(preference.termsPresentationId()).isEqualTo(presentationId);
+        });
+        assertThat(preferences.find("poc:ana", "unit-2")).hasValueSatisfying(preference -> {
+            assertThat(preference.status()).isEqualTo(NoticePreferenceStatus.OFFERED);
+            assertThat(preference.offerMessageId()).isEqualTo(outbound.id());
+        });
+        assertThat(preferences.offerCalls).isEqualTo(2);
+
+        assertThat(service.reconcile("turn-terms-offer")).isEmpty();
+        assertThat(preferences.offerCalls).isEqualTo(2);
+        assertThat(transcript.messages).filteredOn(value ->
+                value.direction() == ReceptionMessageDirection.OUTBOUND).hasSize(1);
+        assertThat(audits.values).hasSize(1);
+    }
+
+    @Test
+    void doesNotReofferAfterPriorNoticeChoiceAndStripsModelQuestion() {
+        for (NoticePreferenceStatus decision : List.of(NoticePreferenceStatus.GRANTED,
+                NoticePreferenceStatus.WITHDRAWN)) {
+            MemoryTurns turns = new MemoryTurns();
+            String turnId = "turn-prior-" + decision.name();
+            ReceptionTurn turn = ReceptionTurn.queued(turnId, "corr-prior", "poc:ana", "session-1",
+                            List.of("message-prior"), NOW, "cursor-1|1")
+                    .start(NOW).reconcile("HERMES_TIMEOUT_AFTER_DISPATCH", NOW.plusSeconds(1));
+            turns.save(turn);
+            MemoryConversation conversations = new MemoryConversation();
+            conversations.value = termsConversation();
+            MemoryTranscript transcript = new MemoryTranscript();
+            transcript.messages.add(inbound("message-prior", "conversation-1", "Quero ver os termos", NOW));
+            CommercialPolicyService policy = new CommercialPolicyService();
+            String termsUrl = policy.termsUrl("DECOR_INTERIORES");
+            MemoryAudits audits = new MemoryAudits();
+            MemoryInvocations invocations = new MemoryInvocations(new DomainToolInvocation("invocation-prior",
+                    "key-prior", turnId, "session-1", "poc:ana", DomainToolName.PREPARE_TERMS, "hash",
+                    DomainToolInvocationStatus.SUCCEEDED, "OK", Map.of("url", termsUrl), NOW, NOW.plusSeconds(1)));
+            MemoryPreferences preferences = new MemoryPreferences();
+            NoticePreference prior = NoticePreference.offered("poc:ana", "unit-1", "conversation-1",
+                            "prior-presentation", "prior-offer-message", NOW.plusSeconds(1))
+                    .decide(decision, "choice-message", "choice-event",
+                            decision == NoticePreferenceStatus.GRANTED ? "AVISOS SIM" : "AVISOS NÃO",
+                            NOW.plusSeconds(2));
+            preferences.put(prior);
+            ReceptionTurnReconciliationService service = new ReceptionTurnReconciliationService(
+                    new HermesSessionService(sessionsWithResponse("Leia os termos em " + termsUrl
+                            + " e responda Aceito. Quer avisos? Responda AVISOS SIM ou AVISOS NÃO."),
+                            new EmptyLinks()), conversations, transcript, turns,
+                    Clock.fixed(NOW.plusSeconds(2), ZoneOffset.UTC),
+                    new ReceptionTurnReconciliationService.Dependencies(null, policy,
+                            new TermsAcceptanceUseCase(audits, conversations), invocations,
+                            new NoticePreferenceService(preferences, conversations)));
+
+            Optional<String> reconciled = service.reconcile(turnId);
+
+            assertThat(reconciled).hasValueSatisfying(message -> assertThat(message)
+                    .contains(termsUrl, "responda Aceito")
+                    .doesNotContain("AVISOS SIM", "AVISOS NÃO", "Quer avisos",
+                            NoticePreferenceService.OFFER_TEXT));
+            assertThat(preferences.offerCalls).isZero();
+            assertThat(preferences.find("poc:ana", "unit-1")).hasValueSatisfying(current -> {
+                assertThat(current.status()).isEqualTo(decision);
+                assertThat(current.offerMessageId()).isEqualTo("prior-offer-message");
+                assertThat(current.choiceEventId()).isEqualTo("choice-event");
+                assertThat(current.version()).isEqualTo(prior.version());
+            });
+            assertThat(conversations.value.activeTermsConsentId()).isNotBlank();
+            assertThat(audits.values).hasSize(1);
+            assertThat(service.reconcile(turnId)).isEmpty();
+            assertThat(preferences.offerCalls).isZero();
+            assertThat(transcript.messages).filteredOn(value ->
+                    value.direction() == ReceptionMessageDirection.OUTBOUND).hasSize(1);
+        }
+    }
+
+    @Test
+    void reconciliationPreservesFacadeQuoteLinkAndAcceptanceWhileAppendingSingleOffer() {
+        MemoryTurns turns = new MemoryTurns();
+        ReceptionTurn turn = ReceptionTurn.queued("turn-facade-offer", "corr-facade-offer", "poc:ana",
+                        "session-1", List.of("message-facade"), NOW, "cursor-1|1")
+                .start(NOW).reconcile("HERMES_TIMEOUT_AFTER_DISPATCH", NOW.plusSeconds(1));
+        turns.save(turn);
+        MemoryConversation conversations = new MemoryConversation();
+        conversations.value = ReceptionConversation.start("conversation-1", "poc:ana", NOW)
+                .bindContractingUnit("unit-1", "fachada", "message-environment", NOW)
+                .selectService("DECOR_FACHADA", NOW)
+                .presentTerms(NOW);
+        MemoryTranscript transcript = new MemoryTranscript();
+        transcript.messages.add(inbound("message-facade", "conversation-1", "Quero ver os termos", NOW));
+        String termsUrl = "https://fixtures.urbana.local/terms/fachada";
+        String summary = "Fachada: total confirmado de R$ 700,00 para 2 unidades";
+        String canonicalQuote = summary + ". Leia os termos em " + termsUrl + " e responda Aceito.";
+        Map<String, Object> payload = Map.of(
+                "customerMessage", canonicalQuote,
+                "termsUrl", termsUrl,
+                "summary", summary,
+                "items", List.of(Map.of("serviceType", "DECOR_FACHADA")));
+        MemoryAudits audits = new MemoryAudits();
+        MemoryInvocations invocations = new MemoryInvocations(new DomainToolInvocation("invocation-facade",
+                "key-facade", "turn-facade-offer", "session-1", "poc:ana",
+                DomainToolName.PREPARE_ORDER_PAYMENT, "hash", DomainToolInvocationStatus.SUCCEEDED, "OK",
+                payload, NOW, NOW.plusSeconds(1)));
+        MemoryPreferences preferences = new MemoryPreferences();
+        ReceptionTurnReconciliationService service = new ReceptionTurnReconciliationService(
+                new HermesSessionService(sessionsWithResponse("Confira os termos em " + termsUrl
+                        + " e responda Aceito. Quer avisos? Responda AVISOS SIM ou AVISOS NÃO."),
+                        new EmptyLinks()), conversations, transcript, turns,
+                Clock.fixed(NOW.plusSeconds(2), ZoneOffset.UTC),
+                new ReceptionTurnReconciliationService.Dependencies(null, new CommercialPolicyService(),
+                        new TermsAcceptanceUseCase(audits, conversations), invocations,
+                        new NoticePreferenceService(preferences, conversations)));
+
+        Optional<String> reconciled = service.reconcile("turn-facade-offer");
+
+        assertThat(reconciled).hasValueSatisfying(message -> assertThat(message)
+                .contains(summary, termsUrl, "responda Aceito", NoticePreferenceService.OFFER_TEXT)
+                .containsOnlyOnce("AVISOS SIM").containsOnlyOnce("AVISOS NÃO")
+                .doesNotContain("Quer avisos", "R$ 350,00"));
+        ReceptionMessage outbound = transcript.messages.stream()
+                .filter(value -> value.direction() == ReceptionMessageDirection.OUTBOUND)
+                .findFirst().orElseThrow();
+        assertThat(preferences.find("poc:ana", "unit-1")).hasValueSatisfying(preference -> {
+            assertThat(preference.status()).isEqualTo(NoticePreferenceStatus.OFFERED);
+            assertThat(preference.offerMessageId()).isEqualTo(outbound.id());
+        });
+        assertThat(audits.values.values()).singleElement().satisfies(audit -> {
+            assertThat(audit.status()).isEqualTo(TermsConsentStatus.PRESENTED);
+            assertThat(audit.termsOutboundMessageId()).isEqualTo(outbound.id());
+        });
+    }
+
+    @Test
+    void reconcilesOfferAgainstThePersistedOutboundMessageId() {
+        MemoryTurns turns = new MemoryTurns();
+        ReceptionTurn turn = ReceptionTurn.queued("turn-persisted-offer", "corr-persisted-offer", "poc:ana",
+                        "session-1", List.of("message-persisted"), NOW, "cursor-1|1")
+                .start(NOW).reconcile("HERMES_TIMEOUT_AFTER_DISPATCH", NOW.plusSeconds(1));
+        turns.save(turn);
+        MemoryConversation conversations = new MemoryConversation();
+        conversations.value = termsConversation();
+        MemoryTranscript transcript = new MemoryTranscript();
+        transcript.messages.add(inbound("message-persisted", "conversation-1", "Quero ver os termos", NOW));
+        String termsUrl = new CommercialPolicyService().termsUrl("DECOR_INTERIORES");
+        String eventId = ReceptionEventIds.outbound("turn-persisted-offer", "corr-persisted-offer");
+        ReceptionMessage existing = new ReceptionMessage("persisted-outbound-42", eventId,
+                "corr-persisted-offer", "conversation-1", "poc:ana", ReceptionMessageDirection.OUTBOUND,
+                ReceptionMessageSender.URBA, ReceptionMessageType.TEXT,
+                NoticePreferenceService.withOffer("Leia os termos em " + termsUrl + " e responda Aceito."),
+                null, null, NOW.plusSeconds(1));
+        transcript.messages.add(existing);
+        MemoryAudits audits = new MemoryAudits();
+        MemoryInvocations invocations = new MemoryInvocations(new DomainToolInvocation("invocation-persisted",
+                "key-persisted", "turn-persisted-offer", "session-1", "poc:ana", DomainToolName.PREPARE_TERMS,
+                "hash", DomainToolInvocationStatus.SUCCEEDED, "OK", Map.of("url", termsUrl),
+                NOW, NOW.plusSeconds(1)));
+        MemoryPreferences preferences = new MemoryPreferences();
+        ReceptionTurnReconciliationService service = new ReceptionTurnReconciliationService(
+                new HermesSessionService(sessionsWithResponse("Leia os termos em " + termsUrl
+                        + " e responda Aceito."), new EmptyLinks()), conversations, transcript, turns,
+                Clock.fixed(NOW.plusSeconds(2), ZoneOffset.UTC),
+                new ReceptionTurnReconciliationService.Dependencies(null, new CommercialPolicyService(),
+                        new TermsAcceptanceUseCase(audits, conversations), invocations,
+                        new NoticePreferenceService(preferences, conversations)));
+
+        Optional<String> reconciled = service.reconcile("turn-persisted-offer");
+
+        assertThat(reconciled).isPresent();
+        assertThat(transcript.messages).filteredOn(value ->
+                value.direction() == ReceptionMessageDirection.OUTBOUND).singleElement().satisfies(message ->
+                assertThat(message.id()).isEqualTo("persisted-outbound-42"));
+        assertThat(preferences.find("poc:ana", "unit-1")).hasValueSatisfying(preference -> {
+            assertThat(preference.status()).isEqualTo(NoticePreferenceStatus.OFFERED);
+            assertThat(preference.offerMessageId()).isEqualTo("persisted-outbound-42");
+        });
+        assertThat(audits.values.values()).singleElement().satisfies(audit -> {
+            assertThat(audit.status()).isEqualTo(TermsConsentStatus.PRESENTED);
+            assertThat(audit.termsOutboundMessageId()).isEqualTo("persisted-outbound-42");
+        });
+        assertThat(preferences.offerCalls).isEqualTo(1);
+    }
+
+    @Test
+    void doesNotRecordNoticeOfferWhenANewerInboundFencesReconciliation() {
+        MemoryTurns turns = new MemoryTurns();
+        ReceptionTurn turn = ReceptionTurn.queued("turn-fence-offer", "corr-fence-offer", "poc:ana",
+                        "session-1", List.of("message-fence-offer"), NOW, "cursor-1|1")
+                .start(NOW).reconcile("HERMES_TIMEOUT_AFTER_DISPATCH", NOW.plusSeconds(1));
+        turns.save(turn);
+        MemoryConversation conversations = new MemoryConversation();
+        conversations.value = termsConversation();
+        MemoryTranscript transcript = new MemoryTranscript();
+        transcript.messages.add(inbound("message-fence-offer", "conversation-1", "Quero ver os termos", NOW));
+        transcript.messages.add(inbound("newer-inbound-offer", "conversation-1", "Mensagem nova", NOW.plusSeconds(2)));
+        CommercialPolicyService policy = new CommercialPolicyService();
+        String termsUrl = policy.termsUrl("DECOR_INTERIORES");
+        MemoryAudits audits = new MemoryAudits();
+        MemoryInvocations invocations = new MemoryInvocations(new DomainToolInvocation("invocation-fence-offer",
+                "key-fence-offer", "turn-fence-offer", "session-1", "poc:ana", DomainToolName.PREPARE_TERMS,
+                "hash", DomainToolInvocationStatus.SUCCEEDED, "OK", Map.of("url", termsUrl),
+                NOW, NOW.plusSeconds(1)));
+        MemoryPreferences preferences = new MemoryPreferences();
+        ReceptionTurnReconciliationService service = new ReceptionTurnReconciliationService(
+                new HermesSessionService(sessionsWithResponse("Leia os termos em " + termsUrl
+                        + " e responda Aceito. Se quiser receber avisos, envie AVISOS SIM ou AVISOS NÃO."),
+                        new EmptyLinks()), conversations, transcript, turns,
+                Clock.fixed(NOW.plusSeconds(3), ZoneOffset.UTC),
+                new ReceptionTurnReconciliationService.Dependencies(null, policy,
+                        new TermsAcceptanceUseCase(audits, conversations), invocations,
+                        new NoticePreferenceService(preferences, conversations)));
+
+        assertThat(service.reconcile("turn-fence-offer")).isEmpty();
+
+        assertThat(turns.value.status()).isEqualTo(ReceptionTurnStatus.FAILED_SAFE_TO_RETRY);
+        assertThat(turns.value.failureClass()).isEqualTo("STALE_INBOUND_BEFORE_RECONCILIATION");
+        assertThat(preferences.values).isEmpty();
+        assertThat(preferences.offerCalls).isZero();
+        assertThat(audits.values).isEmpty();
+        assertThat(transcript.messages).filteredOn(value ->
+                value.direction() == ReceptionMessageDirection.OUTBOUND).isEmpty();
+    }
+
+    @Test
+    void humanOwnedReconciliationStaysSilentAndDoesNotRecordNoticeOffer() {
+        MemoryTurns turns = new MemoryTurns();
+        ReceptionTurn turn = ReceptionTurn.queued("turn-human-offer", "corr-human-offer", "poc:ana",
+                        "session-1", List.of("message-human-offer"), NOW, "cursor-1|1")
+                .start(NOW).reconcile("HERMES_TIMEOUT_AFTER_DISPATCH", NOW.plusSeconds(1));
+        turns.save(turn);
+        MemoryConversation conversations = new MemoryConversation();
+        conversations.value = termsConversation().requestHumanHandoff("cliente pediu uma pessoa", NOW.plusSeconds(1));
+        MemoryTranscript transcript = new MemoryTranscript();
+        transcript.messages.add(inbound("message-human-offer", "conversation-1", "Quero pessoa", NOW));
+        String termsUrl = "https://fixtures.urbana.local/terms/decor-interiores";
+        MemoryAudits audits = new MemoryAudits();
+        MemoryInvocations invocations = new MemoryInvocations(new DomainToolInvocation("invocation-human-offer",
+                "key-human-offer", "turn-human-offer", "session-1", "poc:ana", DomainToolName.PREPARE_TERMS,
+                "hash", DomainToolInvocationStatus.SUCCEEDED, "OK", Map.of("url", termsUrl),
+                NOW, NOW.plusSeconds(1)));
+        MemoryPreferences preferences = new MemoryPreferences();
+        ReceptionTurnReconciliationService service = new ReceptionTurnReconciliationService(
+                new HermesSessionService(sessionsWithResponse("Leia os termos em " + termsUrl
+                        + " e responda Aceito. Se quiser receber avisos, envie AVISOS SIM ou AVISOS NÃO."),
+                        new EmptyLinks()), conversations, transcript, turns,
+                Clock.fixed(NOW.plusSeconds(2), ZoneOffset.UTC),
+                new ReceptionTurnReconciliationService.Dependencies(null, new CommercialPolicyService(),
+                        new TermsAcceptanceUseCase(audits, conversations), invocations,
+                        new NoticePreferenceService(preferences, conversations)));
+
+        assertThat(service.reconcile("turn-human-offer"))
+                .contains(StatefulDomainToolService.HUMAN_HANDOFF_ACK);
+
+        assertThat(turns.value.status()).isEqualTo(ReceptionTurnStatus.BLOCKED_BY_HUMAN);
+        assertThat(preferences.values).isEmpty();
+        assertThat(preferences.offerCalls).isZero();
+        assertThat(audits.values).isEmpty();
+        assertThat(transcript.messages).filteredOn(value ->
+                value.direction() == ReceptionMessageDirection.OUTBOUND).singleElement().satisfies(message ->
+                assertThat(message.text()).isEqualTo(StatefulDomainToolService.HUMAN_HANDOFF_ACK)
+                        .doesNotContain(termsUrl, "AVISOS SIM", NoticePreferenceService.OFFER_TEXT));
+    }
+
+    private static ReceptionConversation termsConversation() {
+        return ReceptionConversation.start("conversation-1", "poc:ana", NOW)
+                .bindContractingUnit("unit-1", "sala", "message-environment", NOW)
+                .selectService("DECOR_INTERIORES", NOW)
+                .presentTerms(NOW);
+    }
+
+    private static HermesSessionsGateway sessionsWithResponse(String assistantContent) {
+        return new SnapshotSessions("cursor-2", List.of(inboundHistory(), assistant(assistantContent)));
+    }
+
     private static ReceptionMessage inbound(String id, String conversationId, String text, Instant at) {
         return new ReceptionMessage(id, "event-" + id, "corr-" + id, conversationId, "poc:ana",
                 ReceptionMessageDirection.INBOUND, ReceptionMessageSender.CONTACT, ReceptionMessageType.TEXT,
@@ -586,6 +920,76 @@ class ReceptionTurnReconciliationTest {
         @Override public DomainToolInvocation save(DomainToolInvocation value) { return value; }
         @Override public List<DomainToolInvocation> findByTurnId(String turnId) {
             return invocation.turnId().equals(turnId) ? List.of(invocation) : List.of();
+        }
+    }
+
+    private static final class MemoryPreferences implements NoticePreferenceGateway {
+        final Map<String, NoticePreference> values = new HashMap<>();
+        int offerCalls;
+
+        void put(NoticePreference preference) {
+            values.put(preference.id(), preference);
+        }
+
+        @Override
+        public Optional<NoticePreference> find(String contactId, String contractingUnitId) {
+            return Optional.ofNullable(values.get(NoticePreference.idFor(contactId, contractingUnitId)));
+        }
+
+        @Override
+        public NoticePreference offerIfAbsent(NoticePreference offer) {
+            offerCalls++;
+            return values.computeIfAbsent(offer.id(), ignored -> offer);
+        }
+
+        @Override
+        public Optional<NoticePreference> applyChoice(String id, long expectedVersion,
+                                                      NoticePreference decision, Instant now) {
+            NoticePreference current = values.get(id);
+            if (current == null || current.version() != expectedVersion) {
+                return Optional.empty();
+            }
+            values.put(id, decision);
+            return Optional.of(decision);
+        }
+    }
+
+    private static final class MemoryOrders implements ContractingOrderGateway {
+        private final ContractingOrder order;
+
+        private MemoryOrders(ContractingOrder order) {
+            this.order = order;
+        }
+
+        @Override
+        public Optional<ContractingOrder> findById(String id) {
+            return order.id().equals(id) ? Optional.of(order) : Optional.empty();
+        }
+
+        @Override
+        public Optional<ContractingOrder> findByConversationId(String conversationId) {
+            return order.conversationId().equals(conversationId) ? Optional.of(order) : Optional.empty();
+        }
+
+        @Override
+        public Optional<ContractingOrder> findByContactId(String contactId) {
+            return order.contactId().equals(contactId) ? Optional.of(order) : Optional.empty();
+        }
+
+        @Override
+        public List<ContractingOrder> findAllByConversationId(String conversationId) {
+            return findByConversationId(conversationId).map(List::of).orElseGet(List::of);
+        }
+
+        @Override
+        public Optional<ContractingOrder> findByContractingUnitId(String contractingUnitId) {
+            return order.items().stream().anyMatch(item -> item.contractingUnitId().equals(contractingUnitId))
+                    ? Optional.of(order) : Optional.empty();
+        }
+
+        @Override
+        public ContractingOrder save(ContractingOrder updated) {
+            return updated;
         }
     }
 }

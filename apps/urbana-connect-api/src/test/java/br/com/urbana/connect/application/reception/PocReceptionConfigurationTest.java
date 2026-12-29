@@ -1,5 +1,6 @@
 package br.com.urbana.connect.application.reception;
 
+import br.com.urbana.connect.application.notice.NoticePreferenceService;
 import br.com.urbana.connect.domain.reception.port.out.ActiveTurnLeaseGateway;
 import br.com.urbana.connect.domain.reception.port.out.AgentSessionLinkGateway;
 import br.com.urbana.connect.domain.reception.port.out.PocPendingEventGateway;
@@ -59,7 +60,8 @@ class PocReceptionConfigurationTest {
         SpringDataPocPendingEventRepository pendingEventRepository = mock(SpringDataPocPendingEventRepository.class);
         SpringDataTermsConsentAuditRepository termsConsentAuditRepository = mock(SpringDataTermsConsentAuditRepository.class);
         SchedulingHandoffService schedulingHandoffs = mock(SchedulingHandoffService.class);
-        new ApplicationContextRunner()
+        NoticePreferenceService noticePreferences = mock(NoticePreferenceService.class);
+        ApplicationContextRunner runner = new ApplicationContextRunner()
                 .withUserConfiguration(PocReceptionConfiguration.class, ReceptionCoreConfiguration.class,
                         ControllerConfiguration.class)
                 .withBean(SpringDataActiveTurnLeaseRepository.class, () -> leaseRepository)
@@ -82,18 +84,37 @@ class PocReceptionConfigurationTest {
                         "hermes.poc.enabled=true",
                         "hermes.poc.delay-threshold=75ms",
                         "hermes.sessions.internal-tool-token=test-token",
-                        "hermes.sessions.internal-tool-principal=hermes-urbana-domain")
+                        "hermes.sessions.internal-tool-principal=hermes-urbana-domain");
+        runner.run(context -> {
+            assertCoreBeans(context);
+            assertTimingAndGatewayWiring(context, mongoTemplate);
+            assertSchedulingAndOrderWiring(context, schedulingHandoffs);
+            assertThat(ReflectionTestUtils.getField(
+                    context.getBean(ReceptionTurnReconciliationService.class), "noticePreferences")).isNull();
+        });
+        runner.withBean(NoticePreferenceService.class, () -> noticePreferences)
                 .run(context -> {
                     assertCoreBeans(context);
                     assertTimingAndGatewayWiring(context, mongoTemplate);
+                    assertSchedulingAndOrderWiring(context, schedulingHandoffs);
                     assertThat(ReflectionTestUtils.getField(
-                            context.getBean(ReceptionOrchestrator.class), "schedulingHandoffs"))
-                            .isSameAs(schedulingHandoffs);
+                            context.getBean(ReceptionTurnReconciliationService.class), "noticePreferences"))
+                            .isSameAs(noticePreferences);
                     assertThat(ReflectionTestUtils.getField(
-                            context.getBean(ReceptionOrchestrator.class), "contractingOrders"))
-                            .isSameAs(context.getBean(
-                                    br.com.urbana.connect.domain.reception.port.out.ContractingOrderGateway.class));
+                            context.getBean(ReceptionOrchestrator.class), "noticePreferences"))
+                            .isSameAs(noticePreferences);
                 });
+    }
+
+    private static void assertSchedulingAndOrderWiring(AssertableApplicationContext context,
+                                                       SchedulingHandoffService schedulingHandoffs) {
+        assertThat(ReflectionTestUtils.getField(
+                context.getBean(ReceptionOrchestrator.class), "schedulingHandoffs"))
+                .isSameAs(schedulingHandoffs);
+        assertThat(ReflectionTestUtils.getField(
+                context.getBean(ReceptionOrchestrator.class), "contractingOrders"))
+                .isSameAs(context.getBean(
+                        br.com.urbana.connect.domain.reception.port.out.ContractingOrderGateway.class));
     }
 
     private static void assertCoreBeans(AssertableApplicationContext context) {

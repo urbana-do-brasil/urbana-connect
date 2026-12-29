@@ -374,6 +374,63 @@ class RegressaoSessaoCompraTest {
         softly.assertAll();
     }
 
+    @Test
+    void laterNoticeChoiceAfterReconciledOfferIsRecordedOnceWithoutNewOffer() {
+        Scenario s = new Scenario();
+        s.conversations.value = baseConversation(s.clock);
+        s.links.active = AgentSessionLink.active(CONTACT, LOST_SESSION, NOW);
+        String termsUrl = s.policy.termsUrl("DECOR_INTERIORES");
+        s.sessions.createdSession = REPLACEMENT_SESSION;
+        s.sessions.enqueueSnapshots(REPLACEMENT_SESSION,
+                new HermesSessionsGateway.HermesHistorySnapshot("replacement-before", List.of()),
+                new HermesSessionsGateway.HermesHistorySnapshot("replacement-after", List.of(
+                        new HermesSessionsGateway.HermesHistoryMessage("user", "Aceito os termos"),
+                        new HermesSessionsGateway.HermesHistoryMessage("assistant",
+                                "Leia os termos em " + termsUrl + " e responda Aceito. "
+                                        + "Se quiser receber avisos, envie AVISOS SIM ou AVISOS NÃO."))));
+        s.sessions.chatActions.put(LOST_SESSION, (sessionId, request) -> {
+            throw HermesSessionsException.fromStatus(404, "session missing");
+        });
+        s.sessions.chatActions.put(REPLACEMENT_SESSION, (sessionId, request) -> {
+            s.invokeToolDuringChat(sessionId, "event-reconcile-terms-115", DomainToolName.PREPARE_TERMS,
+                    Map.of("serviceType", "DECOR_INTERIORES"));
+            throw HermesSessionsException.ambiguous("timeout after dispatch");
+        });
+        s.clock.advanceSeconds(2);
+        assertThat(s.process("event-reconcile-terms-115", "Aceito os termos").status())
+                .isEqualTo(ReceptionOrchestrator.TurnStatus.RECONCILING);
+        ReceptionTurn pending = s.latestTurn();
+        s.reconciliation.reconcile(pending.id()).orElseThrow();
+        ReceptionMessage offeredOutbound = s.outboundMessages().getFirst();
+        String presentationId = s.conversations.value.activeTermsConsentId();
+
+        s.clock.advanceSeconds(2);
+        ReceptionOrchestrator.TurnReceipt choice = s.process("event-notice-choice-115", "AVISOS SIM");
+
+        assertThat(choice.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.COMPLETED);
+        assertThat(choice.output().message()).contains("receberá os avisos opcionais");
+        assertThat(s.preferences.find(CONTACT, UNIT)).hasValueSatisfying(preference -> {
+            assertThat(preference.status()).isEqualTo(NoticePreferenceStatus.GRANTED);
+            assertThat(preference.choiceEventId()).isEqualTo("event-notice-choice-115");
+            assertThat(preference.offerMessageId()).isEqualTo(offeredOutbound.id());
+            assertThat(preference.termsPresentationId()).isEqualTo(presentationId);
+        });
+        assertThat(s.outboundMessages()).hasSize(2);
+        assertThat(s.outboundMessages().get(1).text()).isEqualTo(choice.output().message());
+        assertThat(s.conversations.value.termsStatus()).isEqualTo(TermsStatus.PRESENTED);
+        assertThat(s.audits.values.values()).singleElement().satisfies(audit ->
+                assertThat(audit.status()).isEqualTo(TermsConsentStatus.PRESENTED));
+        assertThat(s.preferences.offerCalls).isEqualTo(1);
+        assertThat(s.sessions.chatSessions).containsExactly(LOST_SESSION, REPLACEMENT_SESSION);
+
+        s.clock.advanceSeconds(2);
+        ReceptionOrchestrator.TurnReceipt repeated = s.process("event-notice-choice-115", "AVISOS SIM");
+
+        assertThat(repeated.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.DUPLICATE);
+        assertThat(s.outboundMessages()).hasSize(2);
+        assertThat(s.preferences.offerCalls).isEqualTo(1);
+    }
+
     private static ReceptionConversation baseConversation(MutableClock clock) {
         return ReceptionConversation.start(CONVERSATION, CONTACT, clock.instant())
                 .bindContractingUnit(UNIT, "sala", "env-event-115", clock.instant())
@@ -409,7 +466,7 @@ class RegressaoSessaoCompraTest {
             orchestrator.setNoticePreferenceService(notices);
             reconciliation = new ReceptionTurnReconciliationService(hermes, conversations, transcript,
                     turns, clock, new ReceptionTurnReconciliationService.Dependencies(
-                            null, policy, termsAcceptance, invocations));
+                            null, policy, termsAcceptance, invocations, notices));
         }
 
         ReceptionOrchestrator.TurnReceipt process(String eventId, String text) {

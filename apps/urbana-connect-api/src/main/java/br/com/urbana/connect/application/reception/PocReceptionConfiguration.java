@@ -252,10 +252,11 @@ public class PocReceptionConfiguration {
             HermesSessionService hermes, ReceptionConversationGateway conversations,
             ReceptionTranscriptGateway transcript, ReceptionTurnGateway turns,
             ActiveTurnLeaseService leases, CommercialPolicyService policy,
-            TermsAcceptanceUseCase termsAcceptance, DomainToolInvocationGateway invocations) {
+            TermsAcceptanceUseCase termsAcceptance, DomainToolInvocationGateway invocations,
+            ObjectProvider<NoticePreferenceService> noticePreferences) {
         return new ReceptionTurnReconciliationService(hermes, conversations, transcript, turns,
                 Clock.systemUTC(), new ReceptionTurnReconciliationService.Dependencies(
-                        leases, policy, termsAcceptance, invocations));
+                        leases, policy, termsAcceptance, invocations, noticePreferences.getIfAvailable()));
     }
 
     @Bean
