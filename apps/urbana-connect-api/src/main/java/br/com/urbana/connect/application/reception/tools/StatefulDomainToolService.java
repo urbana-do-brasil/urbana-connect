@@ -327,7 +327,7 @@ public final class StatefulDomainToolService implements DomainToolService {
         if (message.contains("already released")) {
             return new DomainToolInvocationUseCase.DomainRejectionException(
                     "PAYMENT_ALREADY_CONFIRMED", "NONE", List.of(),
-                    "O pagamento deste pedido já foi confirmado e os briefings estão liberados.");
+                    "O pagamento deste pedido já foi confirmado e as fichas do ambiente (briefing) estão liberadas.");
         }
         if (message.contains("human review") || message.contains("review before")) {
             return new DomainToolInvocationUseCase.DomainRejectionException(
@@ -612,7 +612,7 @@ public final class StatefulDomainToolService implements DomainToolService {
         if ("RELEASED".equals(result.status())) {
             payload.put("status", "CONFIRMED");
             payload.put("nextAction", "NONE");
-            payload.put(CUSTOMER_MESSAGE, "O pagamento já foi confirmado e o briefing está liberado.");
+            payload.put(CUSTOMER_MESSAGE, "O pagamento já foi confirmado e a ficha do ambiente (briefing) está liberada.");
         } else if (result.requiresHumanReview()) {
             payload.put("status", "PAYMENT_REVIEW");
             payload.put("nextAction", "WAIT_OR_HANDOFF");
@@ -621,10 +621,10 @@ public final class StatefulDomainToolService implements DomainToolService {
             payload.put("status", "AWAITING_PAYMENT");
             payload.put("nextAction", "AWAIT_PAYMENT_CONFIRMATION");
             payload.put(CUSTOMER_MESSAGE, creditCard
-                    ? "Link de pagamento por cartão gerado. A confirmação é automática; o briefing "
-                    + "será liberado após a confirmação integral da cobrança."
-                    : "Pix gerado. A confirmação é automática; o briefing será "
-                    + "liberado após o pagamento integral da cobrança.");
+                    ? "Link de pagamento por cartão gerado. A confirmação é automática; a ficha do ambiente (briefing) "
+                    + "será liberada após a confirmação integral da cobrança."
+                    : "Pix gerado. A confirmação é automática; a ficha do ambiente (briefing) será "
+                    + "liberada após o pagamento integral da cobrança.");
         }
         payload.put("serviceType", conversation.selectedService());
         payload.put("amount", result.amount().toPlainString());
@@ -669,12 +669,12 @@ public final class StatefulDomainToolService implements DomainToolService {
             case AWAITING_PROVIDER -> Map.of("status", "AWAITING_PAYMENT",
                     "serviceType", conversation.selectedService(),
                     "nextAction", "AWAIT_PAYMENT_CONFIRMATION", PAYMENT_MODE, PAYMENT_MODE_PROVIDER,
-                    CUSTOMER_MESSAGE, "O Pix já foi gerado. A confirmação é automática; o briefing será "
-                            + "liberado após o pagamento integral da cobrança.");
+                    CUSTOMER_MESSAGE, "O Pix já foi gerado. A confirmação é automática; a ficha do ambiente (briefing) será "
+                            + "liberada após o pagamento integral da cobrança.");
             case CONFIRMED -> Map.of("status", "CONFIRMED", "serviceType", conversation.selectedService(),
                     "nextAction", "NONE",
                     CUSTOMER_MESSAGE, pixCheckout != null && pixCheckout.enabled()
-                            ? "O pagamento já foi confirmado e o briefing está liberado."
+                            ? "O pagamento já foi confirmado e a ficha do ambiente (briefing) está liberada."
                             : "O pagamento já foi confirmado pela arquiteta.");
             case NOT_STARTED, REJECTED -> Map.of("status", conversation.paymentStatus().name(),
                     "serviceType", conversation.selectedService(), "nextAction", "NONE",

@@ -79,7 +79,7 @@ public final class OrderToolException extends IllegalArgumentException {
 
     public static OrderToolException orderAlreadyPaid() {
         return new OrderToolException("ORDER_ALREADY_PAID", "ASK_FOR_NEW_PURCHASE", List.of(),
-                "O pagamento deste pedido já foi confirmado e o briefing está liberado. "
+                "O pagamento deste pedido já foi confirmado e a ficha do ambiente (briefing) está liberada. "
                         + "Se quiser contratar outro ambiente, diga qual serviço e ambiente para abrir uma nova contratação.");
     }
 

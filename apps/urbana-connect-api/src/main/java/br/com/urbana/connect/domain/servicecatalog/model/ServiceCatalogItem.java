@@ -53,7 +53,7 @@ public record ServiceCatalogItem(
     private static final List<String> COMMON_RESPONSIBILITIES = List.of(
             "Urba: triagem, termos, pagamento, ficha do ambiente (briefing) e orientações gerais.",
             "Arquiteta: validação, reunião, produção, opções, ajustes, Manual, Tour e exceções.",
-            "Cliente: aceite, pagamento, briefing, medidas, fotos, vídeo opcional no primeiro envio, materiais, profissionais e execução.");
+            "Cliente: aceite, pagamento, ficha do ambiente (briefing), medidas, fotos, vídeo opcional no primeiro envio, materiais, profissionais e execução.");
 
     private static final List<String> COMMON_EXCLUSIONS = List.of(
             "A Urbana presta consultoria online e não executa obra ou pintura.",

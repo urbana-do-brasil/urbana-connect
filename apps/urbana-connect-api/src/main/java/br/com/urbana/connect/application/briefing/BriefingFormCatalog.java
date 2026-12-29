@@ -158,7 +158,8 @@ public final class BriefingFormCatalog {
                 String description = question.description();
                 if (question.type() == QuestionType.FILE_UPLOAD && question.required()) {
                     description = (description == null || description.isBlank() ? "" : description + " ")
-                            + "Envie fotos e um desenho simples com as medidas (pode ser feito à mão).";
+                            + "Envie fotos e um desenho simples com as medidas (pode ser feito à mão). "
+                            + "O vídeo é opcional neste primeiro envio.";
                     if ("decor-reforma".equals(formKey)) {
                         description += " Inclua as tomadas e a localização dos interruptores no desenho.";
                     }

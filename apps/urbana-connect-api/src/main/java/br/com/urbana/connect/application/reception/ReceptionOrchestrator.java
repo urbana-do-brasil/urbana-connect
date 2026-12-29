@@ -89,11 +89,11 @@ public final class ReceptionOrchestrator {
     private static final String SAFE_PAYMENT_PROOF_MESSAGE =
             "O pagamento está preparado. No link da POC, que é uma simulação, considere 1 serviço para cada ambiente contratado. Depois do pagamento, envie o comprovante por aqui.";
     private static final String BRIEFING_LINK_REISSUED_REDACTED =
-            "Reenviei o link do briefing nesta conversa. O acesso continua exigindo a confirmação pelo WhatsApp desta contratação.";
+            "Reenviei o link da ficha do ambiente (briefing) nesta conversa. O acesso continua exigindo a confirmação pelo WhatsApp desta contratação.";
     private static final String SAFE_PAYMENT_PROOF_HANDOFF_MESSAGE =
             StatefulDomainToolService.PAYMENT_PROOF_HANDOFF_ACK;
     private static final String SAFE_PAYMENT_PROVIDER_MESSAGE =
-            "O Pix já foi gerado. A confirmação é automática; o briefing será liberado após o pagamento integral da cobrança.";
+            "O Pix já foi gerado. A confirmação é automática; a ficha do ambiente (briefing) será liberada após o pagamento integral da cobrança.";
     private static final String SAFE_COMMERCIAL_RECOVERY_MESSAGE =
             "Não consigo confirmar essa etapa com segurança. Posso te orientar sobre o próximo passo?";
     private static final ObjectMapper RESUME_JSON = new ObjectMapper()
@@ -1251,7 +1251,7 @@ public final class ReceptionOrchestrator {
                 turns.save(completed);
                 metrics.recordTurn(completed);
                 AgentOutput channel = new AgentOutput(
-                        "Aqui está o link do seu briefing: " + reissued.orElseThrow()
+                        "Aqui está o link da sua ficha do ambiente (briefing): " + reissued.orElseThrow()
                                 + "\nO acesso continua exigindo a confirmação pelo WhatsApp desta contratação.",
                         AgentNextAction.AWAIT_CUSTOMER);
                 return new TurnReceipt(last.eventId(), turn.correlationId(),

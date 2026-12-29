@@ -673,7 +673,7 @@ public final class CommercialPolicyService {
                     item.paymentResource(),
                     termsUrl,
                     item.briefingResource(),
-                    "Briefing " + item.type().name() + " — " + item.scope(),
+                    "Ficha do ambiente (briefing) " + item.type().name() + " — " + item.scope(),
                     item.available(),
                     item.areaRule(),
                     item.scope(),

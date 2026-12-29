@@ -91,7 +91,9 @@ class CommercialPolicyServiceTest {
 
         conversation = policy.approvePaymentProof(conversation, NOW);
         assertThat(conversation.paymentStatus()).isEqualTo(PaymentStatus.CONFIRMED);
-        assertThat(policy.briefingFor(conversation)).containsIgnoringCase("briefing").contains("DECOR_INTERIORES");
+        assertThat(policy.briefingFor(conversation))
+                .contains("Ficha do ambiente (briefing)")
+                .contains("DECOR_INTERIORES");
     }
 
     @Test
@@ -192,7 +194,9 @@ class CommercialPolicyServiceTest {
             assertThat(service.termsUrl()).startsWith("https://fixtures.urbana.local/");
             assertThat(service.paymentUrl()).startsWith("https://fixtures.urbana.local/");
             assertThat(service.briefingUrl()).startsWith("https://fixtures.urbana.local/");
-            assertThat(service.briefingText()).contains(service.serviceType());
+            assertThat(service.briefingText())
+                    .contains("Ficha do ambiente (briefing)")
+                    .contains(service.serviceType());
         });
 
         assertThat(policy.service("DECOR_INTERIORES").scope()).contains("layout");

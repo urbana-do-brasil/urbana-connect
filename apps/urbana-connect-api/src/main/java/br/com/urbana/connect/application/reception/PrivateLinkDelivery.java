@@ -72,7 +72,9 @@ public final class PrivateLinkDelivery {
             return;
         }
         Instant now = clock.instant();
-        String prefix = environment == null ? "Aqui está o link do seu briefing: " : "Briefing (" + environment + "): ";
+        String prefix = environment == null
+                ? "Aqui está o link da sua ficha do ambiente (briefing): "
+                : "Ficha do ambiente (briefing — " + environment + "): ";
         String text = prefix + url;
         simulator.compute(new LocalRecipient(conversation.contactId(), Kind.BRIEFING, unitId), (recipient, previous) ->
                 previous != null && previous.expiresAt().isAfter(now)

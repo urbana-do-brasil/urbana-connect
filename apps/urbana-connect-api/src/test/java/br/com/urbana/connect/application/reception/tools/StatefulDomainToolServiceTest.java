@@ -1020,7 +1020,7 @@ class StatefulDomainToolServiceTest {
                 .containsEntry("amount", "400.00")
                 .doesNotContainKey("instruction");
         assertThat((String) result.get("customerMessage"))
-                .contains("confirmação é automática")
+                .contains("confirmação é automática", "ficha do ambiente (briefing)")
                 .doesNotContain("comprovante");
         verify(checkout).createOrResume(any(ReceptionConversation.class), eq("PIX"), any(Instant.class));
     }
@@ -1056,6 +1056,7 @@ class StatefulDomainToolServiceTest {
         assertThat((String) result.get("customerMessage"))
                 .contains("cartão")
                 .contains("confirmação é automática")
+                .contains("ficha do ambiente (briefing)")
                 .doesNotContain("comprovante")
                 .doesNotContain("Pix");
         verify(checkout).createOrResume(any(ReceptionConversation.class), eq("CARD"), any(Instant.class));
@@ -1178,7 +1179,7 @@ class StatefulDomainToolServiceTest {
                 new IllegalStateException("charge already released"));
         assertThat(alreadyReleased.code()).isEqualTo("PAYMENT_ALREADY_CONFIRMED");
         assertThat(alreadyReleased.nextAction()).isEqualTo("NONE");
-        assertThat(alreadyReleased.customerMessage()).contains("briefings estão liberados");
+        assertThat(alreadyReleased.customerMessage()).contains("fichas do ambiente (briefing) estão liberadas");
 
         DomainToolInvocationUseCase.DomainRejectionException review = orderPaymentRejectionFor(
                 new IllegalStateException("joint charge requires human review before continuing"));

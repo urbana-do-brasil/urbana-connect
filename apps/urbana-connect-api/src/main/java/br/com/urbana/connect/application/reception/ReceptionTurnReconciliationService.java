@@ -213,7 +213,7 @@ public final class ReceptionTurnReconciliationService {
                             + "cada ambiente contratado e envie o comprovante por aqui.",
                     AgentNextAction.AWAIT_PAYMENT_PROOF);
             case AWAITING_PROVIDER -> new AgentOutput(
-                    "O Pix já foi gerado. A confirmação é automática; o briefing será liberado após o "
+                    "O Pix já foi gerado. A confirmação é automática; a ficha do ambiente (briefing) será liberada após o "
                             + "pagamento integral da cobrança.",
                     AgentNextAction.AWAIT_PAYMENT_CONFIRMATION);
             case NOT_STARTED, REJECTED -> new AgentOutput(

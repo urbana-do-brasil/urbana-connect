@@ -475,13 +475,13 @@ public final class OpenOrderService {
 
     private static String paymentCustomerMessage(OrderPaymentResult result) {
         if (result.released()) {
-            return "O pagamento já foi confirmado e os briefings estão liberados.";
+            return "O pagamento já foi confirmado e as fichas do ambiente (briefing) estão liberadas.";
         }
         if (result.requiresHumanReview()) {
             return "O pagamento precisa de uma conferência antes de continuar.";
         }
         return "Pagamento gerado para o resumo aprovado. A confirmação é automática; "
-                + "o briefing de cada item será liberado após o pagamento integral da cobrança.";
+                + "a ficha do ambiente (briefing) de cada item será liberada após o pagamento integral da cobrança.";
     }
 
     private OrderView view(ContractingOrder order) {

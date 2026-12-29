@@ -205,6 +205,27 @@ class PluginToolsTest(unittest.TestCase):
         self.assertNotIn("envie ao responsável legal o link", collapsed)
         self.assertNotIn("envie o link, peça que a pessoa preencha", collapsed)
 
+    def test_ficha_order_materials_and_optional_video_are_explicit_in_profile(self):
+        soul = (Path(__file__).resolve().parents[2] / "profile" / "SOUL.md").read_text()
+        collapsed = " ".join(soul.lower().split())
+        self.assertIn("na primeira vez que usar a palavra “briefing”, explique", collapsed)
+        self.assertIn("ficha do ambiente", collapsed)
+        self.assertIn("perguntas iniciais da conversa", collapsed)
+        self.assertIn("liberada somente depois da confirmação do pagamento integral", collapsed)
+        order = [
+            collapsed.index("pagamento integral"),
+            collapsed.index("liberação e envio da ficha"),
+            collapsed.index("revisão e aprovação da arquiteta"),
+            collapsed.index("link para escolher o horário"),
+        ]
+        self.assertEqual(order, sorted(order))
+        self.assertIn("materiais obrigatórios no primeiro envio", collapsed)
+        self.assertIn("medidas e fotos dos móveis", collapsed)
+        self.assertIn("tomadas e a localização dos interruptores", collapsed)
+        self.assertIn("vista frontal da fachada ou do muro externo", collapsed)
+        self.assertIn("o vídeo é opcional no primeiro envio nos quatro serviços", collapsed)
+        self.assertIn("peça apenas esses itens, sem exigir tudo de novo", collapsed)
+
     def test_fiscal_dispatch_only_accepts_explicit_method(self):
         requests = []
 

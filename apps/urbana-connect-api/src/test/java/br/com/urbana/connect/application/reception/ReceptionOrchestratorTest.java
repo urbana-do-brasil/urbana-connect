@@ -1799,6 +1799,7 @@ class ReceptionOrchestratorTest {
         assertThat(receipt.output()).isNotNull();
         assertThat(receipt.output().message())
                 .contains("https://briefing.urbana.test/briefing/")
+                .contains("ficha do ambiente (briefing)")
                 .contains("confirmação pelo WhatsApp");
         assertThat(sessions.chatCalls).isZero();
         assertThat(transcript.messages).filteredOn(message ->
