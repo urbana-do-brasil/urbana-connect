@@ -73,6 +73,18 @@ public final class StatefulDomainToolService implements DomainToolService {
     private static final String NEXT_ACCEPTANCE_FIELD = "nextAcceptanceItemNumber";
     private static final List<String> FISCAL_FIELDS = List.of("personType", "name", "taxId",
             "email", "postalCode", "street", "number", "district", "city", "state");
+    private static final Pattern PROFILE_SKIP_PATTERN = Pattern.compile(
+            "(?:PODE_|PREFIRO_|QUERO_|VOU_)?PULAR"
+                    + "(?:_(?:PERFIL|O_PERFIL|ESSA|ESTA|ISSO|TUDO|TODAS|TODAS_AS_PERGUNTAS"
+                    + "|AS_PERGUNTAS|ESSAS_PERGUNTAS|ESTAS_PERGUNTAS|PERGUNTAS|ESSA_PERGUNTA"
+                    + "|ESTA_PERGUNTA|A_PERGUNTA|ESSA_ETAPA|ESTA_ETAPA|A_ETAPA|ESSA_PARTE"
+                    + "|ESSA_INFORMACAO|ESSE_DADO|ESSA_RESPOSTA|RESPONDER|DE_RESPONDER"
+                    + "|DA_PERGUNTA|DESSA_PERGUNTA|DESTA_PERGUNTA|O_RESTO|ESSAS|ESTAS"
+                    + "|PROXIMAS_PERGUNTAS|AS_PROXIMAS_PERGUNTAS))?");
+    private static final Pattern PROFILE_REFUSAL_PATTERN = Pattern.compile(
+            "RECUSO(?:_(?:RESPONDER|INFORMAR|PERFIL|O_PERFIL|ESSA|ESTA|ISSO|ESSA_PERGUNTA"
+                    + "|ESTA_PERGUNTA|A_PERGUNTA|RESPONDER_ESSA_PERGUNTA|RESPONDER_ESTA_PERGUNTA"
+                    + "|INFORMAR_ESSE_DADO|INFORMAR_ESSA_INFORMACAO))?");
     public static final String HUMAN_HANDOFF_ACK =
             "Encaminhei sua conversa para a arquiteta. Ela continua o atendimento por aqui, neste mesmo WhatsApp. "
                     + "Ainda sem previsão de horário para a resposta. Acompanhe por aqui enviando “status do atendimento”. "
@@ -1179,13 +1191,11 @@ public final class StatefulDomainToolService implements DomainToolService {
         if (sentinel) {
             return true;
         }
-        return token.equals("PULAR")
-                || token.matches("(?:PODE_|PREFIRO_|QUERO_|VOU_)?PULAR(?:_[A-Z0-9_]+)?")
-                || token.endsWith("SEM_RESPONDER")
-                || token.endsWith("SEM_INFORMAR")
-                || token.equals("RECUSO")
-                || token.startsWith("RECUSO_")
-                || token.endsWith("_RECUSO");
+        if (PROFILE_SKIP_PATTERN.matcher(token).matches()
+                || PROFILE_REFUSAL_PATTERN.matcher(token).matches()) {
+            return true;
+        }
+        return token.endsWith("SEM_RESPONDER") || token.endsWith("SEM_INFORMAR");
     }
 
     private static String normalizeEnvironment(String value) {

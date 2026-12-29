@@ -418,6 +418,35 @@ class StatefulDomainToolServiceTest {
     }
 
     @Test
+    void doesNotTreatSkippingPaymentTermsOrMinorCheckAsAProfileRefusal() {
+        for (String phrase : List.of("pular pagamento", "pular termos",
+                "pular verificação de menor")) {
+            MemoryConversation conversations = new MemoryConversation();
+            MemoryFacts facts = new MemoryFacts();
+            MemoryTranscript transcript = new MemoryTranscript();
+            conversations.value = ReceptionConversation.start("contact-1", NOW);
+            transcript.messages.put("message-non-profile-skip",
+                    message("message-non-profile-skip", phrase));
+            StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+                    conversations, facts, transcript);
+
+            for (String type : List.of("PRONOUN_PREFERENCE", "OCCUPATION")) {
+                Map<String, Object> result = tools.execute(DomainToolName.UPDATE_CUSTOMER_FACT, "contact-1",
+                        Map.of("factType", type, "value", phrase, "confidence", "CONFIRMED"),
+                        context("message-non-profile-skip"));
+                assertThat(result.get("value")).isEqualTo(phrase).isNotEqualTo("NÃO INFORMADO");
+            }
+            assertThatThrownBy(() -> tools.execute(DomainToolName.UPDATE_CUSTOMER_FACT, "contact-1",
+                    Map.of("factType", "FIRST_TIME_HIRING", "value", phrase, "confidence", "CONFIRMED"),
+                    context("message-non-profile-skip")))
+                    .isInstanceOf(DomainToolInvocationUseCase.DomainRejectionException.class);
+            assertThat(facts.values).extracting(CustomerFact::value)
+                    .containsExactly(phrase, phrase)
+                    .doesNotContain("NÃO INFORMADO");
+        }
+    }
+
+    @Test
     void confirmsTheCorrectedServiceWhenTheSameMessageNegatesThePreviousNeed() {
         MemoryConversation conversations = new MemoryConversation();
         MemoryFacts facts = new MemoryFacts();
