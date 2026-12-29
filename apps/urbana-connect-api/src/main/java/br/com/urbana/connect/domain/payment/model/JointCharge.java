@@ -1,5 +1,7 @@
 package br.com.urbana.connect.domain.payment.model;
 
+import br.com.urbana.connect.domain.reception.model.FacadeBudget;
+
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
@@ -368,6 +370,11 @@ public record JointCharge(
                     .append(" — ").append(item.environmentLabel())
                     .append(" — R$ ").append(formatAmount(item.amount()));
         }
+        FacadeBudget.quote(items.stream()
+                        .map(item -> new FacadeBudget.Line(
+                                item.serviceType(), item.environmentLabel(), item.amount()))
+                        .toList())
+                .ifPresent(quote -> summary.append('\n').append(quote.disclosure()));
         summary.append("\nTotal: R$ ").append(formatAmount(expectedAmount));
         return summary.toString();
     }

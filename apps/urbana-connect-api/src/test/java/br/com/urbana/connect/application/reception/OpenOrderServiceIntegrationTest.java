@@ -181,6 +181,183 @@ class OpenOrderServiceIntegrationTest {
         assertThat(asaas.canceledProviderIds).isEmpty();
     }
 
+    @Test
+    void facadeQuoteTermsAndProviderChargeAgreeInQuantityUnitPriceTotalAndOrder() {
+        facade("muro", 0);
+        facade("parede externa", 1);
+        String expectedSummary = "1. Decor Fachada — muro — R$ 350,00\n"
+                + "2. Decor Fachada — parede externa — R$ 350,00\n"
+                + "Decor Fachada: 2 × R$ 350,00 = R$ 700,00\n"
+                + "Total: R$ 700,00";
+
+        OpenOrderService.PaymentOutcome firstTerms = service.preparePayment(CONTACT, "PIX",
+                NOW.plusSeconds(2));
+        assertThat(firstTerms.status()).isEqualTo("ACCEPTANCE_REQUIRED");
+        assertThat(firstTerms.itemNumber()).isEqualTo(1);
+        assertThat(firstTerms.order().summary()).isEqualTo(expectedSummary);
+        assertThat(firstTerms.customerMessage()).contains(expectedSummary, firstTerms.termsUrl());
+        assertThat(asaas.pixRequests).isEmpty();
+        acceptPresentedItem("facade-first", NOW.plusSeconds(3));
+
+        OpenOrderService.PaymentOutcome secondTerms = service.preparePayment(CONTACT, "PIX",
+                NOW.plusSeconds(4));
+        assertThat(secondTerms.status()).isEqualTo("ACCEPTANCE_REQUIRED");
+        assertThat(secondTerms.itemNumber()).isEqualTo(2);
+        assertThat(secondTerms.customerMessage()).contains(expectedSummary, secondTerms.termsUrl());
+        assertThat(asaas.pixRequests).isEmpty();
+        assertThat(service.get(CONTACT).items()).extracting(OpenOrderService.OrderView.Item::accepted)
+                .containsExactly(true, false);
+        acceptPresentedItem("facade-second", NOW.plusSeconds(5));
+
+        OrderPaymentResult payment = service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(6))
+                .payment();
+        assertThat(payment.mode()).isEqualTo("JOINT");
+        assertThat(payment.amount()).isEqualByComparingTo("700.00");
+        assertThat(payment.summary()).isEqualTo(expectedSummary);
+        assertThat(payment.items())
+                .extracting(OrderPaymentResult.Item::environmentLabel)
+                .containsExactly("muro", "parede externa");
+        assertThat(payment.items())
+                .allSatisfy(item -> assertThat(item.amount()).isEqualByComparingTo("350.00"));
+        assertThat(asaas.pixRequests).hasSize(1);
+        assertThat(asaas.pixRequests.getFirst().value()).isEqualByComparingTo("700.00");
+        assertThat(asaas.pixRequests.getFirst().description()).isEqualTo(expectedSummary);
+        assertThat(jointCharges.findCurrentByContactId(CONTACT).orElseThrow().itemizedSummary())
+                .isEqualTo(expectedSummary);
+    }
+
+    @Test
+    void ambiguousFacadeScopeAndHandoffLeaveNoOrderOrCharge() {
+        MemoryTranscript transcript = new MemoryTranscript();
+        transcript.add(message("message-ambiguous",
+                "Quero orçar Decor Fachada para parede e muro da mesma frente."));
+        StatefulDomainToolService tools = new StatefulDomainToolService(policy, conversations, facts,
+                transcript);
+        tools.setOpenOrderService(service);
+
+        assertThatThrownBy(() -> tools.execute(DomainToolName.ADD_ORDER_ITEM, CONTACT,
+                Map.of("serviceType", "Decor Fachada", "environment", "parede e muro"),
+                context("message-ambiguous")))
+                .isInstanceOfSatisfying(DomainToolInvocationUseCase.DomainRejectionException.class,
+                        rejection -> {
+                            assertThat(rejection.code()).isEqualTo("FACADE_SCOPE_UNRESOLVED");
+                            assertThat(rejection.nextAction()).isEqualTo("ASK_FOR_CLARIFICATION");
+                            assertThat(rejection.customerMessage())
+                                    .contains("uma unidade por item", "neste mesmo WhatsApp",
+                                            "sem exigir a ficha");
+                        });
+        assertThat(orders.findAllByConversationId(CONVERSATION)).isEmpty();
+        assertThat(asaas.pixRequests).isEmpty();
+        assertThat(asaas.cardRequests).isEmpty();
+        assertThat(unitCharges.findAll()).isEmpty();
+        assertThat(jointCharges.findCurrentByContactId(CONTACT)).isEmpty();
+
+        Map<String, Object> handoff = tools.execute(DomainToolName.REQUEST_HUMAN_HANDOFF, CONTACT,
+                Map.of("reason", "escopo ambíguo de fachada para avaliação"),
+                context("message-ambiguous"));
+        assertThat(handoff).containsEntry("status", "TRANSFERRED")
+                .containsEntry("ownership", "HUMAN");
+        assertThat(conversations.findByContactId(CONTACT).orElseThrow().isHuman()).isTrue();
+        assertThat(orders.findAllByConversationId(CONVERSATION)).isEmpty();
+        assertThat(asaas.pixRequests).isEmpty();
+        assertThat(asaas.cardRequests).isEmpty();
+
+        assertThatThrownBy(() -> tools.execute(DomainToolName.PREPARE_ORDER_PAYMENT, CONTACT,
+                Map.of("method", "PIX"), context("message-ambiguous")))
+                .isInstanceOfSatisfying(DomainToolInvocationUseCase.DomainRejectionException.class,
+                        rejection -> assertThat(rejection.code()).isEqualTo("HUMAN_OWNS_CONVERSATION"));
+        assertThat(orders.findAllByConversationId(CONVERSATION)).isEmpty();
+        assertThat(asaas.pixRequests).isEmpty();
+        assertThat(asaas.cardRequests).isEmpty();
+    }
+
+    @Test
+    void declinedFacadeProposalLeavesNoChargeWhenPaymentIsRequestedAgain() {
+        facade("parede externa", 0);
+        facade("muro", 1);
+        OpenOrderService.PaymentOutcome terms = service.preparePayment(CONTACT, "PIX",
+                NOW.plusSeconds(2));
+        assertThat(terms.status()).isEqualTo("ACCEPTANCE_REQUIRED");
+
+        ReceptionConversation current = conversations.findByContactId(CONTACT).orElseThrow();
+        conversations.save(current.declineTerms(NOW.plusSeconds(3)));
+
+        assertThat(asaas.pixRequests).isEmpty();
+        assertThat(asaas.cardRequests).isEmpty();
+        assertThat(unitCharges.findAll()).isEmpty();
+        assertThat(jointCharges.findCurrentByContactId(CONTACT)).isEmpty();
+        assertThat(orders.findByConversationId(CONVERSATION).orElseThrow().items())
+                .allSatisfy(item -> assertThat(item.accepted()).isFalse());
+
+        OpenOrderService.PaymentOutcome repeated = service.preparePayment(CONTACT, "PIX",
+                NOW.plusSeconds(4));
+        assertThat(repeated.status()).isEqualTo("ACCEPTANCE_REQUIRED");
+        assertThat(asaas.pixRequests).isEmpty();
+        assertThat(asaas.cardRequests).isEmpty();
+    }
+
+    @Test
+    void facadeResumptionAfterSimulatedHumanEvaluationCompletesTwoUnitsWithMatchingQuoteTermsAndPayment() {
+        ReceptionConversation returned = ReceptionConversation.start(CONVERSATION, CONTACT, NOW)
+                .requestHumanHandoff("escopo de fachada para avaliação", NOW.plusSeconds(1))
+                .beginResume("resume-1", "idem-1", "sha256:x", 3, NOW.plusSeconds(2))
+                .markResumeDeciding(NOW.plusSeconds(3))
+                .completeResume("WAIT", null, NOW.plusSeconds(4));
+        conversations.save(returned);
+        MemoryTranscript transcript = new MemoryTranscript();
+        transcript.add(message("message-ambiguous",
+                "Quero orçar Decor Fachada para parede e muro da mesma frente."));
+        transcript.add(outbound("ack-ambiguous", ReceptionMessageSender.URBA,
+                "Encaminhei sua conversa para a arquiteta.", NOW.plusSeconds(1)));
+        transcript.add(outbound("human-evaluation", ReceptionMessageSender.HUMAN,
+                "Avaliei a Fachada: são duas unidades, parede externa e muro. Total R$ 700,00.",
+                NOW.plusSeconds(3)));
+        transcript.add(message("message-follow",
+                "Pode seguir com o orçamento que a arquiteta aprovou.", NOW.plusSeconds(5)));
+        StatefulDomainToolService tools = new StatefulDomainToolService(policy, conversations, facts,
+                transcript);
+        tools.setOpenOrderService(service);
+        ToolExecutionContext followUp = context("message-follow", NOW.plusSeconds(5));
+
+        Map<String, Object> first = tools.execute(DomainToolName.ADD_ORDER_ITEM, CONTACT,
+                Map.of("serviceType", "Decor Fachada", "environment", "parede externa"), followUp);
+        Map<String, Object> second = tools.execute(DomainToolName.ADD_ORDER_ITEM, CONTACT,
+                Map.of("serviceType", "Decor Fachada", "environment", "muro"), followUp);
+        String expectedSummary = "1. Decor Fachada — parede externa — R$ 350,00\n"
+                + "2. Decor Fachada — muro — R$ 350,00\n"
+                + "Decor Fachada: 2 × R$ 350,00 = R$ 700,00\n"
+                + "Total: R$ 700,00";
+        assertThat(first).containsEntry("status", "ITEM_ADDED");
+        assertThat(second).containsEntry("status", "ITEM_ADDED");
+        assertThat(second.get("summary")).isEqualTo(expectedSummary);
+        assertThat(orders.findByConversationId(CONVERSATION).orElseThrow().items())
+                .allSatisfy(item -> assertThat(item.environmentSourceMessageId())
+                        .isEqualTo("human-evaluation"));
+
+        OpenOrderService.PaymentOutcome firstTerms = service.preparePayment(CONTACT, "PIX",
+                NOW.plusSeconds(6));
+        assertThat(firstTerms.status()).isEqualTo("ACCEPTANCE_REQUIRED");
+        assertThat(firstTerms.customerMessage()).contains(expectedSummary, firstTerms.termsUrl());
+        acceptPresentedItem("resume-first", NOW.plusSeconds(7));
+        OpenOrderService.PaymentOutcome secondTerms = service.preparePayment(CONTACT, "PIX",
+                NOW.plusSeconds(8));
+        assertThat(secondTerms.status()).isEqualTo("ACCEPTANCE_REQUIRED");
+        assertThat(secondTerms.customerMessage()).contains(expectedSummary, secondTerms.termsUrl());
+        acceptPresentedItem("resume-second", NOW.plusSeconds(9));
+
+        OrderPaymentResult payment = service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(10))
+                .payment();
+        assertThat(payment.mode()).isEqualTo("JOINT");
+        assertThat(payment.amount()).isEqualByComparingTo("700.00");
+        assertThat(payment.summary()).isEqualTo(expectedSummary);
+        assertThat(payment.items())
+                .extracting(OrderPaymentResult.Item::environmentLabel)
+                .containsExactly("parede externa", "muro");
+        assertThat(asaas.pixRequests).hasSize(1);
+        assertThat(asaas.pixRequests.getFirst().value()).isEqualByComparingTo("700.00");
+        assertThat(asaas.pixRequests.getFirst().description()).isEqualTo(expectedSummary);
+    }
+
     private void facade(String environment, int seconds) {
         String source = "message-" + seconds;
         service.addItem(CONTACT, "DECOR_FACHADA", "Decor Fachada", environment,
@@ -1105,15 +1282,30 @@ class OpenOrderServiceIntegrationTest {
     }
 
     private static ToolExecutionContext context(String sourceMessageId) {
+        return context(sourceMessageId, NOW);
+    }
+
+    private static ToolExecutionContext context(String sourceMessageId, Instant at) {
         return new ToolExecutionContext(new ActiveTurnLease("session-1", "turn-1", CONTACT,
-                sourceMessageId, ActiveTurnLeaseStatus.RUNNING, NOW, NOW.plusSeconds(30), null, 0,
-                "claim-1", List.of(sourceMessageId)), NOW);
+                sourceMessageId, ActiveTurnLeaseStatus.RUNNING, at, at.plusSeconds(30), null, 0,
+                "claim-1", List.of(sourceMessageId)), at);
     }
 
     private static ReceptionMessage message(String id, String text) {
+        return message(id, text, NOW);
+    }
+
+    private static ReceptionMessage message(String id, String text, Instant createdAt) {
         return new ReceptionMessage(id, id, "correlation-1", CONVERSATION, CONTACT,
                 ReceptionMessageDirection.INBOUND, ReceptionMessageSender.CONTACT,
-                ReceptionMessageType.TEXT, text, null, id, NOW);
+                ReceptionMessageType.TEXT, text, null, id, createdAt);
+    }
+
+    private static ReceptionMessage outbound(String id, ReceptionMessageSender sender, String text,
+                                             Instant createdAt) {
+        return new ReceptionMessage(id, id, "correlation-1", CONVERSATION, CONTACT,
+                ReceptionMessageDirection.OUTBOUND, sender, ReceptionMessageType.TEXT, text,
+                null, null, createdAt);
     }
 
     private String unit(String sourceMessageId, String label) {

@@ -36,6 +36,7 @@ import br.com.urbana.connect.domain.reception.model.ReceptionMessage;
 import br.com.urbana.connect.domain.reception.model.ReceptionMessageDirection;
 import br.com.urbana.connect.domain.reception.model.ReceptionMessageSender;
 import br.com.urbana.connect.domain.reception.model.ReceptionMessageType;
+import br.com.urbana.connect.domain.reception.model.ResumeStatus;
 import br.com.urbana.connect.domain.reception.port.out.CustomerFactGateway;
 import br.com.urbana.connect.domain.reception.port.out.HandoffConfirmationGateway;
 import br.com.urbana.connect.domain.reception.port.out.HumanHandoffNotificationGateway;
@@ -49,6 +50,9 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -85,6 +89,9 @@ public final class StatefulDomainToolService implements DomainToolService {
             "RECUSO(?:_(?:RESPONDER|INFORMAR|PERFIL|O_PERFIL|ESSA|ESTA|ISSO|ESSA_PERGUNTA"
                     + "|ESTA_PERGUNTA|A_PERGUNTA|RESPONDER_ESSA_PERGUNTA|RESPONDER_ESTA_PERGUNTA"
                     + "|INFORMAR_ESSE_DADO|INFORMAR_ESSA_INFORMACAO))?");
+
+    private record Evidence(String eventId, String text) { }
+
     public static final String HUMAN_HANDOFF_ACK =
             "Encaminhei sua conversa para a arquiteta. Ela continua o atendimento por aqui, neste mesmo WhatsApp. "
                     + "Ainda sem previsão de horário para a resposta. Acompanhe por aqui enviando “status do atendimento”. "
@@ -419,7 +426,8 @@ public final class StatefulDomainToolService implements DomainToolService {
         FactConfidence requestedConfidence = confidence(args);
         FactConfidence confidence = requestedConfidence;
         Instant now = context.now();
-        String sourceMessageId = sourceMessageIdFor(type, value, context);
+        ReceptionConversation conversation = conversation(contactId);
+        String sourceMessageId = sourceMessageIdFor(type, value, conversation, context);
         String sourceText = sourceText(sourceMessageId);
         if (isNotInformedValue(value)) {
             // A refusal is a valid terminal answer for optional ICP fields,
@@ -442,12 +450,10 @@ public final class StatefulDomainToolService implements DomainToolService {
                 .forEach(previous -> facts.save(previous.supersede(newFact.id(), now)));
         CustomerFact saved = facts.save(newFact);
         if ("SELECTED_SERVICE".equals(type)) {
-            ReceptionConversation conversation = conversation(contactId);
             conversations.save(policy.selectService(conversation, value, now));
         }
         if (ENVIRONMENT.equals(type) && saved.confidence() == FactConfidence.CONFIRMED
                 && !isNotInformedValue(saved.value())) {
-            ReceptionConversation conversation = conversation(contactId);
             String unitId = conversation.contractingUnitId();
             String unitSource = conversation.environmentSourceMessageId();
             boolean sameEnvironment = unitId != null && unitSource != null
@@ -593,6 +599,10 @@ public final class StatefulDomainToolService implements DomainToolService {
                 || !conversation.selectedService().equalsIgnoreCase(canonicalServiceType)) {
             throw new IllegalStateException("service does not match the selected catalog item");
         }
+        if (FacadeScope.applies(canonicalServiceType)) {
+            throw new OrderToolException("FACADE_ORDER_REQUIRED", "GET_OPEN_ORDER", List.of(),
+                    "Vamos confirmar as unidades de Fachada e o total no resumo do pedido antes do aceite.");
+        }
         if (conversation.termsStatus() != br.com.urbana.connect.domain.reception.model.TermsStatus.ACCEPTED
                 || conversation.activeTermsConsentId() == null) {
             throw new IllegalStateException("payment requires accepted terms with durable consent evidence");
@@ -736,13 +746,16 @@ public final class StatefulDomainToolService implements DomainToolService {
             throw OrderToolException.serviceRequired();
         }
         CommercialPolicyService.ServiceFixture service = serviceFixture(requested);
-        requireServiceEvidence(service.serviceType(), context);
+        ReceptionConversation conversation = conversation(contactId);
+        requireServiceEvidence(service.serviceType(), conversation, context);
         String environment = optionalStringArg(args, "environment");
         if (environment == null) {
             throw OrderToolException.environmentRequired();
         }
-        String sourceMessageId = verifiedEnvironmentSource(environment, context);
-        ReceptionConversation conversation = conversation(contactId);
+        if (FacadeScope.applies(service.serviceType())) {
+            FacadeScope.requireUnit(service.serviceType(), environment);
+        }
+        String sourceMessageId = verifiedEnvironmentSource(environment, conversation, context);
         String unitId = OpenOrderService.contractingUnitId(conversation.id(), sourceMessageId,
                 environment);
         String orderIntent = optionalStringArg(args, "orderIntent");
@@ -769,19 +782,19 @@ public final class StatefulDomainToolService implements DomainToolService {
         if (requested == null && environment == null) {
             throw OrderToolException.changeAmbiguous();
         }
+        ReceptionConversation conversation = conversation(contactId);
         String serviceType = null;
         String serviceName = null;
         if (requested != null) {
             CommercialPolicyService.ServiceFixture service = serviceFixture(requested);
-            requireServiceEvidence(service.serviceType(), context);
+            requireServiceEvidence(service.serviceType(), conversation, context);
             serviceType = service.serviceType();
             serviceName = service.name();
         }
         String sourceMessageId = null;
         String unitId = null;
         if (environment != null) {
-            sourceMessageId = verifiedEnvironmentSource(environment, context);
-            ReceptionConversation conversation = conversation(contactId);
+            sourceMessageId = verifiedEnvironmentSource(environment, conversation, context);
             unitId = OpenOrderService.contractingUnitId(conversation.id(), sourceMessageId,
                     environment);
         }
@@ -906,9 +919,10 @@ public final class StatefulDomainToolService implements DomainToolService {
         }
     }
 
-    private void requireServiceEvidence(String serviceType, ToolExecutionContext context) {
-        boolean supported = context.sourceMessageIds().stream()
-                .anyMatch(eventId -> serviceMentioned(serviceType, sourceText(eventId)));
+    private void requireServiceEvidence(String serviceType, ReceptionConversation conversation,
+                                        ToolExecutionContext context) {
+        boolean supported = evidence(conversation, context).stream()
+                .anyMatch(candidate -> serviceMentioned(serviceType, candidate.text()));
         if (!supported) {
             throw new OrderToolException("SERVICE_NOT_CONFIRMED", "CONFIRM_SERVICE",
                     List.of("serviceType"),
@@ -934,10 +948,12 @@ public final class StatefulDomainToolService implements DomainToolService {
         return false;
     }
 
-    private String verifiedEnvironmentSource(String environment, ToolExecutionContext context) {
-        String source = context.sourceMessageIds().stream()
-                .filter(eventId -> explicitlySupports(ENVIRONMENT, environment, sourceText(eventId)))
+    private String verifiedEnvironmentSource(String environment, ReceptionConversation conversation,
+                                             ToolExecutionContext context) {
+        String source = evidence(conversation, context).stream()
+                .filter(candidate -> explicitlySupports(ENVIRONMENT, environment, candidate.text()))
                 .reduce((first, last) -> last)
+                .map(Evidence::eventId)
                 .orElse(null);
         if (source == null) {
             throw new OrderToolException("ENVIRONMENT_NOT_CONFIRMED", "ASK_FOR_ENVIRONMENT",
@@ -945,6 +961,47 @@ public final class StatefulDomainToolService implements DomainToolService {
                     "Preciso confirmar qual ambiente você quer incluir no pedido.");
         }
         return source;
+    }
+
+    /**
+     * Evidence normally comes from the current inbound turn. After an operator
+     * returns the conversation, the contiguous human evaluation messages
+     * recorded before that return are also authoritative; current inbound
+     * messages remain last so they always take precedence when they name the
+     * scope explicitly.
+     */
+    private List<Evidence> evidence(ReceptionConversation conversation, ToolExecutionContext context) {
+        List<Evidence> values = new ArrayList<>();
+        for (ReceptionMessage message : humanEvaluationMessages(conversation)) {
+            values.add(new Evidence(message.eventId(),
+                    message.text() == null ? "" : message.text()));
+        }
+        for (String eventId : context.sourceMessageIds()) {
+            values.add(new Evidence(eventId, transcript == null ? "" : sourceText(eventId)));
+        }
+        return values;
+    }
+
+    private List<ReceptionMessage> humanEvaluationMessages(ReceptionConversation conversation) {
+        if (transcript == null || conversation.resumeStatus() != ResumeStatus.COMPLETED
+                || conversation.resumeBoundarySequence() <= 0) {
+            return List.of();
+        }
+        List<ReceptionMessage> messages = transcript.findByConversationId(conversation.id()).stream()
+                .sorted(Comparator.comparing(ReceptionMessage::createdAt)
+                        .thenComparing(ReceptionMessage::eventId))
+                .toList();
+        int boundary = Math.min(conversation.resumeBoundarySequence(), messages.size());
+        List<ReceptionMessage> human = new ArrayList<>();
+        for (int index = boundary - 1; index >= 0; index--) {
+            ReceptionMessage message = messages.get(index);
+            if (message.senderType() != ReceptionMessageSender.HUMAN) {
+                break;
+            }
+            human.add(message);
+        }
+        Collections.reverse(human);
+        return human;
     }
 
     private static int itemNumberArg(Map<String, Object> args) {
@@ -1058,15 +1115,16 @@ public final class StatefulDomainToolService implements DomainToolService {
         return value == null ? FactConfidence.CONFIRMED : FactConfidence.valueOf(value.toString().toUpperCase(Locale.ROOT));
     }
 
-    private String sourceMessageIdFor(String type, String value, ToolExecutionContext context) {
+    private String sourceMessageIdFor(String type, String value, ReceptionConversation conversation,
+                                      ToolExecutionContext context) {
         if (transcript == null) {
             return context.sourceMessageId();
         }
-        String supported = context.sourceMessageIds().stream()
-                .filter(eventId -> explicitlySupports(type, value, sourceText(eventId)))
+        return evidence(conversation, context).stream()
+                .filter(candidate -> explicitlySupports(type, value, candidate.text()))
                 .reduce((first, last) -> last)
-                .orElse(null);
-        return supported == null ? context.sourceMessageId() : supported;
+                .map(Evidence::eventId)
+                .orElse(context.sourceMessageId());
     }
 
     private String sourceText(String eventId) {
