@@ -671,17 +671,67 @@ class OpenOrderServiceIntegrationTest {
         var previous = new OpenOrderService(policy, orders, conversations, audits, facts, nextClock).get(CONTACT);
         assertThat(previous.allAccepted()).isTrue();
 
-        var nextPolicy = new CommercialPolicyService("http://localhost:3000");
+        var changedCatalog = policy.services().stream()
+                .map(item -> new CommercialPolicyService.ServiceFixture(
+                        item.serviceType(), item.name(), item.emoji(), item.description(), item.price(),
+                        item.paymentUrl(), item.termsUrl().replace("/terms/", "/terms-v2/"),
+                        item.briefingUrl(), item.briefingText(), item.available(), item.areaRule(),
+                        item.scope(), item.deliverables(), item.process(), item.responsibilities(),
+                        item.exclusions(), item.support()))
+                .toList();
+        var nextPolicy = new CommercialPolicyService(changedCatalog);
         var nextService = new OpenOrderService(nextPolicy, orders, conversations, audits, facts, nextClock);
         assertThat(nextService.get(CONTACT).allAccepted()).isFalse();
         var result = nextService.preparePayment(CONTACT, "PIX", nextClock.instant());
 
         assertThat(result.status()).isEqualTo("ACCEPTANCE_REQUIRED");
-        assertThat(result.termsUrl()).endsWith("-2026-12-01.pdf");
+        assertThat(result.termsUrl()).contains("/terms-v2/");
         assertThat(result.order().revision()).isEqualTo(previous.revision() + 1);
         assertThat(audits.findByPresentationId("old-terms")).hasValueSatisfying(
                 audit -> assertThat(audit.status()).isEqualTo(TermsConsentStatus.ACCEPTED));
         assertThat(asaas.pixRequests).isEmpty();
+    }
+
+    @Test
+    void editorialMinutaTermsBlockPresentationAndLegacyAcceptedEvidenceBlocksCheckout() {
+        CommercialPolicyService localPolicy = new CommercialPolicyService("http://localhost:3000");
+        var localService = new OpenOrderService(localPolicy, orders, conversations, audits, facts,
+                Clock.fixed(NOW, ZoneOffset.UTC));
+        String unitId = unit("message-minuta", "sala");
+        localService.addItem(CONTACT, "DECOR_PINTURA", "Decor Pintura", "sala", "message-minuta",
+                unitId, NOW);
+
+        assertThatThrownBy(() -> localService.preparePayment(CONTACT, "PIX", NOW.plusSeconds(1)))
+                .isInstanceOf(TermsApprovalPendingException.class)
+                .hasMessageContaining("minuta");
+
+        String resource = localPolicy.termsUrl("DECOR_PINTURA");
+        TermsConsentAudit legacy = new TermsConsentAudit("legacy-minuta-terms", CONVERSATION, CONTACT,
+                "turn-minuta", unitId, "sala", "message-minuta", "DECOR_PINTURA", resource,
+                "2026-12-01", "invoke-minuta", "outbound-minuta", NOW, "accept-minuta",
+                "event-accept-minuta", "Aceito os termos", NOW.plusSeconds(2), NOW.plusSeconds(2),
+                TermsConsentStatus.ACCEPTED, 1, 2L);
+        audits.savePresentationIfAbsent(legacy);
+        ReceptionConversation conversation = conversations.findByContactId(CONTACT).orElseThrow()
+                .bindContractingUnit(unitId, "sala", "message-minuta", NOW)
+                .selectService("DECOR_PINTURA", NOW)
+                .presentTerms(NOW)
+                .activateTermsConsent("legacy-minuta-terms", NOW);
+        conversation = conversation.acceptTerms(NOW.plusSeconds(2));
+        conversations.save(conversation);
+
+        assertThat(localService.get(CONTACT).allAccepted()).isFalse();
+        assertThatThrownBy(() -> localService.preparePayment(CONTACT, "PIX", NOW.plusSeconds(3)))
+                .isInstanceOf(TermsApprovalPendingException.class);
+
+        PixCheckoutService localCheckout = new PixCheckoutService(properties, conversations,
+                new TermsAcceptanceUseCase(audits, conversations), localPolicy, unitCharges, notices,
+                asaas, Clock.fixed(NOW, ZoneOffset.UTC));
+        ReceptionConversation acceptedLegacy = conversation;
+        assertThatThrownBy(() -> localCheckout.createOrResume(acceptedLegacy, "PIX", NOW.plusSeconds(4)))
+                .isInstanceOf(TermsNotAcceptedException.class);
+        assertThat(asaas.pixRequests).isEmpty();
+        assertThat(unitCharges.findCurrentByContractingUnitId(unitId)).isEmpty();
     }
 
     @Test

@@ -297,6 +297,7 @@ public final class OpenOrderService {
         ContractingOrder repriced = refreshPrices(order, conversation, now);
         boolean priceChanged = repriced != order;
         order = reconcile(refreshTerms(repriced, conversation, now), conversation, now);
+        order.items().forEach(item -> TermsDocumentPolicy.requireDefinitive(policy.termsUrl(item.serviceType())));
 
         if (!order.allAccepted()) {
             TermsPresentation presentation = presentNextTerms(conversation, order, now);
@@ -372,7 +373,9 @@ public final class OpenOrderService {
                     || audit.acceptedAt().isBefore(item.acceptanceRequiredSince())
                     || !item.serviceType().equals(audit.serviceType())
                     || !item.matchesEnvironment(audit.environmentLabelSnapshot())
-                    || !policy.termsUrl(item.serviceType()).equals(audit.termsResource())) {
+                    || !policy.termsUrl(item.serviceType()).equals(audit.termsResource())
+                    || !TermsDocumentPolicy.isDefinitive(audit.termsResource())
+                    || !TermsDocumentPolicy.matchesRecordedVersion(audit.termsResource(), audit.termsVersion())) {
                 continue;
             }
             acceptances.add(new ContractingOrder.Acceptance(index + 1, audit.presentationId(),
@@ -386,7 +389,8 @@ public final class OpenOrderService {
     }
 
     private boolean hasCurrentTerms(ContractingOrderItem item) {
-        return policy.termsUrl(item.serviceType()).equals(item.termsResource());
+        return policy.termsUrl(item.serviceType()).equals(item.termsResource())
+                && TermsDocumentPolicy.isDefinitive(item.termsResource());
     }
 
     private ContractingOrder refreshTerms(ContractingOrder order, ReceptionConversation conversation, Instant now) {

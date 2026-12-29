@@ -37,6 +37,7 @@ public class TermsAcceptanceUseCase {
             throw new IllegalArgumentException("conversationVersion must be non-negative");
         }
         Objects.requireNonNull(now, "now");
+        audits.findByPresentationId(presentationId).ifPresent(TermsAcceptanceUseCase::requireDefinitiveEvidence);
         return audits.acceptIfPresented(presentationId, eventId, messageId, exactText, conversationVersion, now);
     }
 
@@ -44,6 +45,7 @@ public class TermsAcceptanceUseCase {
         if (presentation.status() != br.com.urbana.connect.domain.reception.model.TermsConsentStatus.PRESENTED) {
             throw new IllegalArgumentException("only a presented audit can be recorded as presentation evidence");
         }
+        requireDefinitiveEvidence(presentation);
         return audits.savePresentationIfAbsent(presentation);
     }
 
@@ -69,6 +71,7 @@ public class TermsAcceptanceUseCase {
                 || !Objects.equals(conversation.selectedService(), presented.serviceType())) {
             throw new IllegalStateException("terms presentation evidence does not match the current contracting unit");
         }
+        requireDefinitiveEvidence(presented);
         if (presented.status() == TermsConsentStatus.PRESENTED) {
             recordAcceptance(presented.presentationId(), eventId, messageId, exactText,
                     conversation.version(), now);
@@ -96,7 +99,13 @@ public class TermsAcceptanceUseCase {
                 || !Objects.equals(conversation.selectedService(), audit.serviceType())) {
             throw new IllegalStateException("durable terms acceptance evidence does not match the current contracting unit");
         }
+        requireDefinitiveEvidence(audit);
         return audit;
+    }
+
+    private static void requireDefinitiveEvidence(TermsConsentAudit audit) {
+        TermsDocumentPolicy.requireDefinitive(audit.termsResource());
+        TermsDocumentPolicy.requireRecordedVersion(audit.termsResource(), audit.termsVersion());
     }
 
     private static void require(String value, String field) {

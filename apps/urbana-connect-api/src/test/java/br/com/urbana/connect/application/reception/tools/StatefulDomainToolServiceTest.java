@@ -780,6 +780,31 @@ class StatefulDomainToolServiceTest {
     }
 
     @Test
+    void editorialMinutaTermsRejectPreparationWithHandoffGuidance() {
+        CommercialPolicyService policy = new CommercialPolicyService("http://localhost:3000");
+        MemoryConversation conversations = new MemoryConversation();
+        MemoryFacts facts = new MemoryFacts();
+        MemoryTranscript transcript = new MemoryTranscript();
+        conversations.value = ReceptionConversation.start("contact-1", NOW)
+                .bindContractingUnit("unit-1", "sala", "message-environment", NOW);
+        StatefulDomainToolService tools = new StatefulDomainToolService(policy, conversations, facts,
+                transcript);
+
+        assertThatThrownBy(() -> tools.execute(DomainToolName.PREPARE_TERMS, "contact-1",
+                Map.of("serviceType", "DECOR_PINTURA"), context("message-terms")))
+                .isInstanceOf(DomainToolInvocationUseCase.DomainRejectionException.class)
+                .satisfies(error -> {
+                    var rejection = (DomainToolInvocationUseCase.DomainRejectionException) error;
+                    assertThat(rejection.code()).isEqualTo("TERMS_PENDING_APPROVAL");
+                    assertThat(rejection.nextAction()).isEqualTo("WAIT_OR_HANDOFF");
+                    assertThat(rejection.customerMessage())
+                            .contains("revisão", "contrato definitivo");
+                });
+        assertThat(conversations.value.termsStatus()).isEqualTo(TermsStatus.NOT_PRESENTED);
+        assertThat(conversations.value.paymentStatus()).isEqualTo(PaymentStatus.NOT_STARTED);
+    }
+
+    @Test
     void prepareTermsKeepsTheCommercialResultAndRecordsOneOpaqueIcpSkipObservation() {
         CommercialPolicyService policy = spy(new CommercialPolicyService());
         doReturn(List.of("PRONOUN_PREFERENCE", "FIRST_TIME_HIRING", "OCCUPATION"))

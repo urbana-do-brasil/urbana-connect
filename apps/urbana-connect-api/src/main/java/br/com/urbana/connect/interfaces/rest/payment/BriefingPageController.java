@@ -2,6 +2,7 @@ package br.com.urbana.connect.interfaces.rest.payment;
 
 import br.com.urbana.connect.application.briefing.BriefingAccessService;
 import br.com.urbana.connect.application.briefing.BriefingProperties;
+import br.com.urbana.connect.domain.briefing.model.PhotoPublication;
 import br.com.urbana.connect.interfaces.rest.briefing.BriefingCookies;
 import br.com.urbana.connect.interfaces.rest.briefing.ConditionalOnCustomerBriefingEnabled;
 import org.springframework.core.io.ClassPathResource;
@@ -38,7 +39,8 @@ public class BriefingPageController {
     public BriefingPageController(BriefingAccessService access, BriefingProperties properties) {
         this.access = access;
         this.properties = properties;
-        this.appHtml = read("static/briefing-assets/app.html");
+        this.appHtml = read("static/briefing-assets/app.html")
+                .replace("{{PUBLICATION_VERSION}}", PhotoPublication.VERSION);
         this.verifyHtml = read("static/briefing-assets/verify.html");
     }
 

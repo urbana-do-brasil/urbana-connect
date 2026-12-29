@@ -47,7 +47,8 @@ public final class MongoBriefingDraftGateway implements BriefingDraftGateway {
     @Override
     public Optional<BriefingDraft> decidePublication(String id, long expectedVersion, PhotoPublication choice) {
         Query query = Query.query(Criteria.where("_id").is(id).and("version").is(expectedVersion));
-        Update update = new Update().set("photoPublication", choice).inc("version", 1);
+        Update update = new Update().set("photoPublication", choice)
+                .set("updatedAt", choice.decidedAt()).inc("version", 1);
         return Optional.ofNullable(template.findAndModify(query, update,
                 FindAndModifyOptions.options().returnNew(true), BriefingDraftDocument.class))
                 .map(this::toDomain);

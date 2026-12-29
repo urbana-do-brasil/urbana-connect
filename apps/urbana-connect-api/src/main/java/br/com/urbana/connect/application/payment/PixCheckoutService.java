@@ -5,6 +5,7 @@ import br.com.urbana.connect.application.security.ExclusiveOperation;
 import br.com.urbana.connect.domain.payment.port.out.JointChargeGateway;
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
 import br.com.urbana.connect.application.reception.TermsAcceptanceUseCase;
+import br.com.urbana.connect.application.reception.TermsDocumentPolicy;
 import br.com.urbana.connect.domain.payment.model.AsaasHostedCheckout;
 import br.com.urbana.connect.domain.payment.model.AsaasPixCharge;
 import br.com.urbana.connect.domain.payment.model.HostedCardCheckoutRequest;
@@ -374,7 +375,9 @@ public class PixCheckoutService {
         String currentResource = policy.termsUrl(conversation.selectedService());
         if (!conversation.selectedService().equals(evidence.serviceType())
                 || !conversation.contractingUnitId().equals(evidence.contractingUnitId())
-                || !currentResource.equals(evidence.termsResource())) {
+                || !currentResource.equals(evidence.termsResource())
+                || !TermsDocumentPolicy.isDefinitive(evidence.termsResource())
+                || !TermsDocumentPolicy.matchesRecordedVersion(evidence.termsResource(), evidence.termsVersion())) {
             throw new TermsNotAcceptedException("terms presentation is not current for this contracting unit");
         }
         return new CurrentTerms(evidence.presentationId(), evidence.termsResource());

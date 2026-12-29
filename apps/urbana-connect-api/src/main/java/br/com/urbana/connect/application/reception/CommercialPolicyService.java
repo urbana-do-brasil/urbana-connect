@@ -123,6 +123,7 @@ public final class CommercialPolicyService {
             throw new IllegalStateException("service must be selected before terms");
         }
         service(conversation.selectedService());
+        TermsDocumentPolicy.requireDefinitive(termsUrl(conversation.selectedService()));
         if (conversation.termsStatus() == br.com.urbana.connect.domain.reception.model.TermsStatus.ACCEPTED
                 && conversation.activeTermsConsentId() == null) {
             return conversation.reopenTermsForAudit(Objects.requireNonNull(now, "now"));
@@ -136,6 +137,9 @@ public final class CommercialPolicyService {
 
     public ReceptionConversation acceptTerms(ReceptionConversation conversation, Instant now) {
         requireConversation(conversation);
+        if (conversation.selectedService() != null) {
+            TermsDocumentPolicy.requireDefinitive(termsUrl(conversation.selectedService()));
+        }
         if (conversation.termsStatus() == br.com.urbana.connect.domain.reception.model.TermsStatus.ACCEPTED) {
             return conversation;
         }
@@ -662,7 +666,7 @@ public final class CommercialPolicyService {
             if (!localTermsBaseUrl.isBlank()) {
                 String slug = item.type().name().toLowerCase(Locale.ROOT).replace('_', '-');
                 termsUrl = localTermsBaseUrl.replaceFirst("/+$", "") + "/termos/" + slug
-                        + "-" + TermsPresentationResources.LOCAL_VERSION + ".pdf";
+                        + "-" + TermsDocumentPolicy.EDITORIAL_MINUTA_VERSION + ".pdf";
             }
             return new ServiceFixture(
                     item.type().name(),

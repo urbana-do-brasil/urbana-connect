@@ -7,6 +7,7 @@ import br.com.urbana.connect.application.reception.OpenOrderService;
 import br.com.urbana.connect.application.reception.PrivateLinkDelivery;
 import br.com.urbana.connect.application.reception.OrderToolException;
 import br.com.urbana.connect.application.reception.TermsAcceptanceUseCase;
+import br.com.urbana.connect.application.reception.TermsApprovalPendingException;
 import br.com.urbana.connect.application.payment.FiscalFormService;
 import br.com.urbana.connect.application.minorsconsent.MinorConsentService;
 import br.com.urbana.connect.application.payment.FiscalDataService;
@@ -261,6 +262,9 @@ public final class StatefulDomainToolService implements DomainToolService {
             RuntimeException rejection) {
         return switch (toolName) {
             case PREPARE_PAYMENT -> {
+                if (rejection instanceof TermsApprovalPendingException) {
+                    yield termsPendingApprovalRejection();
+                }
                 if (rejection instanceof FiscalDataRequiredException) {
                     yield fiscalDataRequiredRejection();
                 }
@@ -284,6 +288,9 @@ public final class StatefulDomainToolService implements DomainToolService {
                     "MINOR_CONSENT_REQUIRED", "ASK_FOR_MINOR_CONSENT", List.of(),
                     "Preciso enviar o termo de consentimento do responsável legal antes de continuar.");
             case PREPARE_TERMS -> {
+                if (rejection instanceof TermsApprovalPendingException) {
+                    yield termsPendingApprovalRejection();
+                }
                 if (rejection.getMessage() != null && rejection.getMessage().contains("environment")) {
                     yield new DomainToolInvocationUseCase.DomainRejectionException(
                             "ENVIRONMENT_NOT_CONFIRMED", "ASK_FOR_ENVIRONMENT", List.of("environment"),
@@ -335,6 +342,9 @@ public final class StatefulDomainToolService implements DomainToolService {
 
     private static DomainToolInvocationUseCase.DomainRejectionException orderPaymentRejection(
             RuntimeException rejection) {
+        if (rejection instanceof TermsApprovalPendingException) {
+            return termsPendingApprovalRejection();
+        }
         if (rejection instanceof JointChargeCancellationRequiresReviewException) {
             return new DomainToolInvocationUseCase.DomainRejectionException(
                     "CHARGE_CANCELLATION_REQUIRES_REVIEW", "WAIT_OR_HANDOFF", List.of(),
@@ -372,6 +382,13 @@ public final class StatefulDomainToolService implements DomainToolService {
         return new DomainToolInvocationUseCase.DomainRejectionException(
                 "TERMS_NOT_ACCEPTED", "ASK_FOR_CLEAR_ACCEPTANCE", List.of(),
                 "Antes do pagamento, preciso do seu aceite claro dos termos.");
+    }
+
+    private static DomainToolInvocationUseCase.DomainRejectionException termsPendingApprovalRejection() {
+        return new DomainToolInvocationUseCase.DomainRejectionException(
+                "TERMS_PENDING_APPROVAL", "WAIT_OR_HANDOFF", List.of(),
+                "Os termos deste serviço ainda estão em revisão e não podem ser aceitos como contrato definitivo. "
+                        + "A arquiteta pode orientar a contratação.");
     }
 
     private static DomainToolInvocationUseCase.DomainRejectionException serviceSelectionRejection() {

@@ -39,6 +39,27 @@ class CommercialPolicyServiceTest {
     }
 
     @Test
+    void editorialMinutaCannotBePresentedOrAcceptedAsDefinitiveTermsForAnyService() {
+        CommercialPolicyService policy = new CommercialPolicyService("http://localhost:3000/");
+
+        for (String service : List.of("DECOR_INTERIORES", "DECOR_PINTURA", "DECOR_FACHADA", "DECOR_REFORMA")) {
+            String url = policy.termsUrl(service);
+            assertThat(TermsDocumentPolicy.isEditorialMinuta(url)).isTrue();
+            assertThat(TermsDocumentPolicy.isDefinitive(url)).isFalse();
+            ReceptionConversation selected = policy.selectService(
+                    ReceptionConversation.start("contact-1", NOW), service, NOW);
+            assertThatThrownBy(() -> policy.presentTerms(selected, List.of(), NOW))
+                    .isInstanceOf(TermsApprovalPendingException.class)
+                    .hasMessageContaining("minuta");
+            ReceptionConversation legacyPresented = selected.presentTerms(NOW);
+            assertThatThrownBy(() -> policy.acceptTerms(legacyPresented, "aceito os termos", NOW))
+                    .isInstanceOf(TermsApprovalPendingException.class);
+        }
+        assertThat(TermsDocumentPolicy.isDefinitive(new CommercialPolicyService().termsUrl("DECOR_PINTURA")))
+                .isTrue();
+    }
+
+    @Test
     void rejectsPreparedPaymentOutputWithoutQuantityAndProofCopyButAllowsTheRequiredGuidance() {
         CommercialPolicyService policy = new CommercialPolicyService();
         ReceptionConversation prepared = new ReceptionConversation("conversation-1", "contact-1",

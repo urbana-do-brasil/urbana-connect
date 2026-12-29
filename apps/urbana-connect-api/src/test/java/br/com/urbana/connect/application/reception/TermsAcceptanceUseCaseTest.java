@@ -200,6 +200,53 @@ class TermsAcceptanceUseCaseTest {
     }
 
     @Test
+    void rejectsEditorialMinutaPresentationAcceptanceAndLegacyEvidence() {
+        String resource = "http://localhost:3000/termos/decor-interiores-2026-12-01.pdf";
+        TermsConsentAudit minuta = new TermsConsentAudit("presentation-minuta", "conversation-1",
+                "contact-1", "turn-1", "unit-1", "sala", "message-environment", "DECOR_INTERIORES",
+                resource, "2026-12-01", "invoke-1", "outbound-1", NOW, null, null, null, null,
+                NOW, TermsConsentStatus.PRESENTED, 3, null);
+        MemoryGateway gateway = new MemoryGateway();
+        TermsAcceptanceUseCase useCase = new TermsAcceptanceUseCase(gateway);
+
+        assertThatThrownBy(() -> useCase.recordPresentation(minuta))
+                .isInstanceOf(TermsApprovalPendingException.class)
+                .hasMessageContaining("minuta");
+
+        // Legacy data recorded before this guard must not be accepted or used for payment.
+        gateway.savePresentationIfAbsent(minuta);
+        assertThatThrownBy(() -> useCase.recordAcceptance("presentation-minuta", "event",
+                "message", "Aceito", 4, NOW.plusSeconds(1)))
+                .isInstanceOf(TermsApprovalPendingException.class);
+        assertThat(gateway.findByPresentationId("presentation-minuta").orElseThrow().status())
+                .isEqualTo(TermsConsentStatus.PRESENTED);
+
+        ReceptionConversation conversation = ReceptionConversation.start("conversation-1", "contact-1", NOW)
+                .bindContractingUnit("unit-1", "sala", "message-environment", NOW)
+                .selectService("DECOR_INTERIORES", NOW)
+                .presentTerms(NOW)
+                .activateTermsConsent("presentation-minuta", NOW);
+        assertThatThrownBy(() -> useCase.recordAcceptance(conversation, "event", "message",
+                "Aceito", NOW.plusSeconds(1), new CommercialPolicyService()))
+                .isInstanceOf(TermsApprovalPendingException.class);
+
+        gateway.acceptIfPresented("presentation-minuta", "event", "message", "Aceito", 4,
+                NOW.plusSeconds(1));
+        ReceptionConversation accepted = new ReceptionConversation(conversation.id(),
+                conversation.contactId(), conversation.mode(), conversation.commercialStage(),
+                conversation.selectedService(), TermsStatus.ACCEPTED, conversation.paymentStatus(),
+                null, conversation.createdAt(), conversation.updatedAt(), conversation.version(),
+                conversation.resumeStatus(), conversation.resumeId(), conversation.resumeIdempotencyKey(),
+                conversation.resumeChecksum(), conversation.resumeBoundarySequence(),
+                conversation.resumeDecisionAction(), conversation.resumeDecisionMessage(),
+                conversation.resumeFailureCode(), conversation.contractingUnitId(),
+                conversation.environmentLabel(), conversation.environmentSourceMessageId(),
+                conversation.activeTermsConsentId());
+        assertThatThrownBy(() -> useCase.requireAcceptedEvidence(accepted))
+                .isInstanceOf(TermsApprovalPendingException.class);
+    }
+
+    @Test
     void rejectsAcceptedEvidenceWhenTheConversationHasNoActivePresentationId() {
         TermsAcceptanceUseCase useCase = new TermsAcceptanceUseCase(new MemoryGateway());
         ReceptionConversation conversation = ReceptionConversation.start("conversation-1", "contact-1", NOW);
