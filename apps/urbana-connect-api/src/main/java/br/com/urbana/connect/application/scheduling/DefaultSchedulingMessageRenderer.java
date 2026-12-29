@@ -15,7 +15,8 @@ public final class DefaultSchedulingMessageRenderer implements SchedulingMessage
                 ? message.serviceName()
                 : message.serviceName() + " (" + message.environmentName() + ")";
         return "Olá! Seu material de " + unit
-                + " foi aprovado. Reserve o bate-papo com a arquiteta pelo link: "
-                + message.bookingUrl();
+                + " foi aprovado. Escolha o horário do bate-papo com a arquiteta pelo link: "
+                + message.bookingUrl()
+                + ". O link não confirma reserva até você escolher um horário no Google Agenda.";
     }
 }

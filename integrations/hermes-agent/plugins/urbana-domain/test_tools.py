@@ -334,6 +334,28 @@ class PluginToolsTest(unittest.TestCase):
         self.assertIn("não garante projeto executivo de marcenaria", reform)
         self.assertIn("projeto executivo é o desenho técnico detalhado", reform)
 
+    def test_deadline_profile_separates_wait_review_production_and_availability_cases(self):
+        soul = (Path(__file__).resolve().parents[2] / "profile" / "SOUL.md").read_text()
+        collapsed = " ".join(soul.lower().split())
+        self.assertIn("na primeira resposta sobre prazo", collapsed)
+        self.assertIn("quando a pessoa verá os horários", collapsed)
+        self.assertIn("somente depois do pagamento e da aprovação da ficha", collapsed)
+        self.assertIn("ainda não possui reserva", collapsed)
+        self.assertIn("(1) **espera pela primeira reunião**", collapsed)
+        self.assertIn("(2) **revisão dos materiais**", collapsed)
+        self.assertIn("(3) **produção**", collapsed)
+        self.assertIn("só começa depois da confirmação do pagamento integral", collapsed)
+        self.assertIn("validação da ficha e dos materiais", collapsed)
+        self.assertIn("realização da reunião online", collapsed)
+        self.assertIn("pausam esse prazo", collapsed)
+        self.assertIn("disponibilidade confiável retornada pela ferramenta ou pela agenda", collapsed)
+        self.assertIn("fuso horário", collapsed)
+        self.assertIn("não é reserva garantida", collapsed)
+        self.assertIn("sem esse dado, diga que ainda não há previsão ou data confirmada", collapsed)
+        self.assertIn("não há vagas", collapsed)
+        self.assertIn("atendimento humano", collapsed)
+        self.assertIn("sem pagar novamente", collapsed)
+
     def test_prompt_instructions_cover_undefined_scope_and_disputed_terms(self):
         text = (Path(__file__).resolve().parents[2] / "profile" / "SOUL.md").read_text()
         normalized = " ".join(text.lower().split())
