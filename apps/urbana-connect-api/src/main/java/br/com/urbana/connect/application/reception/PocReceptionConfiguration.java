@@ -273,6 +273,7 @@ public class PocReceptionConfiguration {
             ObjectProvider<NoticePreferenceService> noticePreferences,
              ObjectProvider<BriefingLinkDeliveryService> briefingLinks,
              ObjectProvider<SchedulingHandoffService> schedulingHandoffs,
+             ContractingOrderGateway contractingOrders,
              PrivateLinkDelivery privateLinks,
              ObjectProvider<br.com.urbana.connect.domain.reception.port.out.HandoffConfirmationGateway> handoffConfirmations,
             @Value("${hermes.poc.delay-threshold:5s}") String delayThreshold) {
@@ -285,6 +286,7 @@ public class PocReceptionConfiguration {
         noticePreferences.ifAvailable(orchestrator::setNoticePreferenceService);
         briefingLinks.ifAvailable(orchestrator::setBriefingLinkDeliveryService);
         schedulingHandoffs.ifAvailable(orchestrator::setSchedulingHandoffLookup);
+        orchestrator.setContractingOrderGateway(contractingOrders);
         orchestrator.setPrivateLinkDelivery(privateLinks);
         handoffConfirmations.ifAvailable(orchestrator::setHandoffConfirmationGateway);
         return orchestrator;

@@ -23,10 +23,10 @@ import br.com.urbana.connect.domain.reception.model.TermsConsentAudit;
 import br.com.urbana.connect.domain.reception.model.TermsConsentStatus;
 import br.com.urbana.connect.domain.reception.model.CommercialStage;
 import br.com.urbana.connect.domain.reception.model.ContractingOrder;
-import br.com.urbana.connect.domain.reception.port.out.ContractingOrderGateway;
 import br.com.urbana.connect.application.operator.WindowGuardedResumeGateway;
 import br.com.urbana.connect.domain.reception.port.out.AgentSessionLinkGateway;
 import br.com.urbana.connect.domain.reception.port.out.ActiveTurnLeaseGateway;
+import br.com.urbana.connect.domain.reception.port.out.ContractingOrderGateway;
 import br.com.urbana.connect.domain.reception.model.AgentSessionLink;
 import br.com.urbana.connect.domain.reception.port.out.CustomerFactGateway;
 import br.com.urbana.connect.domain.reception.port.out.DomainToolInvocationGateway;
@@ -82,6 +82,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 class ReceptionOrchestratorTest {
@@ -1964,6 +1966,243 @@ class ReceptionOrchestratorTest {
     }
 
     @Test
+    void prePurchaseScheduleQuestionsReachHermesAndPreserveThe106Explanation() {
+        MemoryConversation conversations = new MemoryConversation();
+        conversations.value = ReceptionConversation.start("conversation-1", "poc:ana", NOW)
+                .selectService("DECOR_INTERIORES", NOW);
+        MemoryTranscript transcript = new MemoryTranscript();
+        String explanation = "A escolha do horário fica para depois do pagamento e da aprovação da ficha; "
+                + "você ainda não possui reserva.";
+        CapturingSessions sessions = new CapturingSessions(
+                "{\"message\":\"" + explanation + "\",\"nextAction\":\"AWAIT_CUSTOMER\"}");
+        ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
+                new HermesSessionService(sessions, new MemoryLinks()), conversations, new MemoryFacts(),
+                transcript, new MemoryTurns(), new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                Clock.fixed(NOW, ZoneOffset.UTC));
+        orchestrator.setSchedulingHandoffLookup((contactId, conversationId) -> List.of());
+
+        ReceptionOrchestrator.TurnReceipt hours = orchestrator.process(new InboundConversationEvent(
+                "pre-purchase-hours", "poc:ana", ReceptionMessageType.TEXT,
+                "Qual o horário de atendimento?", NOW.plusSeconds(5)));
+        ReceptionOrchestrator.TurnReceipt timing = orchestrator.process(new InboundConversationEvent(
+                "pre-purchase-timing", "poc:ana", ReceptionMessageType.TEXT,
+                "Quando posso agendar?", NOW.plusSeconds(10)));
+
+        assertThat(hours.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.COMPLETED);
+        assertThat(hours.output().message())
+                .contains(explanation)
+                .doesNotContain("Ainda não há link da agenda confirmado");
+        assertThat(timing.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.COMPLETED);
+        assertThat(timing.output().message())
+                .contains(explanation)
+                .doesNotContain("Ainda não há link da agenda confirmado");
+        assertThat(sessions.chatCalls).isEqualTo(2);
+        assertThat(sessions.lastInput).isEqualTo("Quando posso agendar?");
+        assertThat(transcript.messages).filteredOn(message ->
+                message.direction() == ReceptionMessageDirection.OUTBOUND)
+                .allSatisfy(message -> assertThat(message.text())
+                        .doesNotContain("https://", "Link da agenda", "já foi encaminhado"));
+    }
+
+    @Test
+    void purchaseOrHumanTransferIntentMixedWithAgendaIsNotDiscarded() {
+        List<String> messages = List.of(
+                "Quero comprar o Decor e receber o link da agenda?",
+                "Quero falar com a arquiteta e saber o link da agenda.");
+        String answer = "Perfeito, posso seguir com o seu pedido ou chamar a arquiteta.";
+        for (String message : messages) {
+            MemoryConversation conversations = new MemoryConversation();
+            conversations.value = ReceptionConversation.start("conversation-1", "poc:ana", NOW)
+                    .selectService("DECOR_INTERIORES", NOW);
+            MemoryTranscript transcript = new MemoryTranscript();
+            CapturingSessions sessions = new CapturingSessions(
+                    "{\"message\":\"" + answer + "\",\"nextAction\":\"AWAIT_CUSTOMER\"}");
+            ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
+                    new HermesSessionService(sessions, new MemoryLinks()), conversations, new MemoryFacts(),
+                    transcript, new MemoryTurns(), new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                    Clock.fixed(NOW, ZoneOffset.UTC));
+            String booking = "https://calendar.app.google/fixture-booking";
+            orchestrator.setSchedulingHandoffLookup((contactId, conversationId) -> List.of(
+                    handoffView("unit-1", "Sala", "HANDOFF_READY", booking, null, 1,
+                            NOW.minusSeconds(60), NOW.minusSeconds(30))));
+
+            ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(new InboundConversationEvent(
+                    "mixed-intent-" + Math.abs(message.hashCode()), "poc:ana",
+                    ReceptionMessageType.TEXT, message, NOW.plusSeconds(5)));
+
+            assertThat(receipt.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.COMPLETED);
+            assertThat(receipt.output().message()).contains(answer)
+                    .doesNotContain(booking, "já foi encaminhado", "Ainda não há link da agenda confirmado");
+            assertThat(sessions.chatCalls).isOne();
+            assertThat(sessions.lastInput).isEqualTo(message);
+            assertThat(transcript.messages).filteredOn(outbound ->
+                    outbound.direction() == ReceptionMessageDirection.OUTBOUND)
+                    .allSatisfy(outbound -> assertThat(outbound.text()).doesNotContain(booking, "https://"));
+        }
+    }
+
+    @Test
+    void pendingUnitQueryNeverExposesAnotherUnitOrPreviousPurchaseLinkInReplyOrSimulator() {
+        MemoryConversation conversations = new MemoryConversation();
+        conversations.value = ReceptionConversation.start("conversation-1", "poc:ana", NOW)
+                .bindContractingUnit("unit-a", "Sala", "message-environment", NOW)
+                .selectService("DECOR_INTERIORES", NOW);
+        MemoryTranscript transcript = new MemoryTranscript();
+        CapturingSessions sessions = new CapturingSessions("unused");
+        PrivateLinkDelivery privateLinks = mock(PrivateLinkDelivery.class);
+        ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
+                new HermesSessionService(sessions, new MemoryLinks()), conversations, new MemoryFacts(),
+                transcript, new MemoryTurns(), new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                Clock.fixed(NOW, ZoneOffset.UTC));
+        String previous = "https://calendar.app.google/fixture-old-purchase";
+        String sala = "https://calendar.app.google/fixture-booking-sala";
+        String quarto = "https://calendar.app.google/fixture-booking-quarto";
+        orchestrator.setSchedulingHandoffLookup((contactId, conversationId) -> List.of(
+                handoffView("unit-old", "Varanda", "HANDOFF_READY", previous, null, 1,
+                        NOW.minusSeconds(180), NOW.minusSeconds(150)),
+                handoffView("unit-a", "Sala", "HANDOFF_READY", sala, null, 1,
+                        NOW.minusSeconds(120), NOW.minusSeconds(90)),
+                handoffView("unit-b", "Quarto", "QUEUED", quarto, "RECIPIENT_UNAVAILABLE", 1,
+                        NOW.minusSeconds(60), null)));
+        ContractingOrderGateway orders = mock(ContractingOrderGateway.class);
+        when(orders.findByConversationId("conversation-1")).thenReturn(Optional.of(
+                currentOrder("unit-a", "Sala", "unit-b", "Quarto")));
+        orchestrator.setContractingOrderGateway(orders);
+        orchestrator.setPrivateLinkDelivery(privateLinks);
+
+        ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(new InboundConversationEvent(
+                "unit-specific-pending", "poc:ana", ReceptionMessageType.TEXT,
+                "Qual o link da agenda do Quarto?", NOW.plusSeconds(5)));
+
+        assertThat(receipt.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.COMPLETED);
+        assertThat(receipt.output().message())
+                .contains("Decor Interiores (Quarto)", "ainda não foi enviado", "número", "arquiteta")
+                .doesNotContain(sala, quarto, previous, "Decor Interiores (Sala)",
+                        "Decor Interiores (Varanda)", "já foi encaminhado");
+        assertThat(sessions.chatCalls).isZero();
+        verifyNoInteractions(privateLinks);
+        assertThat(transcript.messages).filteredOn(outbound ->
+                outbound.direction() == ReceptionMessageDirection.OUTBOUND)
+                .singleElement().satisfies(outbound -> assertThat(outbound.text())
+                        .contains("link da agenda de Decor Interiores (Quarto)")
+                        .doesNotContain(sala, quarto, previous, "https://", "Decor Interiores (Sala)"));
+    }
+
+    @Test
+    void genericQueryAndSimulatorUseOnlyTheCurrentPurchaseConfirmedLinks() {
+        MemoryConversation conversations = new MemoryConversation();
+        conversations.value = ReceptionConversation.start("conversation-1", "poc:ana", NOW)
+                .bindContractingUnit("unit-a", "Sala", "message-environment", NOW)
+                .selectService("DECOR_INTERIORES", NOW);
+        MemoryTranscript transcript = new MemoryTranscript();
+        CapturingSessions sessions = new CapturingSessions("unused");
+        PrivateLinkDelivery privateLinks = mock(PrivateLinkDelivery.class);
+        ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
+                new HermesSessionService(sessions, new MemoryLinks()), conversations, new MemoryFacts(),
+                transcript, new MemoryTurns(), new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                Clock.fixed(NOW, ZoneOffset.UTC));
+        String previous = "https://calendar.app.google/fixture-old-purchase";
+        String sala = "https://calendar.app.google/fixture-booking-sala";
+        String quarto = "https://calendar.app.google/fixture-booking-quarto";
+        orchestrator.setSchedulingHandoffLookup((contactId, conversationId) -> List.of(
+                handoffView("unit-old", "Varanda", "HANDOFF_READY", previous, null, 1,
+                        NOW.minusSeconds(180), NOW.minusSeconds(150)),
+                handoffView("unit-a", "Sala", "HANDOFF_READY", sala, null, 1,
+                        NOW.minusSeconds(120), NOW.minusSeconds(90)),
+                handoffView("unit-b", "Quarto", "QUEUED", quarto, "RECIPIENT_UNAVAILABLE", 1,
+                        NOW.minusSeconds(60), null)));
+        ContractingOrderGateway orders = mock(ContractingOrderGateway.class);
+        when(orders.findByConversationId("conversation-1")).thenReturn(Optional.of(
+                currentOrder("unit-a", "Sala", "unit-b", "Quarto")));
+        orchestrator.setContractingOrderGateway(orders);
+        orchestrator.setPrivateLinkDelivery(privateLinks);
+
+        ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(new InboundConversationEvent(
+                "generic-current-purchase", "poc:ana", ReceptionMessageType.TEXT,
+                "Pode reenviar o link da agenda?", NOW.plusSeconds(5)));
+
+        assertThat(receipt.output().message())
+                .contains("Decor Interiores (Sala)", sala, "já foi encaminhado")
+                .contains("Decor Interiores (Quarto)", "ainda não foi enviado")
+                .doesNotContain(previous, quarto, "Decor Interiores (Varanda)");
+        verify(privateLinks).showSchedulingInSimulator(
+                conversations.value, "Decor Interiores (Sala)", sala);
+        verifyNoMoreInteractions(privateLinks);
+        assertThat(transcript.messages).filteredOn(outbound ->
+                outbound.direction() == ReceptionMessageDirection.OUTBOUND)
+                .singleElement().satisfies(outbound -> assertThat(outbound.text())
+                        .doesNotContain(sala, quarto, previous, "https://"));
+    }
+
+    @Test
+    void latestHandoffRevisionFiltersBothChannelAndSimulatorLinks() {
+        List<SchedulingHandoffService.SchedulingHandoffView> pendingLatest = List.of(
+                handoffView("unit-1", "Sala", "HANDOFF_READY",
+                        "https://calendar.app.google/fixture-old", null, 1, NOW, NOW),
+                handoffView("unit-1", "Sala", "QUEUED",
+                        "https://calendar.app.google/fixture-new", "RECIPIENT_UNAVAILABLE", 2, NOW, null));
+        PendingSchedulingScenario pending = schedulingScenario(pendingLatest);
+        ReceptionOrchestrator.TurnReceipt pendingReceipt = pending.orchestrator().process(
+                new InboundConversationEvent("latest-pending", "poc:ana", ReceptionMessageType.TEXT,
+                        "Pode reenviar o link da agenda?", NOW.plusSeconds(5)));
+        assertThat(pendingReceipt.output().message())
+                .contains("Decor Interiores (Sala)", "ainda não foi enviado")
+                .doesNotContain("fixture-old", "fixture-new", "já foi encaminhado");
+        verifyNoInteractions(pending.privateLinks());
+
+        String oldLink = "https://calendar.app.google/fixture-old";
+        String newLink = "https://calendar.app.google/fixture-new";
+        List<SchedulingHandoffService.SchedulingHandoffView> readyLatest = List.of(
+                handoffView("unit-1", "Sala", "HANDOFF_READY", oldLink, null, 1, NOW, NOW),
+                handoffView("unit-1", "Sala", "HANDOFF_READY", newLink, null, 2, NOW, NOW));
+        PendingSchedulingScenario ready = schedulingScenario(readyLatest);
+        ReceptionOrchestrator.TurnReceipt readyReceipt = ready.orchestrator().process(
+                new InboundConversationEvent("latest-ready", "poc:ana", ReceptionMessageType.TEXT,
+                        "Pode reenviar o link da agenda?", NOW.plusSeconds(5)));
+        assertThat(readyReceipt.output().message())
+                .contains("Decor Interiores (Sala)", newLink, "já foi encaminhado")
+                .doesNotContain(oldLink);
+        verify(ready.privateLinks()).showSchedulingInSimulator(
+                ready.conversation(), "Decor Interiores (Sala)", newLink);
+        verifyNoMoreInteractions(ready.privateLinks());
+    }
+
+    @Test
+    void humanModeKeepsAgendaQuerySilentAndStillAnswersThe118StatusQuery() {
+        MemoryConversation conversations = new MemoryConversation();
+        conversations.value = ReceptionConversation.start("conversation-1", "poc:ana", NOW)
+                .requestHumanHandoff("cliente pediu uma pessoa", NOW);
+        MemoryTranscript transcript = new MemoryTranscript();
+        CapturingSessions sessions = new CapturingSessions("unused");
+        ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
+                new HermesSessionService(sessions, new MemoryLinks()), conversations, new MemoryFacts(),
+                transcript, new MemoryTurns(), new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                Clock.fixed(NOW, ZoneOffset.UTC));
+        String booking = "https://calendar.app.google/fixture-booking";
+        orchestrator.setSchedulingHandoffLookup((contactId, conversationId) -> List.of(
+                handoffView("unit-1", "Sala", "HANDOFF_READY", booking, null, 1,
+                        NOW.minusSeconds(60), NOW.minusSeconds(30))));
+
+        ReceptionOrchestrator.TurnReceipt agenda = orchestrator.process(new InboundConversationEvent(
+                "human-agenda-query", "poc:ana", ReceptionMessageType.TEXT,
+                "Pode reenviar o link da agenda?", NOW.plusSeconds(5)));
+        ReceptionOrchestrator.TurnReceipt status = orchestrator.process(new InboundConversationEvent(
+                "human-status-query", "poc:ana", ReceptionMessageType.TEXT,
+                "Qual o status do atendimento?", NOW.plusSeconds(10)));
+
+        assertThat(agenda.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.BLOCKED_BY_HUMAN);
+        assertThat(agenda.output()).isNull();
+        assertThat(status.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.COMPLETED);
+        assertThat(status.output().message())
+                .contains("continua com a equipe neste WhatsApp", "Ainda não há previsão de resposta",
+                        "Não precisa repetir seu pedido")
+                .doesNotContain(booking, "link da agenda", "já foi encaminhado");
+        assertThat(sessions.chatCalls).isZero();
+        assertThat(transcript.messages).allSatisfy(message ->
+                assertThat(message.text()).doesNotContain(booking, "https://", "já foi encaminhado"));
+    }
+
+    @Test
     void validatesBatchPresenceAndContactOwnershipBeforePersistingAnything() {
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(new FakeSessions("unused"), new MemoryLinks()), new MemoryConversation(),
@@ -1978,6 +2217,48 @@ class ReceptionOrchestratorTest {
         List<InboundConversationEvent> differentContacts = List.of(first, second);
         assertThatThrownBy(() -> orchestrator.processBatch(differentContacts))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("multiple contacts");
+    }
+
+    private static SchedulingHandoffService.SchedulingHandoffView handoffView(
+            String unit, String environment, String status, String bookingUrl, String blockedReason,
+            long revision, Instant queuedAt, Instant sentAt) {
+        boolean ready = "HANDOFF_READY".equals(status);
+        return new SchedulingHandoffService.SchedulingHandoffView(
+                "handoff-" + unit + "-r" + revision, "briefing-" + unit, revision,
+                "charge-" + unit, unit, "DECOR_INTERIORES", "Decor Interiores", environment,
+                bookingUrl, status, queuedAt, sentAt, ready ? sentAt : null, blockedReason,
+                sentAt, 1, ready);
+    }
+
+    private static ContractingOrder currentOrder(String firstUnit, String firstEnvironment,
+                                                 String secondUnit, String secondEnvironment) {
+        return ContractingOrder.open("order-current", "conversation-1", "poc:ana", NOW)
+                .addItem("item-1", "DECOR_INTERIORES", "Decor Interiores", firstEnvironment,
+                        "source-1", firstUnit, new java.math.BigDecimal("400.00"), NOW)
+                .addItem("item-2", "DECOR_INTERIORES", "Decor Interiores", secondEnvironment,
+                        "source-2", secondUnit, new java.math.BigDecimal("400.00"), NOW.plusSeconds(1));
+    }
+
+    private static PendingSchedulingScenario schedulingScenario(
+            List<SchedulingHandoffService.SchedulingHandoffView> handoffs) {
+        MemoryConversation conversations = new MemoryConversation();
+        conversations.value = ReceptionConversation.start("conversation-1", "poc:ana", NOW)
+                .bindContractingUnit("unit-1", "Sala", "message-environment", NOW)
+                .selectService("DECOR_INTERIORES", NOW);
+        MemoryTranscript transcript = new MemoryTranscript();
+        PrivateLinkDelivery privateLinks = mock(PrivateLinkDelivery.class);
+        ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
+                new HermesSessionService(new CapturingSessions("unused"), new MemoryLinks()), conversations,
+                new MemoryFacts(), transcript, new MemoryTurns(), new CommercialPolicyService(),
+                new ReceptionTurnCoordinator(), Clock.fixed(NOW, ZoneOffset.UTC));
+        orchestrator.setSchedulingHandoffLookup((contactId, conversationId) -> handoffs);
+        orchestrator.setPrivateLinkDelivery(privateLinks);
+        return new PendingSchedulingScenario(orchestrator, conversations.value, privateLinks);
+    }
+
+    private record PendingSchedulingScenario(ReceptionOrchestrator orchestrator,
+                                             ReceptionConversation conversation,
+                                             PrivateLinkDelivery privateLinks) {
     }
 
     private static boolean awaitStatus(MemoryTurns turns, ReceptionTurnStatus expected, long timeoutMillis)

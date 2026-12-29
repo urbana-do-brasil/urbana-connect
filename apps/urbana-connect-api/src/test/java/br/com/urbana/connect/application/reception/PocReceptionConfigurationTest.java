@@ -89,6 +89,10 @@ class PocReceptionConfigurationTest {
                     assertThat(ReflectionTestUtils.getField(
                             context.getBean(ReceptionOrchestrator.class), "schedulingHandoffs"))
                             .isSameAs(schedulingHandoffs);
+                    assertThat(ReflectionTestUtils.getField(
+                            context.getBean(ReceptionOrchestrator.class), "contractingOrders"))
+                            .isSameAs(context.getBean(
+                                    br.com.urbana.connect.domain.reception.port.out.ContractingOrderGateway.class));
                 });
     }
 

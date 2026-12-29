@@ -10,6 +10,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class SchedulingQueryResponderTest {
     private static final Instant NOW = Instant.parse("2026-11-20T12:00:00Z");
     private static final String BOOKING = "https://calendar.app.google/fixture-booking";
+    private static final String OTHER_BOOKING = "https://calendar.app.google/fixture-quarto-booking";
 
     @Test
     void confirmedUnitReturnsItsOwnLinkInTheChannelAndRedactsTheTranscript() {
@@ -27,17 +28,83 @@ class SchedulingQueryResponderTest {
 
     @Test
     void twoUnitsKeepTheirOwnLinksAndStatesWithoutCrossUnitLeak() {
-        String other = "https://calendar.app.google/fixture-booking-quarto";
         var response = SchedulingQueryResponder.respond(List.of(
                 view("unit-sala", "Sala", "HANDOFF_READY", BOOKING, NOW, null),
-                view("unit-quarto", "Quarto", "QUEUED", other, null, "RECIPIENT_UNAVAILABLE")));
+                view("unit-quarto", "Quarto", "QUEUED", OTHER_BOOKING, null, "RECIPIENT_UNAVAILABLE")));
 
         assertThat(response.channelMessage())
                 .contains("Decor Interiores (Sala)", BOOKING, "já foi encaminhado")
                 .contains("Decor Interiores (Quarto)", "ainda não foi enviado", "número", "arquiteta")
-                .doesNotContain(other);
+                .doesNotContain(OTHER_BOOKING);
         assertThat(response.storedMessage())
-                .doesNotContain(BOOKING, other, "https://");
+                .doesNotContain(BOOKING, OTHER_BOOKING, "https://");
+    }
+
+    @Test
+    void unitScopedQueryReturnsOnlyTheRequestedPendingUnitAndNeverAnotherLink() {
+        List<SchedulingHandoffService.SchedulingHandoffView> handoffs = List.of(
+                view("unit-sala", "Sala", "HANDOFF_READY", BOOKING, NOW, null),
+                view("unit-quarto", "Quarto", "QUEUED", OTHER_BOOKING, null, "RECIPIENT_UNAVAILABLE"));
+
+        var response = SchedulingQueryResponder.respond(handoffs, "Qual o link da agenda do Quarto?");
+
+        assertThat(response.channelMessage())
+                .contains("Decor Interiores (Quarto)", "ainda não foi enviado", "número", "arquiteta")
+                .doesNotContain("Decor Interiores (Sala)", BOOKING, OTHER_BOOKING, "já foi encaminhado");
+        assertThat(response.storedMessage())
+                .doesNotContain(BOOKING, OTHER_BOOKING, "https://", "Decor Interiores (Sala)");
+        assertThat(SchedulingQueryResponder.confirmedLinks(handoffs, "Qual o link da agenda do Quarto?"))
+                .isEmpty();
+    }
+
+    @Test
+    void namedUnitWithoutAHandoffNeverFallsBackToAnotherUnitsLink() {
+        List<SchedulingHandoffService.SchedulingHandoffView> handoffs = List.of(
+                view("unit-sala", "Sala", "HANDOFF_READY", BOOKING, NOW, null));
+
+        var response = SchedulingQueryResponder.respond(handoffs, "Qual o link da agenda do Quarto?");
+
+        assertThat(response.channelMessage())
+                .contains("Ainda não há link da agenda confirmado")
+                .doesNotContain(BOOKING, "https://", "Decor Interiores (Sala)", "já foi encaminhado");
+        assertThat(SchedulingQueryResponder.confirmedLinks(handoffs, "Qual o link da agenda do Quarto?"))
+                .isEmpty();
+    }
+
+    @Test
+    void latestHandoffRevisionIsSharedByTheChannelAnswerAndSimulatorLinks() {
+        List<SchedulingHandoffService.SchedulingHandoffView> pendingLatest = List.of(
+                view("unit-sala", "Sala", "HANDOFF_READY", BOOKING, NOW, null, 1, NOW),
+                view("unit-sala", "Sala", "QUEUED", OTHER_BOOKING, null, "RECIPIENT_UNAVAILABLE",
+                        2, NOW));
+        List<SchedulingHandoffService.SchedulingHandoffView> pendingLatestReversed = List.of(
+                pendingLatest.get(1), pendingLatest.get(0));
+
+        for (List<SchedulingHandoffService.SchedulingHandoffView> handoffs :
+                List.of(pendingLatest, pendingLatestReversed)) {
+            var response = SchedulingQueryResponder.respond(
+                    handoffs, "Pode reenviar o link da agenda?");
+            assertThat(response.channelMessage())
+                    .contains("Decor Interiores (Sala)", "ainda não foi enviado")
+                    .doesNotContain(BOOKING, OTHER_BOOKING, "já foi encaminhado");
+            assertThat(SchedulingQueryResponder.confirmedLinks(
+                    handoffs, "Pode reenviar o link da agenda?")).isEmpty();
+        }
+
+        List<SchedulingHandoffService.SchedulingHandoffView> readyLatest = List.of(
+                view("unit-sala", "Sala", "HANDOFF_READY", BOOKING, NOW, null, 1, NOW),
+                view("unit-sala", "Sala", "HANDOFF_READY", OTHER_BOOKING, NOW, null, 2, NOW));
+
+        var response = SchedulingQueryResponder.respond(
+                readyLatest, "Pode reenviar o link da agenda?");
+        assertThat(response.channelMessage())
+                .contains("Decor Interiores (Sala)", OTHER_BOOKING, "já foi encaminhado")
+                .doesNotContain(BOOKING);
+        assertThat(response.storedMessage()).doesNotContain(OTHER_BOOKING, BOOKING, "https://");
+        assertThat(SchedulingQueryResponder.confirmedLinks(
+                readyLatest, "Pode reenviar o link da agenda?"))
+                .containsExactly(new SchedulingQueryResponder.ConfirmedLink(
+                        "Decor Interiores (Sala)", OTHER_BOOKING));
     }
 
     @Test
@@ -70,11 +137,18 @@ class SchedulingQueryResponderTest {
     private static SchedulingHandoffService.SchedulingHandoffView view(
             String unit, String environment, String status, String bookingUrl,
             Instant sentAt, String blockedReason) {
+        return view(unit, environment, status, bookingUrl, sentAt, blockedReason, 1,
+                NOW.minusSeconds(60));
+    }
+
+    private static SchedulingHandoffService.SchedulingHandoffView view(
+            String unit, String environment, String status, String bookingUrl,
+            Instant sentAt, String blockedReason, long revision, Instant queuedAt) {
         boolean ready = "HANDOFF_READY".equals(status);
         return new SchedulingHandoffService.SchedulingHandoffView(
-                "handoff-" + unit, "briefing-" + unit, 1, "charge-" + unit, unit,
-                "DECOR_INTERIORES", "Decor Interiores", environment, bookingUrl, status,
-                NOW.minusSeconds(60), sentAt, ready ? sentAt : null, blockedReason,
+                "handoff-" + unit + "-r" + revision, "briefing-" + unit, revision,
+                "charge-" + unit, unit, "DECOR_INTERIORES", "Decor Interiores", environment,
+                bookingUrl, status, queuedAt, sentAt, ready ? sentAt : null, blockedReason,
                 NOW.minusSeconds(30), 1, ready);
     }
 }

@@ -154,7 +154,7 @@ PENDING -> CLAIMED -> SENDING -> SENT
   o handoff ainda está na fila. Cancelamentos por expurgo, revisão obsoleta ou
   decisão do operador continuam terminais.
 - **Consulta de agenda no chat (#126).** Com o agendamento habilitado, uma
-  pergunta explícita sobre agenda, horário ou link da agenda é respondida pelo
+  pergunta explícita sobre link, entrega ou status da agenda é respondida pelo
   backend com o estado durável do handoff daquele contato e conversa, sem
   chamar o modelo nem reenviar a ficha. O link só aparece quando o canal aceitou
   o envio (`HANDOFF_READY` ou `sentAt` registrado); nesse caso a resposta do
@@ -163,6 +163,17 @@ PENDING -> CLAIMED -> SENDING -> SENT
   orientação de recuperação, nunca o link ou a confirmação de envio. Uma
   afirmação do modelo de que o link já foi enviado também é substituída por
   esse estado quando o canal ainda não confirmou o encaminhamento.
+- Perguntas gerais de horário de atendimento e de quando será possível agendar
+  antes da compra continuam com o Hermes, assim como mensagens que misturam
+  consulta de agenda com intenção de compra ou transferência humana. Elas não
+  são interceptadas pela resposta determinística de agenda (#106 e #118).
+- A consulta de agenda usa o pedido atual da conversa e, quando o cliente cita
+  uma unidade ou ambiente, responde somente por ela; uma unidade pendente ou
+  sem handoff não expõe o link de outra unidade nem de compra anterior. Consulta
+  genérica recebe o estado seguro das unidades do pedido atual. Canal e
+  simulador usam a mesma seleção pela revisão mais recente do handoff. Em modo
+  humano, a consulta de agenda permanece em silêncio e a consulta “status do
+  atendimento” continua com a resposta única da #118.
 - O aviso aprovado atualiza o handoff com **uma** transição atômica
   (`QUEUED -> HANDOFF_READY`, com `sentAt` e `handoffReadyAt`). Se o processo
   cair entre o aceite do provedor e essa transição, o próximo ciclo encontra o

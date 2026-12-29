@@ -8,39 +8,55 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Renders the customer-facing answer to an agenda query from durable handoff
  * state. A booking link is returned only for a unit whose channel accepted the
  * send; pending or failed units receive an honest state and a safe recovery
- * path. The stored transcript version never contains the raw link.
+ * path. A query that names a unit is answered only for that unit, and a named
+ * unit without a handoff never falls back to another unit's link. The stored
+ * transcript version never contains the raw link.
  */
 public final class SchedulingQueryResponder {
     public static final String NO_HANDOFF_MESSAGE =
             "A escolha de horário fica disponível depois da confirmação do pagamento e da aprovação da ficha. "
                     + "Ainda não há link da agenda confirmado para esta contratação.";
 
+    private static final Pattern UNIT_PREFIX = Pattern.compile(
+            "\\b(?:unidade|ambiente|item)\\s+([a-z0-9]+)\\b");
+    private static final Pattern AGENDA_QUALIFIER = Pattern.compile(
+            "\\b(?:agenda|agendamento)\\s+(?:da|do|de)\\s+([a-z0-9]+)\\b");
+    private static final Set<String> GENERIC_QUALIFIERS = Set.of(
+            "agenda", "agendamento", "link", "url", "endereco", "acesso", "status", "consulta",
+            "convite", "contratacao", "compra", "pedido", "servico", "decor", "voce", "aqui",
+            "hoje", "agora", "novo", "novamente", "minha", "meu", "meus", "minhas", "nossa",
+            "nosso", "nossos", "nossas", "sua", "seu", "seus", "suas", "esta", "este", "esse",
+            "essa", "dessa", "desse", "para", "pra", "pro", "da", "do", "de", "e", "ou", "que",
+            "qual", "quais", "quando", "como", "onde", "por", "favor", "unidade", "ambiente", "item");
+    private static final Set<String> STOP_WORDS = Set.of(
+            "de", "da", "do", "das", "dos", "e", "ou", "a", "o", "as", "os", "para", "pra",
+            "pro", "com", "sem", "em", "no", "na", "nos", "nas", "um", "uma");
+
     private SchedulingQueryResponder() {
     }
 
     public static SchedulingQueryResponse respond(
             List<SchedulingHandoffService.SchedulingHandoffView> handoffs) {
-        Map<String, SchedulingHandoffService.SchedulingHandoffView> latestByUnit = new LinkedHashMap<>();
-        if (handoffs != null) {
-            handoffs.stream()
-                    .filter(Objects::nonNull)
-                    .sorted(Comparator.comparing(
-                            (SchedulingHandoffService.SchedulingHandoffView view) ->
-                                    view.queuedAt() == null ? Instant.EPOCH : view.queuedAt())
-                            .thenComparing(SchedulingHandoffService.SchedulingHandoffView::id))
-                    .forEach(view -> latestByUnit.put(view.contractingUnitId(), view));
-        }
-        if (latestByUnit.isEmpty()) {
+        return respond(handoffs, null);
+    }
+
+    public static SchedulingQueryResponse respond(
+            List<SchedulingHandoffService.SchedulingHandoffView> handoffs, String queryText) {
+        List<SchedulingHandoffService.SchedulingHandoffView> selected = selected(handoffs, queryText);
+        if (selected.isEmpty()) {
             return new SchedulingQueryResponse(NO_HANDOFF_MESSAGE, NO_HANDOFF_MESSAGE);
         }
         List<String> stored = new ArrayList<>();
         List<String> channel = new ArrayList<>();
-        for (SchedulingHandoffService.SchedulingHandoffView view : latestByUnit.values()) {
+        for (SchedulingHandoffService.SchedulingHandoffView view : selected) {
             String unit = unitLabel(view);
             boolean confirmed = view.handoffReady() || view.sentAt() != null;
             if (confirmed) {
@@ -60,20 +76,135 @@ public final class SchedulingQueryResponder {
     /** Returns the confirmed booking links for simulator display only. */
     public static List<ConfirmedLink> confirmedLinks(
             List<SchedulingHandoffService.SchedulingHandoffView> handoffs) {
+        return confirmedLinks(handoffs, null);
+    }
+
+    public static List<ConfirmedLink> confirmedLinks(
+            List<SchedulingHandoffService.SchedulingHandoffView> handoffs, String queryText) {
+        return selected(handoffs, queryText).stream()
+                .filter(view -> view.handoffReady() || view.sentAt() != null)
+                .map(view -> new ConfirmedLink(unitLabel(view), view.bookingUrl()))
+                .toList();
+    }
+
+    /**
+     * Channel answer and simulator links share this single selection: latest
+     * handoff revision per unit, current-purchase view supplied by the caller,
+     * and the unit named by the query when present.
+     */
+    private static List<SchedulingHandoffService.SchedulingHandoffView> selected(
+            List<SchedulingHandoffService.SchedulingHandoffView> handoffs, String queryText) {
+        List<SchedulingHandoffService.SchedulingHandoffView> latest = latestByUnit(handoffs);
+        if (latest.isEmpty()) {
+            return List.of();
+        }
+        String query = SchedulingQueryDetector.normalize(queryText);
+        if (query.isEmpty()) {
+            return latest;
+        }
+        List<SchedulingHandoffService.SchedulingHandoffView> byEnvironment = latest.stream()
+                .filter(view -> matchesEnvironment(view, query))
+                .toList();
+        if (!byEnvironment.isEmpty()) {
+            return byEnvironment;
+        }
+        List<SchedulingHandoffService.SchedulingHandoffView> byService = latest.stream()
+                .filter(view -> matchesService(view, query))
+                .toList();
+        if (!byService.isEmpty()) {
+            return byService;
+        }
+        return mentionsSpecificUnit(query) ? List.of() : latest;
+    }
+
+    private static List<SchedulingHandoffService.SchedulingHandoffView> latestByUnit(
+            List<SchedulingHandoffService.SchedulingHandoffView> handoffs) {
         Map<String, SchedulingHandoffService.SchedulingHandoffView> latestByUnit = new LinkedHashMap<>();
         if (handoffs != null) {
             handoffs.stream()
                     .filter(Objects::nonNull)
-                    .sorted(Comparator.comparing(
-                            (SchedulingHandoffService.SchedulingHandoffView view) ->
-                                    view.queuedAt() == null ? Instant.EPOCH : view.queuedAt())
-                            .thenComparing(SchedulingHandoffService.SchedulingHandoffView::id))
+                    .filter(view -> view.contractingUnitId() != null)
+                    .sorted(Comparator.comparingLong(
+                                    SchedulingHandoffService.SchedulingHandoffView::briefingRevision)
+                            .thenComparing(view -> view.queuedAt() == null ? Instant.EPOCH : view.queuedAt())
+                            .thenComparing(view -> view.id() == null ? "" : view.id()))
                     .forEach(view -> latestByUnit.put(view.contractingUnitId(), view));
         }
-        return latestByUnit.values().stream()
-                .filter(view -> view.handoffReady() || view.sentAt() != null)
-                .map(view -> new ConfirmedLink(unitLabel(view), view.bookingUrl()))
-                .toList();
+        return List.copyOf(latestByUnit.values());
+    }
+
+    private static boolean matchesEnvironment(
+            SchedulingHandoffService.SchedulingHandoffView view, String query) {
+        String environment = SchedulingQueryDetector.normalize(view.environmentName());
+        if (environment.isEmpty()) {
+            return false;
+        }
+        if (containsPhrase(query, environment)) {
+            return true;
+        }
+        for (String token : environment.split(" ")) {
+            if (isDistinctiveToken(token) && containsToken(query, token)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean matchesService(
+            SchedulingHandoffService.SchedulingHandoffView view, String query) {
+        for (String raw : List.of(nullToEmpty(view.serviceName()), nullToEmpty(view.serviceType()))) {
+            String service = SchedulingQueryDetector.normalize(raw.replace('_', ' '));
+            if (service.isEmpty()) {
+                continue;
+            }
+            if (containsPhrase(query, service)) {
+                return true;
+            }
+            String withoutDecor = service.startsWith("decor ")
+                    ? service.substring("decor ".length()).trim() : "";
+            if (!withoutDecor.isEmpty() && containsPhrase(query, withoutDecor)) {
+                return true;
+            }
+            for (String token : service.split(" ")) {
+                if (!"decor".equals(token) && isDistinctiveToken(token) && containsToken(query, token)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean isDistinctiveToken(String token) {
+        return token.length() >= 3 && !STOP_WORDS.contains(token);
+    }
+
+    private static boolean containsPhrase(String query, String phrase) {
+        return (" " + query + " ").contains(" " + phrase + " ");
+    }
+
+    private static boolean containsToken(String query, String token) {
+        return Pattern.compile("(?<![a-z0-9])" + Pattern.quote(token) + "s?(?![a-z0-9])")
+                .matcher(query).find();
+    }
+
+    private static boolean mentionsSpecificUnit(String query) {
+        Matcher unit = UNIT_PREFIX.matcher(query);
+        while (unit.find()) {
+            if (!GENERIC_QUALIFIERS.contains(unit.group(1))) {
+                return true;
+            }
+        }
+        Matcher agenda = AGENDA_QUALIFIER.matcher(query);
+        while (agenda.find()) {
+            if (!GENERIC_QUALIFIERS.contains(agenda.group(1))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String nullToEmpty(String value) {
+        return value == null ? "" : value;
     }
 
     private static String blockedMessage(String unit, String rawReason) {

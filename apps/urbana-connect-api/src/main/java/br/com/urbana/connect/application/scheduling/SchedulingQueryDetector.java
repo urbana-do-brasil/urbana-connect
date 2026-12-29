@@ -7,23 +7,44 @@ import java.util.regex.Pattern;
 
 /**
  * Narrow deterministic vocabulary for customer questions about the agenda.
- * It routes only scheduling questions; release, ownership and delivery state
- * still come from the durable scheduling handoff.
+ * It routes only explicit agenda link, delivery or status questions; general
+ * service hours, pre-purchase timing questions and messages that also carry
+ * purchase or human-transfer intent stay with the conversational agent. The
+ * release, ownership and delivery state still come from the durable scheduling
+ * handoff.
  */
 public final class SchedulingQueryDetector {
-    private static final Set<String> SCHEDULING_WORDS = Set.of(
-            "agenda", "agendamento", "agendar", "horario", "horarios");
-    private static final Set<String> QUERY_WORDS = Set.of(
+    private static final Set<String> SCHEDULING_SUBJECTS = Set.of("agenda", "agendamento");
+    private static final Set<String> QUERY_OR_DELIVERY_WORDS = Set.of(
             "link", "url", "endereco", "acesso", "status", "consultar", "consulta",
             "recuperar", "recupera", "reenviar", "reenvie", "mandar", "manda",
-            "enviar", "envia", "chegou", "recebi", "receber", "liberado", "liberada",
-            "disponivel", "disponiveis", "previsao", "convite", "quando", "como",
-            "qual", "quais", "onde", "ver", "acessar", "abrir", "escolher", "marcar");
+            "mandou", "enviar", "envia", "enviou", "chegou", "chega", "recebi",
+            "receber", "liberado", "liberada", "libera", "liberou", "disponivel",
+            "disponiveis", "previsao", "convite", "confirmado", "confirmada",
+            "enviado", "enviada", "encaminhado", "encaminhada", "encaminhou",
+            "mandado", "mandada", "ver", "acessar", "abrir", "horario", "horarios");
     private static final Pattern SCHEDULING_LINK = Pattern.compile(
-            "\\b(?:link|url|endereco|acesso) (?:da|do|de|para|pra|pro) (?:a |o )?"
+            "\\b(?:link|url|endereco|acesso|convite) "
+                    + "(?:(?:da|do|de|para|pra|pro|a|o) )?"
+                    + "(?:(?:a|o|minha|sua|nossa) )?"
                     + "(?:agenda|agendamento|agendar)\\b");
-    private static final Pattern SCHEDULING_REQUEST = Pattern.compile(
-            "\\b(?:quero|posso|podemos|consigo|gostaria|como|para|onde|quando|vou) agendar\\b");
+    private static final Pattern PURCHASE_INTENT = Pattern.compile(
+            "\\b(?:quero|queria|gostaria|vou|preciso|posso|como)\\s+"
+                    + "(?:de\\s+)?(?:comprar|contratar|pagar|fechar|iniciar|comecar|"
+                    + "fazer\\s+(?:um\\s+)?pedido|pedir|adicionar|incluir)\\b"
+                    + "|\\b(?:comprar|contratar)\\b"
+                    + "|\\b(?:quanto\\s+custa|qual\\s+(?:e\\s+)?o\\s+(?:preco|valor)|"
+                    + "formas?\\s+de\\s+pagamento|link\\s+de\\s+pagamento|"
+                    + "gerar\\s+(?:pix|boleto|cobranca)|checkout|orcamento)\\b");
+    private static final Pattern HUMAN_TRANSFER_INTENT = Pattern.compile(
+            "\\b(?:falar|chamar|chama|transferir|transfere|encaminhar|encaminha|passar|passa)\\s+"
+                    + "(?:(?:com|para|pra|pro)\\s+)?(?:(?:a|o|um|uma)\\s+)?"
+                    + "(?:arquiteta|human[oa]|pessoa|equipe|atendente|alguem)\\b"
+                    + "|\\b(?:quero|queria|gostaria|preciso|vou)\\s+"
+                    + "(?:(?:de|do|um|uma)\\s+)?(?:atendimento\\s+humano|suporte\\s+humano|"
+                    + "pessoa|humano|arquiteta|falar\\s+com\\s+(?:a\\s+|uma\\s+|alguem)|"
+                    + "ser\\s+atendid[oa]\\s+por\\s+(?:uma?\\s+)?pessoa)\\b"
+                    + "|\\b(?:atendimento\\s+humano|falar\\s+com\\s+a\\s+arquiteta)\\b");
     private static final Pattern SENT_CLAIM = Pattern.compile(
             "(?:enviei|mandei|encaminhei|disparei|reenviei) (?:o |a |seu |sua |para voce )?"
                     + "(?:link|convite|agenda|agendamento)"
@@ -47,6 +68,10 @@ public final class SchedulingQueryDetector {
                 || normalized.contains("nao preciso")) {
             return false;
         }
+        if (PURCHASE_INTENT.matcher(normalized).find()
+                || HUMAN_TRANSFER_INTENT.matcher(normalized).find()) {
+            return false;
+        }
         boolean briefing = normalized.contains("briefing") || normalized.contains("questionario");
         boolean directLink = SCHEDULING_LINK.matcher(normalized).find();
         if (briefing && !directLink) {
@@ -55,13 +80,10 @@ public final class SchedulingQueryDetector {
         if (directLink) {
             return true;
         }
-        boolean scheduling = containsAny(normalized, SCHEDULING_WORDS)
-                || SCHEDULING_REQUEST.matcher(normalized).find();
-        if (!scheduling) {
+        if (!containsAny(normalized, SCHEDULING_SUBJECTS)) {
             return false;
         }
-        return containsAny(normalized, QUERY_WORDS)
-                || SCHEDULING_REQUEST.matcher(normalized).find();
+        return containsAny(normalized, QUERY_OR_DELIVERY_WORDS);
     }
 
     /** Detects a positive claim that the agenda link was already sent. */
@@ -85,7 +107,7 @@ public final class SchedulingQueryDetector {
         return false;
     }
 
-    private static String normalize(String value) {
+    static String normalize(String value) {
         if (value == null) {
             return "";
         }

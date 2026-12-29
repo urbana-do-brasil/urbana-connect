@@ -6,6 +6,7 @@ import br.com.urbana.connect.application.payment.BriefingLinkDeliveryService;
 import br.com.urbana.connect.application.payment.BriefingLinkRequestDetector;
 import br.com.urbana.connect.application.reception.tools.StatefulDomainToolService;
 import br.com.urbana.connect.application.scheduling.SchedulingHandoffLookup;
+import br.com.urbana.connect.application.scheduling.SchedulingHandoffService;
 import br.com.urbana.connect.application.scheduling.SchedulingQueryDetector;
 import br.com.urbana.connect.application.scheduling.SchedulingQueryResponder;
 import br.com.urbana.connect.application.funds.AiFundsGate;
@@ -36,6 +37,7 @@ import br.com.urbana.connect.domain.reception.model.DomainToolInvocationStatus;
 import br.com.urbana.connect.domain.reception.model.DomainToolName;
 import br.com.urbana.connect.domain.reception.port.out.CustomerFactGateway;
 import br.com.urbana.connect.domain.reception.port.out.DomainToolInvocationGateway;
+import br.com.urbana.connect.domain.reception.port.out.ContractingOrderGateway;
 import br.com.urbana.connect.domain.reception.port.out.HermesResumeGateway;
 import br.com.urbana.connect.domain.reception.port.out.HermesSessionsGateway;
 import br.com.urbana.connect.domain.reception.port.out.HandoffConfirmationGateway;
@@ -127,6 +129,7 @@ public final class ReceptionOrchestrator {
     private NoticePreferenceService noticePreferences;
     private BriefingLinkDeliveryService briefingLinks;
     private SchedulingHandoffLookup schedulingHandoffs;
+    private ContractingOrderGateway contractingOrders;
     private PrivateLinkDelivery privateLinks;
     private final Map<String, NonProspectPolicy.State> nonProspectStates = new ConcurrentHashMap<>();
     private final Map<String, LongAdder> hermesChatCallsByContact = new ConcurrentHashMap<>();
@@ -247,6 +250,11 @@ public final class ReceptionOrchestrator {
     /** Optional additive read-only lookup for durable scheduling state. */
     public void setSchedulingHandoffLookup(SchedulingHandoffLookup schedulingHandoffs) {
         this.schedulingHandoffs = schedulingHandoffs;
+    }
+
+    /** Optional additive read used to keep chat queries inside the current purchase. */
+    public void setContractingOrderGateway(ContractingOrderGateway contractingOrders) {
+        this.contractingOrders = contractingOrders;
     }
 
     public void setPrivateLinkDelivery(PrivateLinkDelivery privateLinks) {
@@ -1180,6 +1188,30 @@ public final class ReceptionOrchestrator {
         return new TurnReceipt(last.eventId(), correlationId, TurnStatus.COMPLETED, decision.output(), null);
     }
 
+    private List<SchedulingHandoffService.SchedulingHandoffView> currentPurchaseHandoffs(
+            String contactId, ReceptionConversation conversation) {
+        if (schedulingHandoffs == null) {
+            return List.of();
+        }
+        List<SchedulingHandoffService.SchedulingHandoffView> views =
+                schedulingHandoffs.handoffsFor(contactId, conversation.id());
+        if (views == null || views.isEmpty() || contractingOrders == null) {
+            return views == null ? List.of() : views;
+        }
+        Optional<br.com.urbana.connect.domain.reception.model.ContractingOrder> currentOrder =
+                contractingOrders.findByConversationId(conversation.id());
+        if (currentOrder == null || currentOrder.isEmpty()) {
+            return views;
+        }
+        var currentUnits = currentOrder.orElseThrow().items().stream()
+                .map(item -> item.contractingUnitId())
+                .collect(java.util.stream.Collectors.toSet());
+        return views.stream()
+                .filter(Objects::nonNull)
+                .filter(view -> currentUnits.contains(view.contractingUnitId()))
+                .toList();
+    }
+
     private TurnReceipt runTurn(List<InboundConversationEvent> events, ReceptionConversation initial,
                                 ReceptionTurn turn) {
         InboundConversationEvent first = events.getFirst();
@@ -1268,10 +1300,10 @@ public final class ReceptionOrchestrator {
             }
         }
         if (schedulingHandoffs != null && SchedulingQueryDetector.matches(inboundText)) {
-            var handoffViews = schedulingHandoffs.handoffsFor(first.contactId(), initial.id());
-            var reply = SchedulingQueryResponder.respond(handoffViews);
+            var handoffViews = currentPurchaseHandoffs(first.contactId(), initial);
+            var reply = SchedulingQueryResponder.respond(handoffViews, inboundText);
             if (privateLinks != null) {
-                for (var confirmed : SchedulingQueryResponder.confirmedLinks(handoffViews)) {
+                for (var confirmed : SchedulingQueryResponder.confirmedLinks(handoffViews, inboundText)) {
                     privateLinks.showSchedulingInSimulator(initial, confirmed.unitLabel(),
                             confirmed.bookingUrl());
                 }
@@ -1372,13 +1404,13 @@ public final class ReceptionOrchestrator {
         AgentOutput candidate = parser.parse(chat.content());
         if (schedulingHandoffs != null
                 && SchedulingQueryDetector.claimsLinkSent(candidate.message())) {
-            var handoffViews = schedulingHandoffs.handoffsFor(first.contactId(), canonical.id());
+            var handoffViews = currentPurchaseHandoffs(first.contactId(), canonical);
             boolean confirmed = !handoffViews.isEmpty()
                     && handoffViews.stream().allMatch(view ->
                     view.handoffReady() || view.sentAt() != null);
             if (!confirmed) {
                 candidate = new AgentOutput(
-                        SchedulingQueryResponder.respond(handoffViews).storedMessage(),
+                        SchedulingQueryResponder.respond(handoffViews, inboundText).storedMessage(),
                         AgentNextAction.AWAIT_CUSTOMER);
             }
         }
