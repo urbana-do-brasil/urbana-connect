@@ -128,48 +128,82 @@ public class FiscalDataService implements PaymentReadinessGate {
     }
 
     /**
-     * Provider id used by both single-unit and joint charges. A previously
-     * resolved customer is reused; when a phone is available it is reconciled
-     * with the provider first so existing customers can receive the checkout.
+     * Provider id used by both single-unit and joint charges. A customer
+     * explicitly chosen by finance is respected and only its phone is
+     * reconciled directly; an automatically matched customer is verified
+     * before any phone update so another customer is never created or changed.
      */
     public String resolveAsaasCustomerId(ReceptionConversation conversation, Instant now) {
         return resolveCustomer(requireForConversation(conversation), now).asaasCustomerId();
     }
 
     private FiscalProfile resolveCustomer(FiscalProfile profile, Instant now) {
-        String phone = resolvePhone(profile);
-        boolean bound = profile.asaasCustomerId() != null && !profile.asaasCustomerId().isBlank();
-        if (bound && phone == null) {
-            return profile;
-        }
         if (profiles.pendingReview(profile.id())) {
             throw new FiscalReviewRequiredException("awaiting finance");
         }
+        String phone = resolvePhone(profile);
+        String boundCustomerId = profile.asaasCustomerId();
+        boolean bound = boundCustomerId != null && !boundCustomerId.isBlank();
+        if (bound && profiles.reviewedByFinance(profile.id())) {
+            // Finance explicitly chose this customer. Keep that decision and
+            // reconcile only this provider id, without repeating the lookup.
+            if (phone != null) {
+                asaas.reconcileCustomerPhone(boundCustomerId, phone);
+            }
+            return profile;
+        }
+        if (bound && phone == null) {
+            return profile;
+        }
+        if (bound) {
+            return reconcileAutoBoundCustomer(profile, boundCustomerId, phone, now);
+        }
+        return bindNewCustomer(profile, phone, now);
+    }
+
+    private FiscalProfile reconcileAutoBoundCustomer(FiscalProfile profile, String boundCustomerId,
+                                                     String phone, Instant now) {
         AsaasCustomer customer;
         try {
-            customer = asaas.ensureCustomer(new AsaasCustomerRequest(profile.name(),
-                profile.taxId(), profile.email(), profile.personType().asaasValue(),
-                profile.address().postalCode(), profile.address().street(), profile.address().number(),
-                profile.address().complement(), profile.address().district(), profile.address().city(),
-                profile.address().state(), profile.address().country(), phone));
+            customer = asaas.reconcileBoundCustomer(boundCustomerId, customerRequest(profile, phone));
         } catch (FiscalReviewRequiredException review) {
-            if (bound) {
-                // Finance already chose this customer. Duplicate registrations in the
-                // provider must not reopen the review; update only the bound customer.
-                asaas.reconcileCustomerPhone(profile.asaasCustomerId(), phone);
-                return profile;
-            }
-            profiles.flagReview(profile.id());
+            reopenReview(profile, boundCustomerId, now);
             throw review;
         }
-        if (bound && customer.customerId().equals(profile.asaasCustomerId())) {
-            return profile;
+        if (!boundCustomerId.equals(customer.customerId())) {
+            reopenReview(profile, boundCustomerId, now);
+            throw new FiscalReviewRequiredException("customer changed, retry");
+        }
+        return profile;
+    }
+
+    private FiscalProfile bindNewCustomer(FiscalProfile profile, String phone, Instant now) {
+        AsaasCustomer customer;
+        try {
+            customer = asaas.ensureCustomer(customerRequest(profile, phone));
+        } catch (FiscalReviewRequiredException review) {
+            profiles.flagReview(profile.id());
+            throw review;
         }
         FiscalProfile resolved = profile.withAsaasCustomer(customer.customerId(), now);
         if (!profiles.bindCustomer(resolved, false)) {
             throw new FiscalReviewRequiredException("customer changed, retry");
         }
         return resolved;
+    }
+
+    private void reopenReview(FiscalProfile profile, String boundCustomerId, Instant now) {
+        if (!profiles.reopenReview(profile.id(), boundCustomerId, now)) {
+            throw new FiscalReviewRequiredException("customer binding changed, retry");
+        }
+    }
+
+    private static AsaasCustomerRequest customerRequest(FiscalProfile profile, String phone) {
+        return new AsaasCustomerRequest(profile.name(),
+                profile.taxId(), profile.email(), profile.personType().asaasValue(),
+                profile.address().postalCode(), profile.address().street(), profile.address().number(),
+                profile.address().complement(), profile.address().district(), profile.address().city(),
+                profile.address().state(), profile.address().country(), phone);
     }
 
     private FiscalProfile withPhone(FiscalProfile profile, String phone, Instant now) {

@@ -296,21 +296,49 @@ public final class HttpAsaasPaymentGateway implements AsaasPaymentGateway {
      */
     @Override
     public AsaasCustomer ensureCustomer(AsaasCustomerRequest request) {
-        CustomerListResponse existing = lookup(request.taxId());
-        List<CustomerResponse> matches = existing.data().stream()
-                .filter(customer -> matchesTaxId(customer, request.taxId()))
-                .toList();
+        List<CustomerResponse> matches = matchingCustomers(request.taxId());
         if (matches.size() > 1) {
             throw new FiscalReviewRequiredException(
                     "more than one Asaas customer uses the same tax id and requires review");
-        }
-        if (matches.size() != existing.data().size()) {
-            throw new FiscalReviewRequiredException("inconsistent customer lookup");
         }
         if (matches.size() == 1) {
             return reuseCustomer(matches.getFirst(), request);
         }
         return createCustomer(request);
+    }
+
+    @Override
+    public AsaasCustomer reconcileBoundCustomer(String customerId, AsaasCustomerRequest request) {
+        if (customerId == null || customerId.isBlank()) {
+            throw new IllegalArgumentException("customerId must not be blank");
+        }
+        List<CustomerResponse> matches = matchingCustomers(request.taxId());
+        if (matches.isEmpty()) {
+            throw new FiscalReviewRequiredException(
+                    "bound Asaas customer was not found for the fiscal identity");
+        }
+        if (matches.size() > 1) {
+            throw new FiscalReviewRequiredException(
+                    "more than one Asaas customer uses the same tax id and requires review");
+        }
+        CustomerResponse customer = matches.getFirst();
+        if (!customerId.equals(customer.id())) {
+            throw new FiscalReviewRequiredException(
+                    "customer lookup returned a different Asaas customer than the bound one");
+        }
+        ensureCustomerPhone(customer, request.phone());
+        return customerResult(customer, request);
+    }
+
+    private List<CustomerResponse> matchingCustomers(String taxId) {
+        CustomerListResponse existing = lookup(taxId);
+        List<CustomerResponse> matches = existing.data().stream()
+                .filter(customer -> matchesTaxId(customer, taxId))
+                .toList();
+        if (matches.size() != existing.data().size()) {
+            throw new FiscalReviewRequiredException("inconsistent customer lookup");
+        }
+        return matches;
     }
 
     private static boolean matchesTaxId(CustomerResponse customer, String taxId) {

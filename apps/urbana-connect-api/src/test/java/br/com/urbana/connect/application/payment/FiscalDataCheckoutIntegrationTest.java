@@ -171,14 +171,87 @@ class FiscalDataCheckoutIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("ALREADY_RECORDED"))
                 .andExpect(jsonPath("$.taxIdMasked").value("529.***.***-25"));
+        submitFiscalWithPhone("ana", "52998224725", "Ana Souza", "(11) 99999-8888")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ALREADY_RECORDED"));
         submitFiscalWithPhone("ana", "11144477735", "Outra Pessoa", "(11) 99999-8888")
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.error").value("FISCAL_DATA_LOCKED"));
         assertThat(fiscalProfiles.pendingReviews()).isEmpty();
         assertThat(mongoTemplate.getCollection("payment_fiscal_profiles").countDocuments())
                 .isEqualTo(profilesBefore);
+        assertThat(asaas.phoneUpdates).hasSize(2).allSatisfy(update -> {
+            assertThat(update.customerId()).isEqualTo("cus_b");
+            assertThat(update.phone()).isEqualTo("11999998888");
+        });
+        assertThat(asaas.boundLookups).isEmpty();
 
         createUnit("ana", "PIX").andExpect(status().isCreated());
+        createUnit("ana", "PIX").andExpect(status().isOk());
+        assertThat(asaas.pixRequests).singleElement()
+                .satisfies(request -> assertThat(request.customerId()).isEqualTo("cus_b"));
+        assertThat(asaas.pixRequests).hasSize(1);
+        assertThat(asaas.cardRequests).isEmpty();
+    }
+
+    @Test
+    void newDuplicateOnAutoBoundProfileRequiresFinanceAndThenResumesTheSameOrderIdempotently()
+            throws Exception {
+        seedAcceptedConversation("ana", "terms-ana", "unit-ana", "sala", "DECOR_INTERIORES",
+                NOW.minusSeconds(20), NOW.minusSeconds(10));
+        submitFiscalWithPhone("ana", "52998224725", "Ana Souza", "(11) 98888-7777")
+                .andExpect(status().isCreated());
+        var bound = fiscalProfiles.findByConversationId("conversation-ana").orElseThrow();
+        assertThat(bound.asaasCustomerId()).isEqualTo("cus_fiscal_1");
+        assertThat(fiscalProfiles.reviewedByFinance(bound.id())).isFalse();
+        long profilesBefore = mongoTemplate.getCollection("payment_fiscal_profiles").countDocuments();
+
+        asaas.ambiguous = true;
+        submitFiscalWithPhone("ana", "52998224725", "Ana Souza", "(11) 99999-8888")
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("FISCAL_REVIEW_REQUIRED"));
+
+        var reopened = fiscalProfiles.findByConversationId("conversation-ana").orElseThrow();
+        assertThat(reopened.id()).isEqualTo(bound.id());
+        assertThat(reopened.asaasCustomerId()).isNull();
+        assertThat(fiscalProfiles.pendingReviews()).singleElement()
+                .satisfies(profile -> assertThat(profile.id()).isEqualTo(bound.id()));
+        assertThat(mongoTemplate.getCollection("payment_fiscal_profiles").countDocuments())
+                .isEqualTo(profilesBefore);
+        assertThat(asaas.customerRequests).hasSize(1);
+        assertThat(asaas.phoneUpdates).isEmpty();
+        createUnit("ana", "PIX").andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.error").value("PAYMENT_PROVIDER_UNAVAILABLE"));
+        assertThat(asaas.pixRequests).isEmpty();
+
+        String review = "/internal/finance/fiscal-reviews/" + bound.id();
+        mvc.perform(post(review).header("Authorization", "Bearer test-finance-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"customerId\":\"cus_b\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.notification").value("SIMULATED"));
+        assertThat(fiscalProfiles.pendingReviews()).isEmpty();
+        assertThat(fiscalProfiles.reviewedByFinance(bound.id())).isTrue();
+        assertThat(asaas.boundLookups).containsExactly("cus_fiscal_1");
+        asaas.boundLookups.clear();
+
+        submitFiscalWithPhone("ana", "52998224725", "Ana Souza", "(11) 99999-8888")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ALREADY_RECORDED"));
+        submitFiscalWithPhone("ana", "52998224725", "Ana Souza", "(11) 99999-8888")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ALREADY_RECORDED"));
+
+        assertThat(mongoTemplate.getCollection("payment_fiscal_profiles").countDocuments())
+                .isEqualTo(profilesBefore);
+        assertThat(asaas.customerRequests).hasSize(1);
+        assertThat(asaas.boundLookups).isEmpty();
+        assertThat(asaas.phoneUpdates).hasSize(2).allSatisfy(update -> {
+            assertThat(update.customerId()).isEqualTo("cus_b");
+            assertThat(update.phone()).isEqualTo("11999998888");
+        });
+        createUnit("ana", "PIX").andExpect(status().isCreated());
+        createUnit("ana", "PIX").andExpect(status().isOk());
         assertThat(asaas.pixRequests).singleElement()
                 .satisfies(request -> assertThat(request.customerId()).isEqualTo("cus_b"));
         assertThat(asaas.pixRequests).hasSize(1);
@@ -374,8 +447,12 @@ class FiscalDataCheckoutIntegrationTest {
         private final Map<String, AsaasCustomer> customers = new LinkedHashMap<>();
         private final List<PixChargeRequest> pixRequests = new ArrayList<>();
         private final List<HostedCardCheckoutRequest> cardRequests = new ArrayList<>();
+        private final List<String> boundLookups = new ArrayList<>();
+        private final List<PhoneUpdate> phoneUpdates = new ArrayList<>();
         private int sequence;
         private boolean ambiguous;
+
+        record PhoneUpdate(String customerId, String phone) {}
 
         @Override
         public List<String> matchingCustomerIds(String taxId) {
@@ -397,6 +474,30 @@ class FiscalDataCheckoutIntegrationTest {
                 sequence++;
                 return new AsaasCustomer("cus_fiscal_" + sequence, request.name(), taxId);
             });
+        }
+
+        @Override
+        public AsaasCustomer reconcileBoundCustomer(String customerId, AsaasCustomerRequest request) {
+            boundLookups.add(customerId);
+            if (ambiguous) {
+                throw new br.com.urbana.connect.domain.payment.model.FiscalReviewRequiredException("duplicate");
+            }
+            AsaasCustomer bound = customers.get(request.taxId());
+            if (bound == null || !customerId.equals(bound.customerId())) {
+                throw new br.com.urbana.connect.domain.payment.model.FiscalReviewRequiredException(
+                        "bound customer differs");
+            }
+            if (request.phone() != null) {
+                phoneUpdates.add(new PhoneUpdate(customerId, request.phone()));
+            }
+            return bound;
+        }
+
+        @Override
+        public void reconcileCustomerPhone(String customerId, String phone) {
+            if (phone != null) {
+                phoneUpdates.add(new PhoneUpdate(customerId, phone));
+            }
         }
 
         @Override
@@ -425,6 +526,8 @@ class FiscalDataCheckoutIntegrationTest {
             customers.clear();
             pixRequests.clear();
             cardRequests.clear();
+            boundLookups.clear();
+            phoneUpdates.clear();
             sequence = 0;
         }
     }

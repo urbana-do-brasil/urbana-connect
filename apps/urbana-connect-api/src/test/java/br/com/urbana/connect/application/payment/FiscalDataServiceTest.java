@@ -36,6 +36,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -171,9 +172,11 @@ class FiscalDataServiceTest {
     }
 
     @Test
-    void letsAnExistingStuckProfileAddAPhoneWithoutChangingItsFiscalIdentity() {
+    void letsAnExistingAutoBoundProfileAddAPhoneAfterVerifyingTheSameCustomer() {
         service.submit(CONTACT_ID, input("Ana Souza", "52998224725"));
         org.mockito.Mockito.clearInvocations(asaas);
+        when(asaas.reconcileBoundCustomer(eq("cus_1"), any(AsaasCustomerRequest.class)))
+                .thenReturn(new AsaasCustomer("cus_1", "Ana Souza", "52998224725"));
 
         FiscalDataResult updated = service.submit(CONTACT_ID, inputWithPhone("(11) 99999-8888"));
 
@@ -181,14 +184,18 @@ class FiscalDataServiceTest {
         assertThat(updated.profile().phone()).isEqualTo("11999998888");
         assertThat(updated.profile().asaasCustomerId()).isEqualTo("cus_1");
         ArgumentCaptor<AsaasCustomerRequest> captor = ArgumentCaptor.forClass(AsaasCustomerRequest.class);
-        verify(asaas).ensureCustomer(captor.capture());
+        verify(asaas).reconcileBoundCustomer(eq("cus_1"), captor.capture());
         assertThat(captor.getValue().phone()).isEqualTo("11999998888");
+        verify(asaas, never()).ensureCustomer(any());
+        verify(asaas, never()).reconcileCustomerPhone(any(), any());
     }
 
     @Test
     void backfillsABoundAsaasCustomerFromTheChannelAddressPhone() {
         service.submit(CONTACT_ID, input("Ana Souza", "52998224725"));
         org.mockito.Mockito.clearInvocations(asaas);
+        when(asaas.reconcileBoundCustomer(eq("cus_1"), any(AsaasCustomerRequest.class)))
+                .thenReturn(new AsaasCustomer("cus_1", "Ana Souza", "52998224725"));
         ChannelAddressGateway addresses = mock(ChannelAddressGateway.class);
         when(addresses.findAddress(CONTACT_ID)).thenReturn(Optional.of("+55 (21) 98888-7777"));
         service.setChannelAddresses(addresses);
@@ -197,8 +204,9 @@ class FiscalDataServiceTest {
         assertThat(service.resolveAsaasCustomerId(conversation, NOW)).isEqualTo("cus_1");
 
         ArgumentCaptor<AsaasCustomerRequest> captor = ArgumentCaptor.forClass(AsaasCustomerRequest.class);
-        verify(asaas).ensureCustomer(captor.capture());
+        verify(asaas).reconcileBoundCustomer(eq("cus_1"), captor.capture());
         assertThat(captor.getValue().phone()).isEqualTo("21988887777");
+        verify(asaas, never()).ensureCustomer(any());
     }
 
     @Test
@@ -296,34 +304,84 @@ class FiscalDataServiceTest {
     }
 
     private static final class InMemoryProfiles implements FiscalProfileGateway {
-        private String flagged;
+        private final Map<String, FiscalProfile> store = new LinkedHashMap<>();
+        private final java.util.Set<String> pending = new java.util.HashSet<>();
+        private final java.util.Set<String> reviewed = new java.util.HashSet<>();
 
+        @Override
         public void flagReview(String id) {
-            flagged = id;
+            FiscalProfile current = findById(id);
+            if (current != null && current.asaasCustomerId() == null) {
+                pending.add(id);
+            }
         }
 
+        void forcePending(String id) {
+            pending.add(id);
+        }
+
+        @Override
         public Optional<FiscalProfile> findPendingReview(String id) {
-            return pendingReviews().stream().filter(p -> p.id().equals(id)).findFirst();
+            return pending.contains(id) ? Optional.ofNullable(findById(id)) : Optional.empty();
         }
 
+        @Override
         public boolean pendingReview(String id) {
-            return id.equals(flagged);
+            return pending.contains(id);
         }
 
+        @Override
+        public boolean reviewedByFinance(String id) {
+            return reviewed.contains(id);
+        }
+
+        @Override
         public java.util.List<FiscalProfile> pendingReviews() {
             return store.values().stream().filter(profile -> pendingReview(profile.id())).toList();
         }
 
-        public boolean bindCustomer(FiscalProfile profile, boolean reviewed) {
-            if (pendingReview(profile.id()) != reviewed) {
+        @Override
+        public boolean reopenReview(String id, String expectedCustomerId, java.time.Instant now) {
+            FiscalProfile current = findById(id);
+            if (current == null || reviewed.contains(id)
+                    || !java.util.Objects.equals(current.asaasCustomerId(), expectedCustomerId)) {
                 return false;
             }
-            flagged = null;
-            save(profile);
+            FiscalProfile reopened = new FiscalProfile(current.id(), current.conversationId(),
+                    current.contactId(), current.personType(), current.name(), current.taxId(),
+                    current.email(), current.phone(), current.address(), null,
+                    current.createdAt(), now);
+            store.put(reopened.conversationId(), reopened);
+            pending.add(id);
             return true;
         }
 
-        private final Map<String, FiscalProfile> store = new LinkedHashMap<>();
+        @Override
+        public boolean bindCustomer(FiscalProfile profile, boolean isReviewed) {
+            FiscalProfile current = findById(profile.id());
+            if (current == null || current.asaasCustomerId() != null) {
+                return false;
+            }
+            if (isReviewed) {
+                if (!pending.remove(profile.id())) {
+                    return false;
+                }
+                reviewed.add(profile.id());
+                store.put(profile.conversationId(), profile);
+                return true;
+            }
+            if (pending.contains(profile.id())) {
+                return false;
+            }
+            store.put(profile.conversationId(), profile);
+            return true;
+        }
+
+        private FiscalProfile findById(String id) {
+            return store.values().stream()
+                    .filter(profile -> profile.id().equals(id))
+                    .findFirst().orElse(null);
+        }
 
         @Override
         public Optional<FiscalProfile> findByConversationId(String conversationId) {
@@ -376,24 +434,185 @@ class FiscalDataServiceTest {
     }
 
     @Test
-    void releasedProfileWithPhoneKeepsItsBoundCustomerWhenTheLookupIsStillAmbiguous() {
+    void financeReviewedProfileReconcilesOnlyTheChosenCustomerWithoutLookup() {
         when(asaas.ensureCustomer(any()))
-                .thenThrow(new FiscalReviewRequiredException("review"))
-                .thenThrow(new FiscalReviewRequiredException("more than one customer"));
+                .thenThrow(new FiscalReviewRequiredException("review"));
         var original = input("Ana Souza", "52998224725");
 
         assertThatThrownBy(() -> service.submit(CONTACT_ID, original))
                 .isInstanceOf(FiscalReviewRequiredException.class);
         var pending = profiles.store.values().iterator().next();
-        assertThat(profiles.bindCustomer(pending.withAsaasCustomer("cus_1", NOW), true)).isTrue();
+        assertThat(profiles.bindCustomer(pending.withAsaasCustomer("cus_chosen", NOW), true)).isTrue();
+        assertThat(profiles.reviewedByFinance(pending.id())).isTrue();
+        org.mockito.Mockito.clearInvocations(asaas);
 
         var resumed = service.submit(CONTACT_ID, inputWithPhone("(11) 99999-8888"));
 
         assertThat(resumed.duplicate()).isTrue();
         assertThat(resumed.profile().id()).isEqualTo(pending.id());
-        assertThat(resumed.profile().asaasCustomerId()).isEqualTo("cus_1");
+        assertThat(resumed.profile().asaasCustomerId()).isEqualTo("cus_chosen");
         assertThat(profiles.store).hasSize(1);
         assertThat(profiles.pendingReview(pending.id())).isFalse();
-        verify(asaas).reconcileCustomerPhone("cus_1", "11999998888");
+        verify(asaas).reconcileCustomerPhone("cus_chosen", "11999998888");
+        verify(asaas, never()).ensureCustomer(any());
+        verify(asaas, never()).reconcileBoundCustomer(any(), any());
+        verify(asaas, never()).createPixCharge(any());
+        verify(asaas, never()).createCardCheckout(any());
+    }
+
+    @Test
+    void financeReviewedRetryIsIdempotentAndKeepsTheSameDecisionAndProfile() {
+        when(asaas.ensureCustomer(any()))
+                .thenThrow(new FiscalReviewRequiredException("review"));
+        var original = input("Ana Souza", "52998224725");
+        assertThatThrownBy(() -> service.submit(CONTACT_ID, original))
+                .isInstanceOf(FiscalReviewRequiredException.class);
+        var pending = profiles.store.values().iterator().next();
+        assertThat(profiles.bindCustomer(pending.withAsaasCustomer("cus_chosen", NOW), true)).isTrue();
+        org.mockito.Mockito.clearInvocations(asaas);
+        var first = service.submit(CONTACT_ID, inputWithPhone("(11) 99999-8888"));
+        org.mockito.Mockito.clearInvocations(asaas);
+
+        var second = service.submit(CONTACT_ID, inputWithPhone("(11) 99999-8888"));
+
+        assertThat(second.duplicate()).isTrue();
+        assertThat(second.profile()).isEqualTo(first.profile());
+        assertThat(second.profile().asaasCustomerId()).isEqualTo("cus_chosen");
+        assertThat(profiles.store).hasSize(1);
+        assertThat(profiles.store.values().iterator().next().id()).isEqualTo(pending.id());
+        verify(asaas).reconcileCustomerPhone("cus_chosen", "11999998888");
+        verify(asaas, never()).ensureCustomer(any());
+        verify(asaas, never()).reconcileBoundCustomer(any(), any());
+        verify(asaas, never()).createPixCharge(any());
+        verify(asaas, never()).createCardCheckout(any());
+    }
+
+    @Test
+    void financeDecisionAlsoDrivesChargeResolutionIdempotentlyWithoutLookup() {
+        when(asaas.ensureCustomer(any()))
+                .thenThrow(new FiscalReviewRequiredException("review"));
+        var original = inputWithPhone("(11) 99999-8888");
+        assertThatThrownBy(() -> service.submit(CONTACT_ID, original))
+                .isInstanceOf(FiscalReviewRequiredException.class);
+        var pending = profiles.store.values().iterator().next();
+        assertThat(profiles.bindCustomer(pending.withAsaasCustomer("cus_chosen", NOW), true)).isTrue();
+        org.mockito.Mockito.clearInvocations(asaas);
+        ReceptionConversation conversation = acceptedConversationWithTerms(TermsStatus.ACCEPTED);
+
+        assertThat(service.resolveAsaasCustomerId(conversation, NOW)).isEqualTo("cus_chosen");
+        assertThat(service.resolveAsaasCustomerId(conversation, NOW)).isEqualTo("cus_chosen");
+
+        verify(asaas, org.mockito.Mockito.times(2))
+                .reconcileCustomerPhone("cus_chosen", "11999998888");
+        verify(asaas, never()).ensureCustomer(any());
+        verify(asaas, never()).reconcileBoundCustomer(any(), any());
+        assertThat(profiles.store).hasSize(1);
+    }
+
+    @Test
+    void pendingReviewWithoutPhoneRemainsBlockedWithoutCallingTheProvider() {
+        when(asaas.ensureCustomer(any()))
+                .thenThrow(new FiscalReviewRequiredException("review"));
+
+        assertThatThrownBy(() -> service.submit(CONTACT_ID, input("Ana Souza", "52998224725")))
+                .isInstanceOf(FiscalReviewRequiredException.class);
+        var pending = profiles.store.values().iterator().next();
+        assertThat(pending.phone()).isNull();
+        assertThat(profiles.pendingReview(pending.id())).isTrue();
+        org.mockito.Mockito.clearInvocations(asaas);
+
+        assertThatThrownBy(() -> service.submit(CONTACT_ID, input("Ana Souza", "52998224725")))
+                .isInstanceOf(FiscalReviewRequiredException.class);
+
+        verifyNoInteractions(asaas);
+        assertThat(profiles.store).hasSize(1);
+        assertThat(profiles.pendingReview(pending.id())).isTrue();
+    }
+
+    @Test
+    void pendingReviewWithoutPhoneWinsOverAnyExistingBinding() {
+        service.submit(CONTACT_ID, input("Ana Souza", "52998224725"));
+        var profile = profiles.store.values().iterator().next();
+        profiles.forcePending(profile.id());
+        org.mockito.Mockito.clearInvocations(asaas);
+        ReceptionConversation conversation = acceptedConversationWithTerms(TermsStatus.ACCEPTED);
+
+        assertThatThrownBy(() -> service.resolveAsaasCustomerId(conversation, NOW))
+                .isInstanceOf(FiscalReviewRequiredException.class)
+                .hasMessageContaining("awaiting finance");
+        assertThatThrownBy(() -> service.submit(CONTACT_ID, input("Ana Souza", "52998224725")))
+                .isInstanceOf(FiscalReviewRequiredException.class)
+                .hasMessageContaining("awaiting finance");
+
+        verifyNoInteractions(asaas);
+    }
+
+    @Test
+    void newDuplicateOnAnAutoBoundProfileReopensReviewInsteadOfTouchingTheProvider() {
+        service.submit(CONTACT_ID, inputWithPhone("(11) 98888-7777"));
+        var bound = profiles.store.values().iterator().next();
+        assertThat(profiles.reviewedByFinance(bound.id())).isFalse();
+        org.mockito.Mockito.clearInvocations(asaas);
+        when(asaas.reconcileBoundCustomer(eq("cus_1"), any()))
+                .thenThrow(new FiscalReviewRequiredException("more than one customer"));
+
+        assertThatThrownBy(() -> service.submit(CONTACT_ID, inputWithPhone("(11) 99999-8888")))
+                .isInstanceOf(FiscalReviewRequiredException.class)
+                .hasMessageContaining("more than one");
+
+        var reopened = profiles.findByConversationId("conversation-1").orElseThrow();
+        assertThat(reopened.id()).isEqualTo(bound.id());
+        assertThat(reopened.asaasCustomerId()).isNull();
+        assertThat(profiles.pendingReview(bound.id())).isTrue();
+        assertThat(profiles.pendingReviews()).extracting(FiscalProfile::id).containsExactly(bound.id());
+        verify(asaas).reconcileBoundCustomer(eq("cus_1"), any());
+        verify(asaas, never()).ensureCustomer(any());
+        verify(asaas, never()).reconcileCustomerPhone(any(), any());
+        verify(asaas, never()).createPixCharge(any());
+        verify(asaas, never()).createCardCheckout(any());
+
+        org.mockito.Mockito.clearInvocations(asaas);
+        ReceptionConversation conversation = acceptedConversationWithTerms(TermsStatus.ACCEPTED);
+        assertThatThrownBy(() -> service.resolveAsaasCustomerId(conversation, NOW))
+                .isInstanceOf(FiscalReviewRequiredException.class);
+        verifyNoInteractions(asaas);
+    }
+
+    @Test
+    void inconsistentLookupOnAutoBoundProfileIsNeverTreatedAsAResolvedDuplicate() {
+        service.submit(CONTACT_ID, inputWithPhone("(11) 98888-7777"));
+        var bound = profiles.store.values().iterator().next();
+        org.mockito.Mockito.clearInvocations(asaas);
+        when(asaas.reconcileBoundCustomer(eq("cus_1"), any()))
+                .thenThrow(new FiscalReviewRequiredException("inconsistent customer lookup"));
+
+        assertThatThrownBy(() -> service.submit(CONTACT_ID, inputWithPhone("(11) 99999-8888")))
+                .isInstanceOf(FiscalReviewRequiredException.class)
+                .hasMessageContaining("inconsistent");
+
+        assertThat(profiles.pendingReview(bound.id())).isTrue();
+        assertThat(profiles.findByConversationId("conversation-1").orElseThrow().asaasCustomerId()).isNull();
+        verify(asaas, never()).reconcileCustomerPhone(any(), any());
+        verify(asaas, never()).ensureCustomer(any());
+    }
+
+    @Test
+    void autoBoundRetryIsIdempotentAndOnlyReconcilesTheSameCustomer() {
+        when(asaas.reconcileBoundCustomer(eq("cus_1"), any()))
+                .thenReturn(new AsaasCustomer("cus_1", "Ana Souza", "52998224725"));
+        var first = service.submit(CONTACT_ID, inputWithPhone("(11) 99999-8888"));
+        org.mockito.Mockito.clearInvocations(asaas);
+
+        var second = service.submit(CONTACT_ID, inputWithPhone("(11) 99999-8888"));
+
+        assertThat(second.duplicate()).isTrue();
+        assertThat(second.profile()).isEqualTo(first.profile());
+        assertThat(second.profile().asaasCustomerId()).isEqualTo("cus_1");
+        assertThat(profiles.store).hasSize(1);
+        verify(asaas).reconcileBoundCustomer(eq("cus_1"), any());
+        verify(asaas, never()).ensureCustomer(any());
+        verify(asaas, never()).reconcileCustomerPhone(any(), any());
+        verify(asaas, never()).createPixCharge(any());
+        verify(asaas, never()).createCardCheckout(any());
     }
 }
