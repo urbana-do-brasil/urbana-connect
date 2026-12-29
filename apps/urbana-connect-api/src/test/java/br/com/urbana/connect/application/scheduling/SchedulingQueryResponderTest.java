@@ -13,6 +13,39 @@ class SchedulingQueryResponderTest {
     private static final String OTHER_BOOKING = "https://calendar.app.google/fixture-quarto-booking";
 
     @Test
+    void leadingEnvironmentMissingHasNoSimulatorLink() {
+        var first = view("one", "Sala 1", "HANDOFF_READY", BOOKING, NOW, null);
+        assertThat(SchedulingQueryResponder.confirmedLinks(List.of(first),
+                "Para a Sala 2, pode reenviar o link da agenda?")).isEmpty();
+    }
+
+    @Test
+    void leadingEnvironmentRespectsNumbersCourtesyAndAmbiguity() {
+        var first = view("one", "Sala 1", "HANDOFF_READY", BOOKING, NOW, null);
+        var tenth = view("ten", "Sala 10", "HANDOFF_READY", OTHER_BOOKING, NOW, null);
+        var units = List.of(first, tenth);
+        for (String query : List.of("Para a Sala, pode reenviar o link da agenda?",
+                "Para a Sala 2, pode reenviar o link da agenda?",
+                "Para a Sala 1 ou Sala 10, pode reenviar o link da agenda?",
+                "Para a Sala 1, envie o link da agenda da Sala 10")) {
+            assertThat(SchedulingQueryResponder.respond(units, query).channelMessage())
+                    .as(query).isEqualTo(SchedulingQueryResponder.NO_HANDOFF_MESSAGE);
+            assertThat(SchedulingQueryResponder.confirmedLinks(units, query)).as(query).isEmpty();
+        }
+        String exact = "Por favor, para a Sala 10, pode reenviar o link da agenda?";
+        assertThat(SchedulingQueryResponder.respond(units, exact).channelMessage())
+                .contains(OTHER_BOOKING).doesNotContain(BOOKING);
+        assertThat(SchedulingQueryResponder.confirmedLinks(units, exact))
+                .extracting(SchedulingQueryResponder.ConfirmedLink::bookingUrl).containsExactly(OTHER_BOOKING);
+        for (String query : List.of("Pode reenviar o link da agenda, por favor?",
+                "Para o Decor Interiores, pode reenviar o link da agenda?")) {
+            assertThat(SchedulingQueryResponder.respond(units, query).channelMessage())
+                    .contains(BOOKING, OTHER_BOOKING);
+            assertThat(SchedulingQueryResponder.confirmedLinks(units, query)).hasSize(2);
+        }
+    }
+
+    @Test
     void confirmedUnitReturnsItsOwnLinkInTheChannelAndRedactsTheTranscript() {
         var response = SchedulingQueryResponder.respond(List.of(
                 view("unit-sala", "Sala", "HANDOFF_READY", BOOKING, NOW, null)));

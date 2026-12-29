@@ -27,6 +27,10 @@ public final class SchedulingQueryResponder {
 
     private static final Pattern UNIT_PREFIX = Pattern.compile(
             "\\b(?:unidade|ambiente|item)\\s+([a-z0-9]+)\\b");
+    private static final Pattern AGENDA = Pattern.compile("\\b(?:agenda|agendamento)\\b");
+    private static final Pattern LEADING_QUALIFIER = Pattern.compile(
+            "\\b(?:para|pra|pro)\\s+(?:(?:a|o|as|os)\\s+)?(.+?)"
+                    + "(?=\\s+(?:pode|poderia|consegue|envie|mande|reenvie|reenviar|enviar|mandar|link|url)\\b|$)");
     private static final Pattern AGENDA_QUALIFIER = Pattern.compile(
             "\\b(?:agenda|agendamento)\\s+(?:da|do|de|para|pra|pro)\\s+"
                     + "(?:(?:a|o|as|os)\\s+)?(.+)$");
@@ -106,7 +110,12 @@ public final class SchedulingQueryResponder {
         if (query.isEmpty()) {
             return latest;
         }
-        List<String> qualifierTokens = qualifierTokens(query);
+        List<String> leading = leadingQualifier(query);
+        List<String> trailing = qualifierTokens(AGENDA_QUALIFIER.matcher(query));
+        if (!leading.isEmpty() && !trailing.isEmpty() && !sameTokens(leading, trailing)) {
+            return List.of();
+        }
+        List<String> qualifierTokens = leading.isEmpty() ? trailing : leading;
         List<SchedulingHandoffService.SchedulingHandoffView> byEnvironment = latest.stream()
                 .filter(view -> matchesEnvironment(view, qualifierTokens))
                 .toList();
@@ -182,8 +191,16 @@ public final class SchedulingQueryResponder {
         return false;
     }
 
-    private static List<String> qualifierTokens(String normalizedQuery) {
-        Matcher matcher = AGENDA_QUALIFIER.matcher(normalizedQuery);
+    private static List<String> leadingQualifier(String query) {
+        Matcher agenda = AGENDA.matcher(query);
+        if (!agenda.find()) {
+            return List.of();
+        }
+        List<String> tokens = qualifierTokens(LEADING_QUALIFIER.matcher(query.substring(0, agenda.start()).trim()));
+        return tokens.equals(List.of("mim")) ? List.of() : tokens;
+    }
+
+    private static List<String> qualifierTokens(Matcher matcher) {
         if (!matcher.find()) {
             return List.of();
         }
