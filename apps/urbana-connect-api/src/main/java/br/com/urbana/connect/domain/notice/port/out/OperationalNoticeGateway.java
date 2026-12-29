@@ -62,6 +62,15 @@ public interface OperationalNoticeGateway {
     Optional<OperationalNotice> resolveUnknown(String id, long expectedVersion,
                                                boolean accepted, String reference, Instant now);
 
+    /**
+     * Reopens only an approval notice cancelled by the old notice-consent
+     * rule. Other cancellations stay terminal and untouched.
+     */
+    default Optional<OperationalNotice> rearmCancelledBriefingApproval(String id, long expectedVersion,
+                                                                       Instant now) {
+        return Optional.empty();
+    }
+
     record InsertResult(OperationalNotice notice, boolean created) {
     }
 }

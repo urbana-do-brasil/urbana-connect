@@ -149,6 +149,10 @@ PENDING -> CLAIMED -> SENDING -> SENT
   tentar novamente, sem alterar o handoff durante a espera (`RETRY_BACKOFF`).
 - `resolveUnknown` é o seam do operador: registra `SENT` somente depois de
   confirmação externa, ou cancela com referência. Não envia nada.
+- Um aviso de aprovação (`BRIEFING_APPROVED`) cancelado pela regra antiga de
+  consentimento (`CONSENT_WITHDRAWN`) é rearmado uma vez para `PENDING` quando
+  o handoff ainda está na fila. Cancelamentos por expurgo, revisão obsoleta ou
+  decisão do operador continuam terminais.
 - **Consulta de agenda no chat (#126).** Com o agendamento habilitado, uma
   pergunta explícita sobre agenda, horário ou link da agenda é respondida pelo
   backend com o estado durável do handoff daquele contato e conversa, sem

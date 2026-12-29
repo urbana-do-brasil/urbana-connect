@@ -17,11 +17,13 @@ import br.com.urbana.connect.application.notice.NoticePreferenceService;
 import br.com.urbana.connect.application.notice.OperationalNoticeService;
 import br.com.urbana.connect.application.reception.ReceptionTurnCoordinator;
 import br.com.urbana.connect.domain.notice.model.NoticeDeliveryReceipt;
+import br.com.urbana.connect.domain.notice.model.NoticeKind;
 import br.com.urbana.connect.domain.notice.model.NoticePreferenceStatus;
 import br.com.urbana.connect.domain.notice.model.NoticeStatus;
 import br.com.urbana.connect.domain.notice.model.OperationalNotice;
 import br.com.urbana.connect.domain.notice.model.OutboundNotice;
 import br.com.urbana.connect.domain.notice.port.out.NoticeTransport;
+import br.com.urbana.connect.domain.notice.port.out.OperationalNoticeGateway;
 import br.com.urbana.connect.domain.scheduling.model.UnitSchedulingHandoff;
 import br.com.urbana.connect.domain.scheduling.port.out.UnitSchedulingHandoffGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.MongoReceptionTranscriptGateway;
@@ -51,6 +53,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -175,6 +178,8 @@ class SchedulingHandoffIntegrationTest {
     private NoticePreferenceService preferences;
     @Autowired
     private OperationalNoticeService notices;
+    @Autowired
+    private OperationalNoticeGateway noticeGateway;
     @Autowired
     private MutableClock clock;
 
@@ -385,6 +390,40 @@ class SchedulingHandoffIntegrationTest {
         UnitSchedulingHandoff recovered = handoffs.findByBriefingRevision(briefing, 1).orElseThrow();
         assertThat(recovered.isHandoffReady()).isTrue();
         assertThat(recovered.sentAt()).isNotNull();
+        assertThat(TRANSPORT.attempts).hasSize(1);
+        assertThat(TRANSPORT.sent).hasSize(1);
+        scheduling.reconcileApproved();
+        scheduling.dispatchPending();
+        assertThat(TRANSPORT.attempts).hasSize(1);
+    }
+
+    @Test
+    void oldConsentCancellationIsRearmedOnceAndDeliveredWithoutConsent() throws Exception {
+        conversation("conv-old-rule", "poc:ana", false, START.minus(Duration.ofHours(1)));
+        String briefing = awaitingReviewWithPreference("antigo", "conv-old-rule", "poc:ana",
+                "Sala", NoticePreferenceStatus.WITHDRAWN);
+        approve(briefing).andExpect(status().isOk());
+        Instant now = clock.instant();
+        String unit = "unit-antigo";
+        String handoffId = UUID.nameUUIDFromBytes((briefing + ":1").getBytes(StandardCharsets.UTF_8))
+                .toString();
+        handoffs.insertIfAbsent(UnitSchedulingHandoff.queued(handoffId, briefing, 1,
+                "charge-antigo", unit, "conv-old-rule", "poc:ana", "arch-demo",
+                "DECOR_INTERIORES", "Decor Interiores", "Sala", BOOKING_URL, now));
+        noticeGateway.insertIfAbsent(new OperationalNotice("notice:approved:" + handoffId,
+                NoticeKind.BRIEFING_APPROVED, "poc:ana", "conv-old-rule", unit, "charge-antigo",
+                briefing, 1, handoffId, "DECOR_INTERIORES", "Decor Interiores", "Sala",
+                BOOKING_URL, NoticeStatus.CANCELLED, "CONSENT_WITHDRAWN", null, null, null, null,
+                null, null, 0, null, null, now, now, 1));
+
+        scheduling.reconcileApproved();
+
+        UnitSchedulingHandoff recovered = handoffs.findById(handoffId).orElseThrow();
+        OperationalNotice delivered = notices.find("notice:approved:" + handoffId).orElseThrow();
+        assertThat(recovered.isHandoffReady()).isTrue();
+        assertThat(recovered.sentAt()).isNotNull();
+        assertThat(delivered.status()).isEqualTo(NoticeStatus.SENT);
+        assertThat(delivered.attemptCount()).isOne();
         assertThat(TRANSPORT.attempts).hasSize(1);
         assertThat(TRANSPORT.sent).hasSize(1);
         scheduling.reconcileApproved();

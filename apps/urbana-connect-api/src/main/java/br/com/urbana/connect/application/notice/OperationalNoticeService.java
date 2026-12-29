@@ -206,11 +206,17 @@ public final class OperationalNoticeService {
         if (!properties.isEnabled()) {
             return Optional.empty();
         }
-        return Optional.of(enqueue(OperationalNotice.briefingApproved(handoff.id(),
+        OperationalNotice current = enqueue(OperationalNotice.briefingApproved(handoff.id(),
                 handoff.briefingId(), handoff.briefingRevision(), handoff.chargeId(),
                 handoff.contractingUnitId(), handoff.conversationId(), handoff.contactId(),
                 handoff.serviceType(), handoff.serviceName(), handoff.environmentName(),
-                handoff.bookingUrl(), clock.instant())));
+                handoff.bookingUrl(), clock.instant()));
+        if (current.status() == NoticeStatus.CANCELLED
+                && CONSENT_WITHDRAWN.equals(current.blockedReason())) {
+            return Optional.of(notices.rearmCancelledBriefingApproval(
+                    current.id(), current.version(), clock.instant()).orElse(current));
+        }
+        return Optional.of(current);
     }
 
     public Optional<OperationalNotice> find(String noticeId) {

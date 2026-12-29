@@ -277,6 +277,23 @@ final class NoticeTestSupport {
         }
 
         @Override
+        public Optional<OperationalNotice> rearmCancelledBriefingApproval(String id, long expectedVersion,
+                                                                          Instant now) {
+            OperationalNotice current = values.get(id);
+            if (current == null || current.status() != NoticeStatus.CANCELLED
+                    || current.kind() != br.com.urbana.connect.domain.notice.model.NoticeKind.BRIEFING_APPROVED
+                    || !"CONSENT_WITHDRAWN".equals(current.blockedReason())
+                    || current.version() != expectedVersion) {
+                return Optional.empty();
+            }
+            OperationalNotice rearmed = copy(current, NoticeStatus.PENDING, null, null, null, null,
+                    current.deliveryMode(), null, null, current.attemptCount(),
+                    current.lastAttemptAt(), null, now, current.version() + 1);
+            values.put(id, rearmed);
+            return Optional.of(rearmed);
+        }
+
+        @Override
         public Optional<OperationalNotice> resolveUnknown(String id, long expectedVersion,
                                                           boolean accepted, String reference,
                                                           Instant now) {
