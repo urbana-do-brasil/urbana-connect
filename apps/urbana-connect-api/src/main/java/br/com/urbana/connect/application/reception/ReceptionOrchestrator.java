@@ -1768,6 +1768,7 @@ public final class ReceptionOrchestrator {
         String target = label == null || label.isBlank() ? "" : " de " + label;
         return switch (result.outcome()) {
             case CLARIFICATION_REQUIRED -> briefingClarificationMessage(result);
+            case UNKNOWN_UNIT -> briefingUnknownUnitMessage(result);
             case PAYMENT_PENDING -> "O briefing" + target
                     + " ainda não foi liberado. Ele fica disponível após a confirmação do pagamento.";
             case PAYMENT_UNDER_REVIEW -> "O pagamento" + target
@@ -1794,18 +1795,73 @@ public final class ReceptionOrchestrator {
         } else {
             message.append("Encontrei mais de uma contratação com esse nome. ");
         }
-        if (!pending.isEmpty()) {
-            if (pending.size() == 1) {
-                message.append("O briefing de ").append(pending.getFirst())
-                        .append(" ainda aguarda a confirmação do pagamento. ");
-            } else {
-                message.append("Os briefings de ").append(joinPortuguese(pending))
-                        .append(" ainda aguardam a confirmação do pagamento. ");
-            }
+        String pendingSentence = pendingOptionsSentence(pending);
+        if (!pendingSentence.isEmpty()) {
+            message.append(pendingSentence).append(" ");
         }
-        message.append("Qual deles você quer receber? Responda com o ambiente e a expressão "
-                + "“link do briefing”, por exemplo: link do briefing da sala.");
+        if (!released.isEmpty()) {
+            boolean needsService = released.stream().anyMatch(option -> option.contains(" ("));
+            message.append("Qual deles você quer receber? Responda com o ambiente");
+            if (needsService) {
+                message.append(", o serviço");
+            }
+            message.append(" e a expressão “link do briefing”, por exemplo: ")
+                    .append(exampleBriefingRequest(released.getFirst())).append(".");
+        } else {
+            message.append("Qual deles você quer consultar? Responda com o ambiente, o serviço "
+                    + "e a expressão “link do briefing”.");
+        }
         return message.toString();
+    }
+
+    private static String briefingUnknownUnitMessage(
+            BriefingLinkDeliveryService.ReissueResult result) {
+        List<String> released = result.options();
+        List<String> pending = result.pendingOptions();
+        StringBuilder message = new StringBuilder(
+                "Não encontrei um briefing para esse ambiente ou serviço.");
+        if (!released.isEmpty()) {
+            message.append(" Você tem briefing liberado para ")
+                    .append(joinPortuguese(released)).append(".");
+        }
+        String pendingSentence = pendingOptionsSentence(pending);
+        if (!pendingSentence.isEmpty()) {
+            message.append(" ").append(pendingSentence);
+        }
+        if (!released.isEmpty()) {
+            boolean needsService = released.stream().anyMatch(option -> option.contains(" ("));
+            message.append(" Para receber, responda com o ambiente");
+            if (needsService) {
+                message.append(", o serviço");
+            }
+            message.append(" e a expressão “link do briefing”, por exemplo: ")
+                    .append(exampleBriefingRequest(released.getFirst())).append(".");
+        } else {
+            message.append(" Confira o ambiente ou o serviço e tente novamente.");
+        }
+        return message.toString();
+    }
+
+    private static String pendingOptionsSentence(List<String> pending) {
+        if (pending.isEmpty()) {
+            return "";
+        }
+        if (pending.size() == 1) {
+            return "O briefing de " + pending.getFirst()
+                    + " ainda aguarda a confirmação do pagamento.";
+        }
+        return "Os briefings de " + joinPortuguese(pending)
+                + " ainda aguardam a confirmação do pagamento.";
+    }
+
+    private static String exampleBriefingRequest(String option) {
+        int separator = option.indexOf(" (");
+        if (separator > 0 && option.endsWith(")")) {
+            String environment = option.substring(0, separator);
+            String service = option.substring(separator + 2, option.length() - 1);
+            return "link do briefing para " + environment + " com " + service;
+        }
+        return "link do briefing para " + option;
     }
 
     private static String joinPortuguese(List<String> values) {

@@ -419,6 +419,14 @@ class RecurringPurchaseRegressionIntegrationTest {
                 .contains("Reenviei o link")
                 .doesNotContain("https://");
 
+        var unknownTurn = orchestrator.process(new InboundConversationEvent(
+                "briefing-cozinha-103", CONTACT, ReceptionMessageType.TEXT,
+                "Pode reenviar o link do briefing da cozinha?", turnAt.plusSeconds(3)));
+        assertThat(unknownTurn.output().message())
+                .contains("Não encontrei", "sala", "quarto", "link do briefing")
+                .doesNotContain("https://", "unit_", "charge-");
+        assertThat(sessions.chatCalls).isZero();
+
         assertThat(webhook.process(pixPaid("evt-second-paid", secondProviderId, secondChargeId,
                 new BigDecimal("400.00")), "hash-second").name()).isEqualTo("RELEASED");
         Map<String, Object> secondPaid = getOpenOrder();
@@ -430,6 +438,120 @@ class RecurringPurchaseRegressionIntegrationTest {
         assertThat(unitCharges.findById(secondChargeId).orElseThrow().released()).isTrue();
         assertThat(fakeAsaas.requests).hasSize(2);
         assertThat(fakeAsaas.canceledProviderIds).isEmpty();
+
+        String secondHashAfterRelease = unitCharges.findById(secondChargeId).orElseThrow()
+                .briefingTokenHash();
+        String salaHashAfterSecondRelease = jointCharges.findById(firstChargeId).orElseThrow()
+                .itemByContractingUnitId(firstSalaUnit).orElseThrow().briefingTokenHash();
+        String quartoHashAfterSecondRelease = jointCharges.findById(firstChargeId).orElseThrow()
+                .itemByContractingUnitId(firstQuartoUnit).orElseThrow().briefingTokenHash();
+        Instant afterPaymentAt = clock.instant().plusSeconds(5);
+        var currentReleasedTurn = orchestrator.process(new InboundConversationEvent(
+                "briefing-atual-outra-103", CONTACT, ReceptionMessageType.TEXT,
+                "Pode reenviar o link do briefing?", afterPaymentAt));
+        assertThat(currentReleasedTurn.output().message())
+                .contains("mais de um briefing", "sala", "quarto", "varanda", "Qual deles")
+                .doesNotContain("https://");
+        assertThat(sessions.chatCalls).isZero();
+        assertThat(unitCharges.findById(secondChargeId).orElseThrow().briefingTokenHash())
+                .isEqualTo(secondHashAfterRelease);
+        assertThat(jointCharges.findById(firstChargeId).orElseThrow()
+                .itemByContractingUnitId(firstSalaUnit).orElseThrow().briefingTokenHash())
+                .isEqualTo(salaHashAfterSecondRelease);
+        assertThat(jointCharges.findById(firstChargeId).orElseThrow()
+                .itemByContractingUnitId(firstQuartoUnit).orElseThrow().briefingTokenHash())
+                .isEqualTo(quartoHashAfterSecondRelease);
+    }
+
+    @Test
+    void twoReleasedSalasWithDifferentServicesAreDisambiguatedByServiceThroughOrchestrator() {
+        addItem("msg-sala-interiores", "Quero Decor Interiores para a sala.",
+                "Decor Interiores", "sala");
+        addItem("msg-sala-pintura", "Quero Decor Pintura para a sala.",
+                "Decor Pintura", "sala");
+        prepareAndAcceptFirstItem("terms-sala-interiores",
+                "https://fixtures.urbana.local/terms/decor-interiores", 1);
+        prepareAndAcceptFirstItem("terms-sala-pintura",
+                "https://fixtures.urbana.local/terms/decor-pintura", 2);
+        submitFiscalData();
+        Map<String, Object> prepared = prepareOrderPayment();
+        assertThat(prepared.get("mode")).isEqualTo("JOINT");
+        String chargeId = prepared.get("chargeId").toString();
+        String providerId = prepared.get("providerChargeId").toString();
+        ContractingOrder order = orderGateway.findByConversationId(CONVERSATION).orElseThrow();
+        String interioresUnit = order.items().stream()
+                .filter(item -> item.serviceType().equals("DECOR_INTERIORES"))
+                .findFirst().orElseThrow().contractingUnitId();
+        String pinturaUnit = order.items().stream()
+                .filter(item -> item.serviceType().equals("DECOR_PINTURA"))
+                .findFirst().orElseThrow().contractingUnitId();
+        assertThat(webhook.process(pixPaid("evt-salas-paid", providerId, chargeId,
+                new BigDecimal("650.00")), "hash-salas").name()).isEqualTo("RELEASED");
+        String interioresHash = jointCharges.findById(chargeId).orElseThrow()
+                .itemByContractingUnitId(interioresUnit).orElseThrow().briefingTokenHash();
+        String pinturaHash = jointCharges.findById(chargeId).orElseThrow()
+                .itemByContractingUnitId(pinturaUnit).orElseThrow().briefingTokenHash();
+
+        BriefingLinkDeliveryService reissue = new BriefingLinkDeliveryService(
+                conversationGateway, unitCharges, jointCharges, properties);
+        reissue.setBriefingRetentionGateway(retentionGateway);
+        reissue.setBriefingLocatorVault(locatorVault);
+        reissue.setContractingOrders(orderGateway);
+        MemoryTurns turns = new MemoryTurns();
+        FakeHermesSessions sessions = new FakeHermesSessions();
+        ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
+                new HermesSessionService(sessions, new MemoryLinks(), clock),
+                conversationGateway, facts, transcript, turns, policy,
+                new ReceptionTurnCoordinator(), clock);
+        orchestrator.setBriefingLinkDeliveryService(reissue);
+        Instant turnAt = clock.instant().plusSeconds(5);
+
+        var ambiguous = orchestrator.process(new InboundConversationEvent(
+                "briefing-salas-ambiguo-103", CONTACT, ReceptionMessageType.TEXT,
+                "Pode reenviar o link do briefing da sala?", turnAt));
+        assertThat(ambiguous.output().message())
+                .contains("sala (Decor Interiores)", "sala (Decor Pintura)",
+                        "serviço", "link do briefing")
+                .doesNotContain("https://", "unit_", "charge-");
+        assertThat(sessions.chatCalls).isZero();
+        assertThat(jointCharges.findById(chargeId).orElseThrow()
+                .itemByContractingUnitId(interioresUnit).orElseThrow().briefingTokenHash())
+                .isEqualTo(interioresHash);
+        assertThat(jointCharges.findById(chargeId).orElseThrow()
+                .itemByContractingUnitId(pinturaUnit).orElseThrow().briefingTokenHash())
+                .isEqualTo(pinturaHash);
+
+        var selected = orchestrator.process(new InboundConversationEvent(
+                "briefing-salas-pintura-103", CONTACT, ReceptionMessageType.TEXT,
+                "Pode reenviar o link do briefing da sala do Decor Pintura?",
+                turnAt.plusSeconds(1)));
+        assertThat(selected.output().message())
+                .contains("briefing (sala)", "http://localhost:8080/briefing/");
+        assertThat(sessions.chatCalls).isZero();
+        String selectedLine = selected.output().message().lines().findFirst().orElseThrow();
+        String selectedUrl = selectedLine.substring(selectedLine.indexOf("http://"));
+        BriefingPageService.BriefingAccess selectedAccess = briefingPageService.access(
+                selectedUrl.substring(selectedUrl.lastIndexOf('/') + 1));
+        assertThat(selectedAccess.found()).isTrue();
+        assertThat(selectedAccess.released()).isTrue();
+        assertThat(selectedAccess.contractingUnitId()).isEqualTo(pinturaUnit);
+        assertThat(selectedAccess.environmentLabel()).isEqualTo("sala");
+
+        var other = orchestrator.process(new InboundConversationEvent(
+                "briefing-salas-interiores-103", CONTACT, ReceptionMessageType.TEXT,
+                "Pode reenviar o link do briefing do Decor Interiores?",
+                turnAt.plusSeconds(2)));
+        assertThat(other.output().message())
+                .contains("briefing (sala)", "http://localhost:8080/briefing/");
+        assertThat(sessions.chatCalls).isZero();
+        String otherLine = other.output().message().lines().findFirst().orElseThrow();
+        String otherUrl = otherLine.substring(otherLine.indexOf("http://"));
+        BriefingPageService.BriefingAccess otherAccess = briefingPageService.access(
+                otherUrl.substring(otherUrl.lastIndexOf('/') + 1));
+        assertThat(otherAccess.found()).isTrue();
+        assertThat(otherAccess.released()).isTrue();
+        assertThat(otherAccess.contractingUnitId()).isEqualTo(interioresUnit);
+        assertThat(otherAccess.environmentLabel()).isEqualTo("sala");
     }
 
     @Test

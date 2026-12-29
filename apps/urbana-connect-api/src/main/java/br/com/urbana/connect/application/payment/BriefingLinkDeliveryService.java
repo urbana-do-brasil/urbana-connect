@@ -27,12 +27,15 @@ import java.util.Base64;
 import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Reissues the protected briefing locator for a verified customer message.
@@ -43,6 +46,30 @@ import java.util.regex.Pattern;
 public final class BriefingLinkDeliveryService {
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final int TOKEN_BYTES = 32;
+    private static final Set<String> GENERIC_REQUEST_WORDS = Set.copyOf(List.of(
+            "briefing", "questionario", "link", "url", "endereco", "acesso",
+            "reenviar", "reenvie", "reenvio", "manda", "mandar", "mande", "perdi",
+            "perdido", "recuperar", "recupere", "receber", "recebo", "enviar", "envie",
+            "envia", "agenda", "agendamento", "agendar",
+            "pode", "poderia", "consegue", "conseguir", "consigo", "quero", "queria",
+            "gostaria", "preciso", "precisa", "precisando", "solicito", "solicitar",
+            "pedir", "pede", "pedindo", "por", "favor", "gentileza", "pfv", "pf",
+            "obrigado", "obrigada", "grato", "grata",
+            "o", "a", "os", "as", "um", "uma", "uns", "umas", "me", "mim", "comigo",
+            "eu", "nos", "voce", "vc", "meu", "minha", "meus", "minhas", "seu", "sua",
+            "deste", "desta", "desse", "dessa", "disso", "isto", "isso", "este", "esta",
+            "esse", "essa", "de", "do", "da", "dos", "das", "em", "no", "na", "nos",
+            "nas", "para", "pra", "pro", "pras", "pros", "com", "sem", "sobre", "ao",
+            "aos", "pelo", "pela", "pelos", "pelas", "e", "ou", "que", "qual", "quais",
+            "como", "onde", "quando", "se", "ja", "nao", "sim", "tambem", "so", "ainda",
+            "agora", "depois", "antes", "novamente", "aqui", "ai", "la", "hoje", "ontem",
+            "recentemente", "antigo", "antiga", "anterior", "passado", "passada", "mais",
+            "vez", "tudo", "bem", "oi", "ola",
+            "ver", "verificar", "conferir", "checar", "confirmar", "achar", "encontrar",
+            "localizar", "abrir", "acessar", "preencher", "concluir", "terminar", "fazer",
+            "responder", "usar", "clicar", "estou", "estava", "tentando", "tentar",
+            "tentei", "mensagem", "conversa", "chat", "historico", "email", "whatsapp",
+            "telefone", "celular", "projeto", "ambiente", "servico"));
 
     private final ReceptionConversationGateway conversations;
     private final PaymentChargeGateway charges;
@@ -79,7 +106,7 @@ public final class BriefingLinkDeliveryService {
 
     /**
      * Reissue without conversational context (automatic simulator delivery).
-     * Ambiguity among multiple released briefings is refused instead of guessed.
+     * Keeps the projected unit when it is released; older ambiguity is refused.
      */
     public Optional<String> reissueCurrentLink(String contactId, Instant now) {
         return reissueRequestedLink(contactId, null, now).linkOptional();
@@ -94,9 +121,10 @@ public final class BriefingLinkDeliveryService {
      * Resolve a customer reissue request against the units of this conversation.
      * An explicit environment/service is honored even when its charge is not
      * released, so a pending or reviewed purchase never falls back to another
-     * unit. Without an explicit unit, the current released unit is preferred;
-     * otherwise a single eligible released briefing is recovered, while two or
-     * more eligible briefings require clarification.
+     * unit. An explicit unknown target never falls back either. Without an
+     * explicit unit, a single eligible released briefing is recovered, while
+     * two or more eligible briefings require clarification (except automatic
+     * simulator delivery, which keeps the projected released unit).
      */
     public ReissueResult reissueRequestedLink(String contactId, String requestText, Instant now) {
         Objects.requireNonNull(contactId, "contactId");
@@ -111,37 +139,55 @@ public final class BriefingLinkDeliveryService {
             return ReissueResult.noBriefing();
         }
         List<UnitBriefing> catalog = catalog(conversation);
-        List<UnitBriefing> matches = matchingUnits(catalog, requestText);
-        if (!matches.isEmpty()) {
-            return resolveMatched(conversation, matches, base, now);
+        RequestSelection selection = selectRequest(catalog, requestText);
+        if (selection.explicitUnknown()) {
+            return resolveUnknownTarget(catalog);
         }
-        return resolveUnspecified(conversation, catalog, base, now);
+        if (!selection.matches().isEmpty()) {
+            return resolveMatched(conversation, selection.matches(), base, now);
+        }
+        return resolveUnspecified(conversation, catalog, base, now, requestText == null);
+    }
+
+    private ReissueResult resolveUnknownTarget(List<UnitBriefing> catalog) {
+        List<UnitBriefing> eligible = new ArrayList<>();
+        for (UnitBriefing unit : catalog) {
+            if (unit.state() == UnitState.RELEASED && !contentBlocked(unit.unitId())) {
+                eligible.add(unit);
+            }
+        }
+        List<UnitBriefing> pending = catalog.stream()
+                .filter(unit -> unit.state() == UnitState.PAYMENT_PENDING)
+                .toList();
+        List<UnitBriefing> context = new ArrayList<>(eligible);
+        context.addAll(pending);
+        return ReissueResult.unknownTarget(
+                distinctOptionLabels(eligible, context),
+                distinctOptionLabels(pending, context));
     }
 
     private ReissueResult resolveMatched(ReceptionConversation conversation,
                                          List<UnitBriefing> matches,
                                          String base, Instant now) {
         if (matches.size() > 1) {
-            List<String> releasedOptions = matches.stream()
+            List<UnitBriefing> releasedUnits = matches.stream()
                     .filter(unit -> unit.state() == UnitState.RELEASED)
-                    .map(BriefingLinkDeliveryService::labelOf)
-                    .filter(Objects::nonNull)
-                    .distinct()
                     .toList();
-            List<String> pending = matches.stream()
+            List<UnitBriefing> pendingUnits = matches.stream()
                     .filter(unit -> unit.state() == UnitState.PAYMENT_PENDING)
-                    .map(BriefingLinkDeliveryService::labelOf)
-                    .filter(Objects::nonNull)
+                    .toList();
+            List<UnitBriefing> context = new ArrayList<>(releasedUnits);
+            context.addAll(pendingUnits);
+            if (context.isEmpty()) {
+                context = new ArrayList<>(matches);
+            }
+            List<String> releasedOptions = distinctOptionLabels(releasedUnits, context);
+            List<String> pending = distinctOptionLabels(pendingUnits, context).stream()
                     .filter(label -> !releasedOptions.contains(label))
-                    .distinct()
                     .toList();
             if (releasedOptions.isEmpty() && pending.isEmpty()) {
-                List<String> labels = matches.stream()
-                        .map(BriefingLinkDeliveryService::labelOf)
-                        .filter(Objects::nonNull)
-                        .distinct()
-                        .toList();
-                return ReissueResult.clarification(labels, List.of());
+                return ReissueResult.clarification(
+                        distinctOptionLabels(matches, matches), List.of());
             }
             return ReissueResult.clarification(releasedOptions, pending);
         }
@@ -163,32 +209,46 @@ public final class BriefingLinkDeliveryService {
 
     private ReissueResult resolveUnspecified(ReceptionConversation conversation,
                                              List<UnitBriefing> catalog,
-                                             String base, Instant now) {
+                                             String base, Instant now,
+                                             boolean automaticDelivery) {
         UnitBriefing current = catalog.stream()
                 .filter(unit -> unit.unitId().equals(conversation.contractingUnitId()))
                 .findFirst()
                 .orElse(null);
-        if (current != null && current.state() == UnitState.RELEASED) {
-            return reissueSpecific(conversation, current, base, now);
-        }
-        String currentUnitId = current == null ? null : current.unitId();
         List<UnitBriefing> released = catalog.stream()
                 .filter(unit -> unit.state() == UnitState.RELEASED)
-                .filter(unit -> !unit.unitId().equals(currentUnitId))
                 .toList();
-        if (released.isEmpty()) {
+        boolean currentReleased = current != null && current.state() == UnitState.RELEASED;
+        if (currentReleased && (automaticDelivery || released.size() == 1)) {
+            return reissueSpecific(conversation, current, base, now);
+        }
+        if (!currentReleased && released.isEmpty()) {
             return current == null
                     ? ReissueResult.noBriefing()
                     : resolveUnit(conversation, current, base, now);
         }
-        if (released.size() == 1) {
+        if (!currentReleased && released.size() == 1) {
             return reissueSpecific(conversation, released.getFirst(), base, now);
         }
         // Only units that can actually be safely reissued compete for the choice.
+        // A retained current unit keeps the fail-closed refusal even when older
+        // briefings exist; it never falls back to another unit.
         List<UnitBriefing> eligible = new ArrayList<>();
-        for (UnitBriefing unit : released) {
-            if (!contentBlocked(unit.unitId())) {
-                eligible.add(unit);
+        if (currentReleased) {
+            if (contentBlocked(current.unitId())) {
+                return ReissueResult.unavailable(current);
+            }
+            for (UnitBriefing unit : released) {
+                if (unit.unitId().equals(current.unitId())
+                        || !contentBlocked(unit.unitId())) {
+                    eligible.add(unit);
+                }
+            }
+        } else {
+            for (UnitBriefing unit : released) {
+                if (!contentBlocked(unit.unitId())) {
+                    eligible.add(unit);
+                }
             }
         }
         if (eligible.isEmpty()) {
@@ -197,17 +257,14 @@ public final class BriefingLinkDeliveryService {
         if (eligible.size() == 1) {
             return reissueSpecific(conversation, eligible.getFirst(), base, now);
         }
-        List<String> options = eligible.stream()
-                .map(BriefingLinkDeliveryService::labelOf)
-                .filter(Objects::nonNull)
-                .distinct()
-                .toList();
-        List<String> pending = catalog.stream()
+        List<UnitBriefing> pendingUnits = catalog.stream()
                 .filter(unit -> unit.state() == UnitState.PAYMENT_PENDING)
-                .map(BriefingLinkDeliveryService::labelOf)
-                .filter(Objects::nonNull)
+                .toList();
+        List<UnitBriefing> context = new ArrayList<>(eligible);
+        context.addAll(pendingUnits);
+        List<String> options = distinctOptionLabels(eligible, context);
+        List<String> pending = distinctOptionLabels(pendingUnits, context).stream()
                 .filter(label -> !options.contains(label))
-                .distinct()
                 .toList();
         return ReissueResult.clarification(options, pending);
     }
@@ -370,20 +427,90 @@ public final class BriefingLinkDeliveryService {
         return UnitState.NOT_RELEASED;
     }
 
-    private static List<UnitBriefing> matchingUnits(List<UnitBriefing> catalog, String requestText) {
+    private static RequestSelection selectRequest(List<UnitBriefing> catalog, String requestText) {
         String text = normalize(requestText);
         if (text.isEmpty()) {
-            return List.of();
+            return RequestSelection.generic();
         }
         List<UnitBriefing> byEnvironment = catalog.stream()
                 .filter(unit -> containsPhrase(text, normalize(unit.environmentLabel())))
                 .toList();
-        if (!byEnvironment.isEmpty()) {
-            return byEnvironment;
-        }
-        return catalog.stream()
+        List<UnitBriefing> byService = catalog.stream()
                 .filter(unit -> containsPhrase(text, normalize(unit.serviceName())))
                 .toList();
+        List<UnitBriefing> matches;
+        if (!byEnvironment.isEmpty() && !byService.isEmpty()) {
+            matches = byEnvironment.stream().filter(byService::contains).toList();
+            if (matches.isEmpty()) {
+                return RequestSelection.unknown();
+            }
+        } else if (!byEnvironment.isEmpty()) {
+            matches = byEnvironment;
+        } else {
+            matches = byService;
+        }
+        if (!matches.isEmpty()) {
+            return hasUnknownTargetTokens(text, matches)
+                    ? RequestSelection.unknown()
+                    : RequestSelection.matched(matches);
+        }
+        return hasUnknownTargetTokens(text, List.of())
+                ? RequestSelection.unknown()
+                : RequestSelection.generic();
+    }
+
+    private static boolean hasUnknownTargetTokens(String text, List<UnitBriefing> matched) {
+        String remaining = removePhrase(text, "de novo");
+        for (UnitBriefing unit : matched) {
+            remaining = removePhrase(remaining, normalize(unit.environmentLabel()));
+            remaining = removePhrase(remaining, normalize(unit.serviceName()));
+        }
+        if (remaining.isBlank()) {
+            return false;
+        }
+        for (String token : remaining.trim().split("\\s+")) {
+            if (token.isBlank() || token.chars().allMatch(Character::isDigit)) {
+                continue;
+            }
+            if (!GENERIC_REQUEST_WORDS.contains(token)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String removePhrase(String text, String phrase) {
+        if (text.isEmpty() || phrase.isEmpty()) {
+            return text;
+        }
+        return Pattern.compile("(?<![a-z0-9])" + Pattern.quote(phrase) + "(?![a-z0-9])")
+                .matcher(text).replaceAll(" ");
+    }
+
+    private static List<String> distinctOptionLabels(List<UnitBriefing> subset,
+                                                     List<UnitBriefing> context) {
+        Map<String, Long> environmentCounts = context.stream()
+                .map(unit -> normalize(unit.environmentLabel()))
+                .filter(value -> !value.isEmpty())
+                .collect(Collectors.groupingBy(value -> value, Collectors.counting()));
+        LinkedHashSet<String> labels = new LinkedHashSet<>();
+        for (UnitBriefing unit : subset) {
+            String environment = unit.environmentLabel();
+            String service = unit.serviceName();
+            if (environment != null && !environment.isBlank()) {
+                boolean repeatedEnvironment =
+                        environmentCounts.getOrDefault(normalize(environment), 0L) > 1;
+                if (repeatedEnvironment && service != null && !service.isBlank()
+                        && !normalize(service).equals(normalize(environment))) {
+                    labels.add(environment + " (" + service + ")");
+                } else {
+                    labels.add(environment);
+                }
+            } else if (service != null && !service.isBlank()) {
+                labels.add(service);
+            }
+        }
+        return List.copyOf(labels);
     }
 
     private static boolean containsPhrase(String text, String phrase) {
@@ -444,6 +571,20 @@ public final class BriefingLinkDeliveryService {
     private record UnitBriefing(String unitId, String environmentLabel, String serviceName,
                                 UnitState state, Instant releasedAt) { }
 
+    private record RequestSelection(List<UnitBriefing> matches, boolean explicitUnknown) {
+        private static RequestSelection matched(List<UnitBriefing> matches) {
+            return new RequestSelection(matches, false);
+        }
+
+        private static RequestSelection generic() {
+            return new RequestSelection(List.of(), false);
+        }
+
+        private static RequestSelection unknown() {
+            return new RequestSelection(List.of(), true);
+        }
+    }
+
     private record JointReference(JointCharge charge, JointChargeItem item) {
         Instant releasedAt() {
             return item.releasedAt() != null ? item.releasedAt() : charge.releasedAt();
@@ -491,6 +632,7 @@ public final class BriefingLinkDeliveryService {
         public enum Outcome {
             REISSUED,
             CLARIFICATION_REQUIRED,
+            UNKNOWN_UNIT,
             PAYMENT_PENDING,
             PAYMENT_UNDER_REVIEW,
             NOT_RELEASED,
@@ -521,6 +663,12 @@ public final class BriefingLinkDeliveryService {
 
         private static ReissueResult clarification(List<String> options, List<String> pendingOptions) {
             return new ReissueResult(Outcome.CLARIFICATION_REQUIRED, null, null, null,
+                    options, pendingOptions);
+        }
+
+        private static ReissueResult unknownTarget(List<String> options,
+                                                   List<String> pendingOptions) {
+            return new ReissueResult(Outcome.UNKNOWN_UNIT, null, null, null,
                     options, pendingOptions);
         }
 

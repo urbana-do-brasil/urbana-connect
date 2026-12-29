@@ -328,6 +328,144 @@ class BriefingLinkDeliveryServiceTest {
         }
     }
 
+    @Test
+    void genericRequestWithCurrentAndPreviousEligibleRequiresClarificationEvenIfCurrentReleased() {
+        MemoryCharges charges = new MemoryCharges();
+        charges.current = releasedCharge("old-hash");
+        MemoryJointCharges joints = new MemoryJointCharges(releasedJointSingle(
+                "unit-quarto", "quarto", "DECOR_PINTURA", "Decor Pintura", "hash-quarto"));
+        var service = service(new MemoryConversations(conversation()), charges, joints,
+                BASE, new MemoryRetentions());
+
+        var result = service.reissueRequestedLink(CONTACT,
+                "Pode reenviar o link do briefing?", NOW);
+
+        assertThat(result.outcome())
+                .isEqualTo(BriefingLinkDeliveryService.ReissueResult.Outcome.CLARIFICATION_REQUIRED);
+        assertThat(result.linkOptional()).isEmpty();
+        assertThat(result.options()).containsExactlyInAnyOrder("sala", "quarto");
+        assertThat(charges.saves).isEmpty();
+        assertThat(joints.saves).isEmpty();
+        assertThat(charges.current.briefingTokenHash()).isEqualTo("old-hash");
+        assertThat(joints.current.itemByContractingUnitId("unit-quarto").orElseThrow()
+                .briefingTokenHash()).isEqualTo("hash-quarto");
+    }
+
+    @Test
+    void genericRequestRefusesWhenCurrentBriefingIsRetainedEvenWithAnotherEligible() {
+        MemoryCharges charges = new MemoryCharges();
+        charges.current = releasedCharge("old-hash");
+        MemoryJointCharges joints = new MemoryJointCharges(releasedJointSingle(
+                "unit-quarto", "quarto", "DECOR_PINTURA", "Decor Pintura", "hash-quarto"));
+        var service = service(new MemoryConversations(conversation()), charges, joints,
+                BASE, new MemoryRetentions(retention(UNIT, BriefingRetention.DISPOSED)));
+
+        var result = service.reissueRequestedLink(CONTACT,
+                "Pode reenviar o link do briefing?", NOW);
+
+        assertThat(result.outcome())
+                .isEqualTo(BriefingLinkDeliveryService.ReissueResult.Outcome.UNAVAILABLE);
+        assertThat(result.environmentLabel()).isEqualTo("sala");
+        assertThat(result.linkOptional()).isEmpty();
+        assertThat(charges.saves).isEmpty();
+        assertThat(joints.saves).isEmpty();
+        assertThat(charges.current.briefingTokenHash()).isEqualTo("old-hash");
+        assertThat(joints.current.itemByContractingUnitId("unit-quarto").orElseThrow()
+                .briefingTokenHash()).isEqualTo("hash-quarto");
+    }
+
+    @Test
+    void unknownExplicitBriefingTargetDoesNotFallBackToSingleReleasedUnit() {
+        MemoryCharges charges = new MemoryCharges();
+        charges.current = releasedCharge("old-hash");
+        var service = service(new MemoryConversations(conversation()), charges,
+                new MemoryJointCharges(), BASE, new MemoryRetentions());
+
+        var unknownEnvironment = service.reissueRequestedLink(CONTACT,
+                "Pode reenviar o link do briefing da cozinha?", NOW);
+        assertThat(unknownEnvironment.outcome())
+                .isEqualTo(BriefingLinkDeliveryService.ReissueResult.Outcome.UNKNOWN_UNIT);
+        assertThat(unknownEnvironment.linkOptional()).isEmpty();
+        assertThat(unknownEnvironment.options()).containsExactly("sala");
+        assertThat(service.reissueCurrentLink(CONTACT,
+                "Pode reenviar o link do briefing da cozinha?", NOW)).isEmpty();
+        assertThat(charges.saves).isEmpty();
+        assertThat(charges.current.briefingTokenHash()).isEqualTo("old-hash");
+
+        var wrongService = service.reissueRequestedLink(CONTACT,
+                "Pode reenviar o link do briefing da sala do Decor Reforma?", NOW);
+        assertThat(wrongService.outcome())
+                .isEqualTo(BriefingLinkDeliveryService.ReissueResult.Outcome.UNKNOWN_UNIT);
+        assertThat(wrongService.linkOptional()).isEmpty();
+        assertThat(charges.saves).isEmpty();
+        assertThat(charges.current.briefingTokenHash()).isEqualTo("old-hash");
+    }
+
+    @Test
+    void genericRequestWithCommonContextStillReissuesSingleReleasedBriefing() {
+        MemoryCharges charges = new MemoryCharges();
+        charges.current = releasedCharge("old-hash");
+        var service = service(new MemoryConversations(conversation()), charges,
+                new MemoryJointCharges(), BASE, new MemoryRetentions());
+
+        var result = service.reissueRequestedLink(CONTACT,
+                "Pode reenviar o link do briefing para eu preencher, por favor?", NOW);
+
+        assertThat(result.outcome())
+                .isEqualTo(BriefingLinkDeliveryService.ReissueResult.Outcome.REISSUED);
+        assertThat(result.linkOptional()).isPresent();
+        assertThat(charges.saves).hasSize(1);
+        assertThat(charges.current.briefingTokenHash()).isNotEqualTo("old-hash");
+    }
+
+    @Test
+    void twoSalasWithDifferentServicesAreDisambiguatedByEnvironmentAndService() {
+        MemoryCharges charges = new MemoryCharges();
+        charges.current = pendingNewPurchaseCharge();
+        MemoryJointCharges joints = new MemoryJointCharges(jointChargeWithTwoSalas());
+        var service = service(newPurchase(), charges, joints, BASE, new MemoryRetentions());
+
+        var ambiguous = service.reissueRequestedLink(CONTACT,
+                "Pode reenviar o link do briefing da sala?", NOW.plusSeconds(30));
+        assertThat(ambiguous.outcome())
+                .isEqualTo(BriefingLinkDeliveryService.ReissueResult.Outcome.CLARIFICATION_REQUIRED);
+        assertThat(ambiguous.linkOptional()).isEmpty();
+        assertThat(ambiguous.options()).containsExactlyInAnyOrder(
+                "sala (Decor Interiores)", "sala (Decor Pintura)");
+        assertThat(joints.saves).isEmpty();
+        assertThat(charges.saves).isEmpty();
+        assertThat(joints.current.itemByContractingUnitId("unit-sala-interiores").orElseThrow()
+                .briefingTokenHash()).isEqualTo("hash-sala-interiores");
+        assertThat(joints.current.itemByContractingUnitId("unit-sala-pintura").orElseThrow()
+                .briefingTokenHash()).isEqualTo("hash-sala-pintura");
+        assertThat(charges.current.briefingTokenHash()).isEqualTo("new-hash");
+
+        var selected = service.reissueRequestedLink(CONTACT,
+                "Pode reenviar o link do briefing da sala do Decor Pintura?", NOW.plusSeconds(30));
+        assertThat(selected.outcome())
+                .isEqualTo(BriefingLinkDeliveryService.ReissueResult.Outcome.REISSUED);
+        assertThat(selected.unitId()).isEqualTo("unit-sala-pintura");
+        assertThat(selected.environmentLabel()).isEqualTo("sala");
+        String selectedToken = tokenOf(selected.linkOptional().orElseThrow());
+        assertThat(joints.current.itemByContractingUnitId("unit-sala-pintura").orElseThrow()
+                .briefingTokenHash()).isEqualTo(hash(selectedToken));
+        assertThat(joints.current.itemByContractingUnitId("unit-sala-interiores").orElseThrow()
+                .briefingTokenHash()).isEqualTo("hash-sala-interiores");
+        assertThat(charges.current.briefingTokenHash()).isEqualTo("new-hash");
+
+        var other = service.reissueRequestedLink(CONTACT,
+                "Pode reenviar o link do briefing da sala do Decor Interiores?", NOW.plusSeconds(31));
+        assertThat(other.outcome())
+                .isEqualTo(BriefingLinkDeliveryService.ReissueResult.Outcome.REISSUED);
+        assertThat(other.unitId()).isEqualTo("unit-sala-interiores");
+        String otherToken = tokenOf(other.linkOptional().orElseThrow());
+        assertThat(joints.current.itemByContractingUnitId("unit-sala-interiores").orElseThrow()
+                .briefingTokenHash()).isEqualTo(hash(otherToken));
+        assertThat(joints.current.itemByContractingUnitId("unit-sala-pintura").orElseThrow()
+                .briefingTokenHash()).isEqualTo(hash(selectedToken));
+        assertThat(charges.current.briefingTokenHash()).isEqualTo("new-hash");
+    }
+
     private static MemoryConversations newPurchase() {
         return new MemoryConversations(ReceptionConversation.start("conversation-1", CONTACT, NOW)
                 .bindContractingUnit("unit-new", "varanda", "new-message", NOW.plusSeconds(20)));
@@ -513,8 +651,42 @@ class BriefingLinkDeliveryServiceTest {
                 .release(NOW.plusSeconds(3));
     }
 
+    private static JointCharge releasedJointSingle(String unitId, String environment,
+                                                   String serviceType, String serviceName,
+                                                   String hash) {
+        return JointCharge.pendingCreation("joint-" + unitId, CONTACT, "conversation-1",
+                        List.of(draft(unitId, environment, serviceType, serviceName)),
+                        Map.of(unitId, hash), "joint-idem-" + unitId, NOW)
+                .activate(new AsaasPixCharge("pay-" + unitId, "PENDING",
+                        "https://sandbox.asaas.com/i/pay-" + unitId, "PIX", null, null),
+                        NOW.plusSeconds(1))
+                .makeCurrent(NOW.plusSeconds(2))
+                .release(NOW.plusSeconds(3));
+    }
+
+    private static JointCharge jointChargeWithTwoSalas() {
+        return JointCharge.pendingCreation("joint-salas", CONTACT, "conversation-1",
+                        List.of(draft("unit-sala-interiores", "sala", "DECOR_INTERIORES",
+                                        "Decor Interiores"),
+                                draft("unit-sala-pintura", "sala", "DECOR_PINTURA",
+                                        "Decor Pintura")),
+                        Map.of("unit-sala-interiores", "hash-sala-interiores",
+                                "unit-sala-pintura", "hash-sala-pintura"),
+                        "joint-salas-idem", NOW)
+                .activate(new AsaasPixCharge("pay-joint-salas", "PENDING",
+                        "https://sandbox.asaas.com/i/pay-joint-salas", "PIX", null, null),
+                        NOW.plusSeconds(1))
+                .makeCurrent(NOW.plusSeconds(2))
+                .release(NOW.plusSeconds(3));
+    }
+
     private static JointChargeItemDraft draft(String unitId, String environment, String serviceType) {
-        return new JointChargeItemDraft(unitId, "conversation-1", serviceType, serviceType,
+        return draft(unitId, environment, serviceType, serviceType);
+    }
+
+    private static JointChargeItemDraft draft(String unitId, String environment,
+                                               String serviceType, String serviceName) {
+        return new JointChargeItemDraft(unitId, "conversation-1", serviceType, serviceName,
                 environment, "environment-message-" + unitId, "terms-" + unitId,
                 "https://fixtures.urbana.local/terms/" + serviceType.toLowerCase(),
                 "v1", "acceptance-message-" + unitId, "acceptance-event-" + unitId,
