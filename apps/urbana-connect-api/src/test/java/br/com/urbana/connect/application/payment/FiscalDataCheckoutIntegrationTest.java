@@ -148,6 +148,41 @@ class FiscalDataCheckoutIntegrationTest {
     }
 
     @Test
+    void releasedProfileWithPhoneResumesTheSameOrderWithoutDuplicatingProfileOrCharge() throws Exception {
+        seedAcceptedConversation("ana", "terms-ana", "unit-ana", "sala", "DECOR_INTERIORES",
+                NOW.minusSeconds(20), NOW.minusSeconds(10));
+        asaas.ambiguous = true;
+        submitFiscalWithPhone("ana", "52998224725", "Ana Souza", "(11) 99999-8888")
+                .andExpect(status().is5xxServerError());
+        var profile = fiscalProfiles.pendingReviews().getFirst();
+        long profilesBefore = mongoTemplate.getCollection("payment_fiscal_profiles").countDocuments();
+
+        String review = "/internal/finance/fiscal-reviews/" + profile.id();
+        mvc.perform(post(review).header("Authorization", "Bearer test-finance-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"customerId\":\"cus_b\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.notification").value("SIMULATED"));
+
+        submitFiscalWithPhone("ana", "52998224725", "Ana Souza", "(11) 99999-8888")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ALREADY_RECORDED"))
+                .andExpect(jsonPath("$.taxIdMasked").value("529.***.***-25"));
+        submitFiscalWithPhone("ana", "11144477735", "Outra Pessoa", "(11) 99999-8888")
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("FISCAL_DATA_LOCKED"));
+        assertThat(fiscalProfiles.pendingReviews()).isEmpty();
+        assertThat(mongoTemplate.getCollection("payment_fiscal_profiles").countDocuments())
+                .isEqualTo(profilesBefore);
+
+        createUnit("ana", "PIX").andExpect(status().isCreated());
+        assertThat(asaas.pixRequests).singleElement()
+                .satisfies(request -> assertThat(request.customerId()).isEqualTo("cus_b"));
+        assertThat(asaas.pixRequests).hasSize(1);
+        assertThat(asaas.cardRequests).isEmpty();
+    }
+
+    @Test
     void pixChargeIsBlockedUntilTheFiscalProfileIsRecorded() throws Exception {
         seedAcceptedConversation("ana", "terms-ana", "unit-ana", "sala", "DECOR_INTERIORES",
                 NOW.minusSeconds(20), NOW.minusSeconds(10));
@@ -258,11 +293,19 @@ class FiscalDataCheckoutIntegrationTest {
     }
 
     private ResultActions submitFiscal(String alias, String taxId, String name) throws Exception {
+        return submitFiscalWithPhone(alias, taxId, name, null);
+    }
+
+    private ResultActions submitFiscalWithPhone(String alias, String taxId, String name, String phone)
+            throws Exception {
         ObjectNode body = objectMapper.createObjectNode();
         body.put("personType", taxId.replaceAll("\\D", "").length() == 14 ? "PJ" : "PF");
         body.put("name", name);
         body.put("taxId", taxId);
         body.put("email", "financeiro@example.com");
+        if (phone != null) {
+            body.put("phone", phone);
+        }
         body.put("postalCode", "01310-000");
         body.put("street", "Av. Paulista");
         body.put("number", "150");

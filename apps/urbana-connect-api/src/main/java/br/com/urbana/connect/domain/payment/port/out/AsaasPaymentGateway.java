@@ -37,6 +37,15 @@ public interface AsaasPaymentGateway {
     }
 
     /**
+     * Updates the phone of an already-bound provider customer without repeating
+     * the document lookup. Used when the fiscal profile was already released by
+     * finance and duplicate registrations must not trigger review again.
+     */
+    default void reconcileCustomerPhone(String customerId, String phone) {
+        // Adapters without a direct customer update keep the bound customer unchanged.
+    }
+
+    /**
      * Creates the provider-hosted single-payment credit-card checkout. The
      * application never receives or forwards card number, CVV or holder data.
      */

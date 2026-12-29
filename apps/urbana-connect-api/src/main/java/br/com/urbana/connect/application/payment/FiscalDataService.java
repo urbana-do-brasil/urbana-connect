@@ -153,6 +153,12 @@ public class FiscalDataService implements PaymentReadinessGate {
                 profile.address().complement(), profile.address().district(), profile.address().city(),
                 profile.address().state(), profile.address().country(), phone));
         } catch (FiscalReviewRequiredException review) {
+            if (bound) {
+                // Finance already chose this customer. Duplicate registrations in the
+                // provider must not reopen the review; update only the bound customer.
+                asaas.reconcileCustomerPhone(profile.asaasCustomerId(), phone);
+                return profile;
+            }
             profiles.flagReview(profile.id());
             throw review;
         }

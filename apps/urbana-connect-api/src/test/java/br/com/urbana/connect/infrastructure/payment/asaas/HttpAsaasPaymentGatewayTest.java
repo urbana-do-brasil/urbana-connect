@@ -460,6 +460,27 @@ class HttpAsaasPaymentGatewayTest {
     }
 
     @Test
+    void updatesOnlyTheBoundCustomerPhoneWithoutRepeatingTheDocumentLookup() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        HttpAsaasPaymentGateway gateway = new HttpAsaasPaymentGateway(builder,
+                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test");
+
+        server.expect(requestTo("https://api-sandbox.asaas.com/v3/customers/cus_released"))
+                .andExpect(method(HttpMethod.PUT))
+                .andExpect(jsonPath("$.phone").value("11999998888"))
+                .andExpect(jsonPath("$.mobilePhone").value("11999998888"))
+                .andRespond(withSuccess("""
+                        {"id":"cus_released","name":"Ana Souza","cpfCnpj":"52998224725",
+                         "phone":"11999998888","mobilePhone":"11999998888"}
+                        """, MediaType.APPLICATION_JSON));
+
+        gateway.reconcileCustomerPhone("cus_released", "(11) 99999-8888");
+
+        server.verify();
+    }
+
+    @Test
     void keepsAnExistingAsaasCustomerPhoneWithoutUpdatingIt() {
         RestClient.Builder builder = RestClient.builder();
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();

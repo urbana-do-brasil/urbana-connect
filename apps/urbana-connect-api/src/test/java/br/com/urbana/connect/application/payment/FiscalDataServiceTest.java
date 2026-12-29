@@ -374,4 +374,26 @@ class FiscalDataServiceTest {
         verify(asaas, never()).createPixCharge(any());
         verify(asaas, never()).createCardCheckout(any());
     }
+
+    @Test
+    void releasedProfileWithPhoneKeepsItsBoundCustomerWhenTheLookupIsStillAmbiguous() {
+        when(asaas.ensureCustomer(any()))
+                .thenThrow(new FiscalReviewRequiredException("review"))
+                .thenThrow(new FiscalReviewRequiredException("more than one customer"));
+        var original = input("Ana Souza", "52998224725");
+
+        assertThatThrownBy(() -> service.submit(CONTACT_ID, original))
+                .isInstanceOf(FiscalReviewRequiredException.class);
+        var pending = profiles.store.values().iterator().next();
+        assertThat(profiles.bindCustomer(pending.withAsaasCustomer("cus_1", NOW), true)).isTrue();
+
+        var resumed = service.submit(CONTACT_ID, inputWithPhone("(11) 99999-8888"));
+
+        assertThat(resumed.duplicate()).isTrue();
+        assertThat(resumed.profile().id()).isEqualTo(pending.id());
+        assertThat(resumed.profile().asaasCustomerId()).isEqualTo("cus_1");
+        assertThat(profiles.store).hasSize(1);
+        assertThat(profiles.pendingReview(pending.id())).isFalse();
+        verify(asaas).reconcileCustomerPhone("cus_1", "11999998888");
+    }
 }

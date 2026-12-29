@@ -272,6 +272,23 @@ public final class HttpAsaasPaymentGateway implements AsaasPaymentGateway {
                 .distinct().toList();
     }
 
+    @Override
+    public void reconcileCustomerPhone(String customerId, String phone) {
+        if (customerId == null || customerId.isBlank()) {
+            throw new IllegalArgumentException("customerId must not be blank");
+        }
+        String normalized = AsaasCustomerRequest.normalizeBrazilianPhone(phone);
+        if (normalized == null) {
+            return;
+        }
+        Map<String, Object> update = new LinkedHashMap<>();
+        update.put("phone", normalized);
+        if (normalized.length() == 11) {
+            update.put("mobilePhone", normalized);
+        }
+        updateCustomerPhone(customerId, update);
+    }
+
     /**
      * Reuses a provider customer with the same CPF/CNPJ or creates one from the
      * fiscal profile collected by Urbana. No fiscal data is trusted from the
@@ -487,9 +504,13 @@ public final class HttpAsaasPaymentGateway implements AsaasPaymentGateway {
         if (updateMobile) {
             update.put("mobilePhone", phone);
         }
+        updateCustomerPhone(customer.id(), update);
+    }
+
+    private void updateCustomerPhone(String customerId, Map<String, Object> update) {
         try {
             client.put()
-                    .uri("/v3/customers/{id}", customer.id())
+                    .uri("/v3/customers/{id}", customerId)
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(update)
                     .retrieve()
