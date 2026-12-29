@@ -24,7 +24,10 @@ import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
@@ -36,6 +39,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class OperatorConversationMessagingServiceTest {
@@ -162,6 +168,37 @@ class OperatorConversationMessagingServiceTest {
         assertThatThrownBy(() -> fixture.service.send("contact-1", "other-key", text, ACTOR_A))
                 .isInstanceOfSatisfying(OperatorMessagingException.class, failure ->
                         assertThat(failure.code()).isEqualTo(OperatorMessagingException.Code.IDEMPOTENCY_CONFLICT));
+    }
+
+    @Test
+    void enforcesTheRealTwentyFourHourWindowWithTheControlledClock() throws Exception {
+        Fixture closed = fixture();
+        when(closed.transcript.findByConversationId("conv-1")).thenReturn(List.of(
+                inboundAt(NOW.minus(Duration.ofHours(24)))));
+        assertThatThrownBy(() -> closed.service.send("contact-1", "closed-key", "Mensagem", ACTOR_A))
+                .isInstanceOfSatisfying(OperatorMessagingException.class, failure ->
+                        assertThat(failure.code()).isEqualTo(OperatorMessagingException.Code.WINDOW_CLOSED));
+        verify(closed.operations, never()).insertIfAbsent(any());
+        verify(closed.transcript, never()).appendIfAbsent(any());
+        verifyNoInteractions(closed.whatsapp);
+
+        Fixture open = fixture();
+        when(open.transcript.findByConversationId("conv-1")).thenReturn(List.of(
+                inboundAt(NOW.minus(Duration.ofHours(24)).plusSeconds(1))));
+        String key = "open-key";
+        String text = "Mensagem";
+        String eventId = ReceptionEventIds.outbound("operator-message:" + key, "conv-1");
+        when(open.operations.insertIfAbsent(any())).thenReturn(true);
+        when(open.operations.transition(any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(Optional.of(operation(key, ACTOR_A.id(), text, eventId,
+                        OperatorMessageOperationState.SENT)));
+        when(open.transcript.appendIfAbsent(any())).thenReturn(true);
+        when(open.transcript.findByEventId(eventId)).thenReturn(Optional.empty());
+
+        var receipt = open.service.send("contact-1", key, text, ACTOR_A);
+
+        assertThat(receipt.status()).isEqualTo("SENT");
+        verify(open.whatsapp).sendTextMessage("5500000000101", text);
     }
 
     @Test
@@ -369,7 +406,8 @@ class OperatorConversationMessagingServiceTest {
             }
         };
         return new OperatorConversationMessagingService(conversations, transcript, addresses, whatsapp,
-                operations, new OperatorConversationMutationGuard(lock, attendance), null);
+                operations, new OperatorConversationMutationGuard(lock, attendance),
+                Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     private static ReceptionConversation humanConversation(String id, String contactId, long version) {
@@ -412,18 +450,22 @@ class OperatorConversationMessagingServiceTest {
         when(attendance.findByConversationId("conv-1")).thenReturn(Optional.of(
                 HumanAttendance.assumedBy("conv-1", ACTOR_A.id(), NOW)));
         when(addresses.findAddress("contact-1")).thenReturn(Optional.of("5500000000101"));
-        when(transcript.findByConversationId("conv-1")).thenReturn(List.of(new ReceptionMessage(
-                "inbound-1", "event-inbound", "correlation-1", "conv-1", "contact-1",
-                ReceptionMessageDirection.INBOUND, ReceptionMessageSender.CONTACT,
-                ReceptionMessageType.TEXT, "Oi", null, null, NOW.minusSeconds(60))));
+        when(transcript.findByConversationId("conv-1")).thenReturn(List.of(inboundAt(NOW.minusSeconds(60))));
         when(operations.findByIdempotencyKey(any())).thenReturn(Optional.empty());
         when(operations.findOpenByConversationId("conv-1")).thenReturn(List.of());
         OperatorConversationMessagingService service = service(
                 conversations, transcript, addresses, whatsapp, operations, attendance);
-        return new Fixture(service, transcript, operations);
+        return new Fixture(service, transcript, operations, whatsapp);
+    }
+
+    private static ReceptionMessage inboundAt(Instant at) {
+        return new ReceptionMessage("inbound-1", "event-inbound", "correlation-1", "conv-1", "contact-1",
+                ReceptionMessageDirection.INBOUND, ReceptionMessageSender.CONTACT,
+                ReceptionMessageType.TEXT, "Oi", null, null, at);
     }
 
     private record Fixture(OperatorConversationMessagingService service,
                            ReceptionTranscriptGateway transcript,
-                           OperatorMessageOperationGateway operations) { }
+                           OperatorMessageOperationGateway operations,
+                           WhatsAppMessageGateway whatsapp) { }
 }
