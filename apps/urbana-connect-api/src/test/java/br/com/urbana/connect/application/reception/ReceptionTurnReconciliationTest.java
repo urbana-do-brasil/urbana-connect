@@ -483,7 +483,7 @@ class ReceptionTurnReconciliationTest {
         conversations.value = termsConversation();
         MemoryTranscript transcript = new MemoryTranscript();
         transcript.messages.add(inbound("message-terms-offer", "conversation-1", "Quero ver os termos", NOW));
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         String termsUrl = policy.termsUrl("DECOR_INTERIORES");
         MemoryAudits audits = new MemoryAudits();
         MemoryInvocations invocations = new MemoryInvocations(new DomainToolInvocation("invocation-terms-offer",
@@ -504,7 +504,7 @@ class ReceptionTurnReconciliationTest {
                         new EmptyLinks()), conversations, transcript, turns,
                 Clock.fixed(NOW.plusSeconds(2), ZoneOffset.UTC),
                 new ReceptionTurnReconciliationService.Dependencies(null, policy,
-                        new TermsAcceptanceUseCase(audits, conversations), invocations, notices));
+                        new TermsAcceptanceUseCase(audits, conversations, policy.termsPolicy()), invocations, notices));
 
         Optional<String> reconciled = service.reconcile("turn-terms-offer");
 
@@ -557,7 +557,7 @@ class ReceptionTurnReconciliationTest {
             conversations.value = termsConversation();
             MemoryTranscript transcript = new MemoryTranscript();
             transcript.messages.add(inbound("message-prior", "conversation-1", "Quero ver os termos", NOW));
-            CommercialPolicyService policy = new CommercialPolicyService();
+            CommercialPolicyService policy = TestTermsDocuments.service();
             String termsUrl = policy.termsUrl("DECOR_INTERIORES");
             MemoryAudits audits = new MemoryAudits();
             MemoryInvocations invocations = new MemoryInvocations(new DomainToolInvocation("invocation-prior",
@@ -576,7 +576,7 @@ class ReceptionTurnReconciliationTest {
                             new EmptyLinks()), conversations, transcript, turns,
                     Clock.fixed(NOW.plusSeconds(2), ZoneOffset.UTC),
                     new ReceptionTurnReconciliationService.Dependencies(null, policy,
-                            new TermsAcceptanceUseCase(audits, conversations), invocations,
+                            new TermsAcceptanceUseCase(audits, conversations, policy.termsPolicy()), invocations,
                             new NoticePreferenceService(preferences, conversations)));
 
             Optional<String> reconciled = service.reconcile(turnId);
@@ -615,7 +615,8 @@ class ReceptionTurnReconciliationTest {
                 .presentTerms(NOW);
         MemoryTranscript transcript = new MemoryTranscript();
         transcript.messages.add(inbound("message-facade", "conversation-1", "Quero ver os termos", NOW));
-        String termsUrl = "https://fixtures.urbana.local/terms/fachada";
+        CommercialPolicyService policy = TestTermsDocuments.service();
+        String termsUrl = TestTermsDocuments.fixtureResource("DECOR_FACHADA");
         String summary = "Fachada: total confirmado de R$ 700,00 para 2 unidades";
         String canonicalQuote = summary + ". Leia os termos em " + termsUrl + " e responda Aceito.";
         Map<String, Object> payload = Map.of(
@@ -634,8 +635,8 @@ class ReceptionTurnReconciliationTest {
                         + " e responda Aceito. Quer avisos? Responda AVISOS SIM ou AVISOS NÃO."),
                         new EmptyLinks()), conversations, transcript, turns,
                 Clock.fixed(NOW.plusSeconds(2), ZoneOffset.UTC),
-                new ReceptionTurnReconciliationService.Dependencies(null, new CommercialPolicyService(),
-                        new TermsAcceptanceUseCase(audits, conversations), invocations,
+                new ReceptionTurnReconciliationService.Dependencies(null, policy,
+                        new TermsAcceptanceUseCase(audits, conversations, policy.termsPolicy()), invocations,
                         new NoticePreferenceService(preferences, conversations)));
 
         Optional<String> reconciled = service.reconcile("turn-facade-offer");
@@ -668,7 +669,8 @@ class ReceptionTurnReconciliationTest {
         conversations.value = termsConversation();
         MemoryTranscript transcript = new MemoryTranscript();
         transcript.messages.add(inbound("message-persisted", "conversation-1", "Quero ver os termos", NOW));
-        String termsUrl = new CommercialPolicyService().termsUrl("DECOR_INTERIORES");
+        CommercialPolicyService policy = TestTermsDocuments.service();
+        String termsUrl = policy.termsUrl("DECOR_INTERIORES");
         String eventId = ReceptionEventIds.outbound("turn-persisted-offer", "corr-persisted-offer");
         ReceptionMessage existing = new ReceptionMessage("persisted-outbound-42", eventId,
                 "corr-persisted-offer", "conversation-1", "poc:ana", ReceptionMessageDirection.OUTBOUND,
@@ -686,8 +688,8 @@ class ReceptionTurnReconciliationTest {
                 new HermesSessionService(sessionsWithResponse("Leia os termos em " + termsUrl
                         + " e responda Aceito."), new EmptyLinks()), conversations, transcript, turns,
                 Clock.fixed(NOW.plusSeconds(2), ZoneOffset.UTC),
-                new ReceptionTurnReconciliationService.Dependencies(null, new CommercialPolicyService(),
-                        new TermsAcceptanceUseCase(audits, conversations), invocations,
+                new ReceptionTurnReconciliationService.Dependencies(null, policy,
+                        new TermsAcceptanceUseCase(audits, conversations, policy.termsPolicy()), invocations,
                         new NoticePreferenceService(preferences, conversations)));
 
         Optional<String> reconciled = service.reconcile("turn-persisted-offer");
@@ -719,7 +721,7 @@ class ReceptionTurnReconciliationTest {
         MemoryTranscript transcript = new MemoryTranscript();
         transcript.messages.add(inbound("message-fence-offer", "conversation-1", "Quero ver os termos", NOW));
         transcript.messages.add(inbound("newer-inbound-offer", "conversation-1", "Mensagem nova", NOW.plusSeconds(2)));
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         String termsUrl = policy.termsUrl("DECOR_INTERIORES");
         MemoryAudits audits = new MemoryAudits();
         MemoryInvocations invocations = new MemoryInvocations(new DomainToolInvocation("invocation-fence-offer",
@@ -733,7 +735,7 @@ class ReceptionTurnReconciliationTest {
                         new EmptyLinks()), conversations, transcript, turns,
                 Clock.fixed(NOW.plusSeconds(3), ZoneOffset.UTC),
                 new ReceptionTurnReconciliationService.Dependencies(null, policy,
-                        new TermsAcceptanceUseCase(audits, conversations), invocations,
+                        new TermsAcceptanceUseCase(audits, conversations, policy.termsPolicy()), invocations,
                         new NoticePreferenceService(preferences, conversations)));
 
         assertThat(service.reconcile("turn-fence-offer")).isEmpty();
@@ -758,7 +760,8 @@ class ReceptionTurnReconciliationTest {
         conversations.value = termsConversation().requestHumanHandoff("cliente pediu uma pessoa", NOW.plusSeconds(1));
         MemoryTranscript transcript = new MemoryTranscript();
         transcript.messages.add(inbound("message-human-offer", "conversation-1", "Quero pessoa", NOW));
-        String termsUrl = "https://fixtures.urbana.local/terms/decor-interiores";
+        CommercialPolicyService policy = TestTermsDocuments.service();
+        String termsUrl = TestTermsDocuments.fixtureResource("DECOR_INTERIORES");
         MemoryAudits audits = new MemoryAudits();
         MemoryInvocations invocations = new MemoryInvocations(new DomainToolInvocation("invocation-human-offer",
                 "key-human-offer", "turn-human-offer", "session-1", "poc:ana", DomainToolName.PREPARE_TERMS,
@@ -770,8 +773,8 @@ class ReceptionTurnReconciliationTest {
                         + " e responda Aceito. Se quiser receber avisos, envie AVISOS SIM ou AVISOS NÃO."),
                         new EmptyLinks()), conversations, transcript, turns,
                 Clock.fixed(NOW.plusSeconds(2), ZoneOffset.UTC),
-                new ReceptionTurnReconciliationService.Dependencies(null, new CommercialPolicyService(),
-                        new TermsAcceptanceUseCase(audits, conversations), invocations,
+                new ReceptionTurnReconciliationService.Dependencies(null, policy,
+                        new TermsAcceptanceUseCase(audits, conversations, policy.termsPolicy()), invocations,
                         new NoticePreferenceService(preferences, conversations)));
 
         assertThat(service.reconcile("turn-human-offer"))

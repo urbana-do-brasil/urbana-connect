@@ -431,6 +431,70 @@ class RegressaoSessaoCompraTest {
         assertThat(s.preferences.offerCalls).isEqualTo(1);
     }
 
+    @Test
+    void offerPersistenceFailureDoesNotBecomeNoticeConsent() {
+        Scenario s = new Scenario();
+        s.conversations.value = baseConversation(s.clock);
+        s.links.active = AgentSessionLink.active(CONTACT, LOST_SESSION, NOW);
+        String termsUrl = s.policy.termsUrl("DECOR_INTERIORES");
+        s.sessions.createdSession = REPLACEMENT_SESSION;
+        s.sessions.enqueueSnapshots(REPLACEMENT_SESSION,
+                new HermesSessionsGateway.HermesHistorySnapshot("replacement-before", List.of()),
+                new HermesSessionsGateway.HermesHistorySnapshot("replacement-after", List.of(
+                        new HermesSessionsGateway.HermesHistoryMessage("user", "Aceito os termos"),
+                        new HermesSessionsGateway.HermesHistoryMessage("assistant",
+                                "Leia os termos em " + termsUrl + " e responda Aceito. "
+                                        + "Se quiser receber avisos, envie AVISOS SIM ou AVISOS NÃO."))));
+        s.sessions.chatActions.put(LOST_SESSION, (sessionId, request) -> {
+            throw HermesSessionsException.fromStatus(404, "session missing");
+        });
+        s.sessions.chatActions.put(REPLACEMENT_SESSION, (sessionId, request) -> {
+            if (s.conversations.value.termsStatus() == TermsStatus.NOT_PRESENTED) {
+                s.invokeToolDuringChat(sessionId, "event-offer-fail-115", DomainToolName.PREPARE_TERMS,
+                        Map.of("serviceType", "DECOR_INTERIORES"));
+                throw HermesSessionsException.ambiguous("timeout after dispatch");
+            }
+            return s.chatResult(sessionId, "Sua escolha de avisos não foi registrada.");
+        });
+        s.preferences.failOffers = true;
+        s.clock.advanceSeconds(2);
+        assertThat(s.process("event-offer-fail-115", "Aceito os termos").status())
+                .isEqualTo(ReceptionOrchestrator.TurnStatus.RECONCILING);
+        ReceptionTurn pending = s.latestTurn();
+
+        Optional<String> reconciled = s.reconciliation.reconcile(pending.id());
+
+        assertThat(reconciled).isPresent();
+        assertThat(reconciled.orElseThrow()).contains(termsUrl, NoticePreferenceService.OFFER_TEXT);
+        String presentationId = s.conversations.value.activeTermsConsentId();
+        assertThat(presentationId).isNotBlank();
+        assertThat(s.conversations.value.termsStatus()).isEqualTo(TermsStatus.PRESENTED);
+        assertThat(s.conversations.value.paymentStatus()).isEqualTo(PaymentStatus.NOT_STARTED);
+        assertThat(s.audits.findByPresentationId(presentationId)).hasValueSatisfying(audit -> {
+            assertThat(audit.status()).isEqualTo(TermsConsentStatus.PRESENTED);
+            assertThat(audit.acceptanceEventId()).isNull();
+        });
+        assertThat(s.preferences.values).isEmpty();
+        assertThat(s.preferences.offerCalls).isEqualTo(1);
+        assertThat(s.reconciliation.reconcile(pending.id())).isEmpty();
+
+        s.clock.advanceSeconds(2);
+        ReceptionOrchestrator.TurnReceipt choice = s.process(
+                "event-notice-choice-after-fail-115", "AVISOS SIM");
+
+        assertThat(choice.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.COMPLETED);
+        assertThat(choice.output().message())
+                .doesNotContain("receberá os avisos opcionais", "AVISOS SIM", termsUrl);
+        assertThat(s.preferences.find(CONTACT, UNIT)).isEmpty();
+        assertThat(s.preferences.values).isEmpty();
+        assertThat(s.preferences.offerCalls).isEqualTo(1);
+        assertThat(s.conversations.value.termsStatus()).isEqualTo(TermsStatus.PRESENTED);
+        assertThat(s.audits.findByPresentationId(presentationId)).hasValueSatisfying(audit -> {
+            assertThat(audit.status()).isEqualTo(TermsConsentStatus.PRESENTED);
+            assertThat(audit.acceptanceEventId()).isNull();
+        });
+    }
+
     private static ReceptionConversation baseConversation(MutableClock clock) {
         return ReceptionConversation.start(CONVERSATION, CONTACT, clock.instant())
                 .bindContractingUnit(UNIT, "sala", "env-event-115", clock.instant())
@@ -439,7 +503,7 @@ class RegressaoSessaoCompraTest {
 
     private static final class Scenario {
         final MutableClock clock = new MutableClock(NOW);
-        final CommercialPolicyService policy = new CommercialPolicyService();
+        final CommercialPolicyService policy = TestTermsDocuments.service();
         final MemoryLinks links = new MemoryLinks();
         final MemoryConversation conversations = new MemoryConversation();
         final MemoryFacts facts = new MemoryFacts();
@@ -449,7 +513,8 @@ class RegressaoSessaoCompraTest {
         final MemoryInvocations invocations = new MemoryInvocations();
         final MemoryPreferences preferences = new MemoryPreferences();
         final NoticePreferenceService notices = new NoticePreferenceService(preferences, conversations);
-        final TermsAcceptanceUseCase termsAcceptance = new TermsAcceptanceUseCase(audits, conversations);
+        final TermsAcceptanceUseCase termsAcceptance = new TermsAcceptanceUseCase(
+                audits, conversations, policy.termsPolicy());
         final StatefulDomainToolService tools;
         final ScriptedSessions sessions = new ScriptedSessions();
         final HermesSessionService hermes;
@@ -828,6 +893,7 @@ class RegressaoSessaoCompraTest {
     private static final class MemoryPreferences implements NoticePreferenceGateway {
         final Map<String, NoticePreference> values = new LinkedHashMap<>();
         int offerCalls;
+        boolean failOffers;
 
         @Override
         public Optional<NoticePreference> find(String contactId, String contractingUnitId) {
@@ -837,6 +903,9 @@ class RegressaoSessaoCompraTest {
         @Override
         public NoticePreference offerIfAbsent(NoticePreference offer) {
             offerCalls++;
+            if (failOffers) {
+                throw new IllegalStateException("notice preference storage unavailable");
+            }
             return values.computeIfAbsent(offer.id(), ignored -> offer);
         }
 
