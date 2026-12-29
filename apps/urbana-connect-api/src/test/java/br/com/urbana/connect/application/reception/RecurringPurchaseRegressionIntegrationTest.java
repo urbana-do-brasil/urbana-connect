@@ -23,6 +23,7 @@ import br.com.urbana.connect.domain.payment.model.AsaasCustomer;
 import br.com.urbana.connect.domain.payment.model.AsaasCustomerRequest;
 import br.com.urbana.connect.domain.payment.model.AsaasPixCharge;
 import br.com.urbana.connect.domain.payment.model.FiscalPersonType;
+import br.com.urbana.connect.domain.payment.model.FiscalReviewRequiredException;
 import br.com.urbana.connect.domain.payment.model.JointCharge;
 import br.com.urbana.connect.domain.payment.model.PaymentChargeStatus;
 import br.com.urbana.connect.domain.payment.model.PixChargeRequest;
@@ -193,6 +194,76 @@ class RecurringPurchaseRegressionIntegrationTest {
         tools.setPixCheckoutService(pix);
         tools.setFiscalDataService(fiscalData);
         conversationGateway.save(ReceptionConversation.start(CONVERSATION, CONTACT, clock.instant()));
+    }
+
+    @Test
+    void newPurchaseAfterFinanceReviewReusesReviewedProfileWithoutThirdPartyChangeOrDuplicateCharge() {
+        fakeAsaas.ambiguous = true;
+        addItem("msg-sala-revisao", "Quero Decor Interiores para a sala.", "Decor Interiores", "sala");
+        prepareAndAcceptFirstItem("terms-sala-revisao",
+                "https://fixtures.urbana.local/terms/decor-interiores");
+        advance();
+        orders.get(CONTACT);
+        FiscalDataInput fiscalInput = new FiscalDataInput(FiscalPersonType.INDIVIDUAL,
+                "Pessoa Fictícia", "52998224725", "ficticia@example.com", "01310000",
+                "Rua Fictícia", "100", null, "Centro", "São Paulo", "SP", "Brasil",
+                "(11) 98888-7777");
+        assertThatThrownBy(() -> fiscalData.submit(CONTACT, fiscalInput))
+                .isInstanceOf(FiscalReviewRequiredException.class);
+        var pending = fiscalProfileGateway.findByConversationId(CONVERSATION).orElseThrow();
+        assertThat(pending.asaasCustomerId()).isNull();
+        assertThat(fiscalProfileGateway.pendingReviews()).hasSize(1);
+        long profilesBefore = mongoTemplate.getCollection("payment_fiscal_profiles").countDocuments();
+
+        fakeAsaas.ambiguous = false;
+        assertThat(fiscalProfileGateway.bindCustomer(
+                pending.withAsaasCustomer("cus_escolhido", clock.instant()), true)).isTrue();
+        assertThat(fiscalProfileGateway.reviewedByFinance(pending.id())).isTrue();
+        var resumed = fiscalData.submit(CONTACT, fiscalInput);
+        assertThat(resumed.duplicate()).isTrue();
+        assertThat(resumed.profile().id()).isEqualTo(pending.id());
+        assertThat(resumed.profile().asaasCustomerId()).isEqualTo("cus_escolhido");
+        assertThat(fakeAsaas.customerRequests).isEmpty();
+        assertThat(fakeAsaas.phoneUpdates).allSatisfy(update ->
+                assertThat(update).startsWith("cus_escolhido:"));
+
+        Map<String, Object> firstPrepared = prepareOrderPayment();
+        String firstChargeId = firstPrepared.get("chargeId").toString();
+        String firstProviderId = firstPrepared.get("providerChargeId").toString();
+        assertThat(webhook.process(pixPaid("evt-revisao-primeiro", firstProviderId, firstChargeId,
+                new BigDecimal("400.00")), "hash-revisao-primeiro").name()).isEqualTo("RELEASED");
+        ContractingOrder firstOrder = orderGateway.findByConversationId(CONVERSATION).orElseThrow();
+        assertThat(fakeAsaas.requests).hasSize(1);
+
+        addItem("msg-quarto-nova-compra", "Quero contratar Decor Pintura para o quarto.",
+                "Decor Pintura", "quarto", "NEW_CONTRACT", "ITEM_ADDED");
+        ContractingOrder secondOrder = orderGateway.findByConversationId(CONVERSATION).orElseThrow();
+        assertThat(secondOrder.id()).isNotEqualTo(firstOrder.id());
+        assertThat(orderGateway.findById(firstOrder.id()).orElseThrow()).isEqualTo(firstOrder);
+        prepareAndAcceptFirstItem("terms-quarto-nova-compra",
+                "https://fixtures.urbana.local/terms/decor-pintura");
+        advance();
+        orders.get(CONTACT);
+        var reused = fiscalData.submit(CONTACT, fiscalInput);
+        assertThat(reused.duplicate()).isTrue();
+        assertThat(reused.profile().id()).isEqualTo(pending.id());
+        assertThat(reused.profile().asaasCustomerId()).isEqualTo("cus_escolhido");
+        assertThat(fiscalProfileGateway.reviewedByFinance(pending.id())).isTrue();
+        assertThat(fakeAsaas.customerRequests).isEmpty();
+        assertThat(fakeAsaas.phoneUpdates).isNotEmpty().allSatisfy(update ->
+                assertThat(update).startsWith("cus_escolhido:"));
+
+        Map<String, Object> secondPrepared = prepareOrderPayment();
+        String secondChargeId = secondPrepared.get("chargeId").toString();
+        String secondProviderId = secondPrepared.get("providerChargeId").toString();
+        assertThat(secondProviderId).isNotEqualTo(firstProviderId);
+        assertThat(fakeAsaas.requests).hasSize(2);
+        assertThat(unitCharges.findById(firstChargeId).orElseThrow().status())
+                .isEqualTo(PaymentChargeStatus.RELEASED);
+        assertThat(unitCharges.findById(secondChargeId).orElseThrow().current()).isTrue();
+        assertThat(mongoTemplate.getCollection("payment_fiscal_profiles").countDocuments())
+                .isEqualTo(profilesBefore);
+        assertThat(fakeAsaas.customerRequests).isEmpty();
     }
 
     @Test
@@ -899,6 +970,9 @@ class RecurringPurchaseRegressionIntegrationTest {
     static final class FakeAsaas implements AsaasPaymentGateway {
         private final List<PixChargeRequest> requests = new ArrayList<>();
         private final List<String> canceledProviderIds = new ArrayList<>();
+        private final List<AsaasCustomerRequest> customerRequests = new ArrayList<>();
+        private final List<String> phoneUpdates = new ArrayList<>();
+        private boolean ambiguous;
         private int sequence;
 
         @Override
@@ -908,7 +982,23 @@ class RecurringPurchaseRegressionIntegrationTest {
 
         @Override
         public AsaasCustomer ensureCustomer(AsaasCustomerRequest request) {
+            if (ambiguous) {
+                throw new FiscalReviewRequiredException("duplicate");
+            }
+            customerRequests.add(request);
             return new AsaasCustomer("cus_fiscal_1", request.name(), request.taxId());
+        }
+
+        @Override
+        public AsaasCustomer reconcileBoundCustomer(String customerId, AsaasCustomerRequest request) {
+            throw new AssertionError("auto-bound lookup must not repeat after finance review");
+        }
+
+        @Override
+        public void reconcileCustomerPhone(String customerId, String phone) {
+            if (phone != null) {
+                phoneUpdates.add(customerId + ":" + phone);
+            }
         }
 
         @Override
@@ -936,6 +1026,9 @@ class RecurringPurchaseRegressionIntegrationTest {
         void reset() {
             requests.clear();
             canceledProviderIds.clear();
+            customerRequests.clear();
+            phoneUpdates.clear();
+            ambiguous = false;
             sequence = 0;
         }
     }

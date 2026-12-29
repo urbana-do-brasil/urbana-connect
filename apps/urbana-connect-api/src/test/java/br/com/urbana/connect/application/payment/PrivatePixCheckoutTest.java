@@ -189,6 +189,35 @@ class PrivatePixCheckoutTest {
     }
 
     @Test
+    void showsTheAcceptedJointOrderSummaryForPixAndCardWithoutInternalFields() {
+        var room = new OpenOrderService.OrderView.Item(1, "a", "DECOR_INTERIORES", "Decor Interiores",
+                "Sala", new BigDecimal("400"), true, "private", NOW);
+        var bedroom = new OpenOrderService.OrderView.Item(2, "b", "DECOR_PINTURA", "Decor Pintura",
+                "Quarto", new BigDecimal("250"), true, "private", NOW);
+        when(orders.get("poc:contact")).thenReturn(new OpenOrderService.OrderView(
+                List.of(room, bedroom), new BigDecimal("650"), "", true, null, 2L, List.of(), false, "order-1"));
+
+        for (PaymentMethod method : List.of(PaymentMethod.PIX, PaymentMethod.CREDIT_CARD)) {
+            when(forms.verify(TOKEN, CODE)).thenReturn(new FiscalFormRequest("id", "hash", "poc:contact",
+                    "conversation", NOW.plusSeconds(60), NOW, NOW, 2L, "order-1", method));
+
+            var summary = checkout.summary(TOKEN, CODE);
+
+            assertThat(summary.items()).extracting(PrivatePixCheckout.Line::service)
+                    .containsExactly("Decor Interiores", "Decor Pintura");
+            assertThat(summary.items()).extracting(PrivatePixCheckout.Line::environment)
+                    .containsExactly("Sala", "Quarto");
+            assertThat(summary.items()).extracting(PrivatePixCheckout.Line::amount)
+                    .containsExactly(new BigDecimal("400"), new BigDecimal("250"));
+            assertThat(summary.total()).isEqualByComparingTo("650");
+            assertThat(summary.paymentMethod()).isEqualTo(method);
+            assertThat(summary.toString()).doesNotContain("private", "terms", "charge");
+        }
+        verify(orders, never()).preparePayment(anyString(), anyString(), any());
+        verifyNoInteractions(asaas, charges, jointCharges);
+    }
+
+    @Test
     void showsTheAcceptedOrderItemsWithoutRevealingInternalFieldsAndBlocksPixOnCardLinks() {
         when(forms.verify(TOKEN, CODE)).thenReturn(new FiscalFormRequest("id", "hash", "poc:contact",
                 "conversation", NOW.plusSeconds(60), NOW, NOW, 2L, "order-1", PaymentMethod.CREDIT_CARD));
