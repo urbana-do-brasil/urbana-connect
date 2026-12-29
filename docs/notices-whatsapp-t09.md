@@ -170,8 +170,10 @@ PENDING -> CLAIMED -> SENDING -> SENT
 - A consulta de agenda usa o pedido atual da conversa e, quando o cliente cita
   uma unidade ou ambiente, responde somente por ela; uma unidade pendente ou
   sem handoff não expõe o link de outra unidade nem de compra anterior. Ambiente
-  composto exige o nome completo: menção parcial ou ambígua, como “da sala” com
-  “Sala de estar” e “Sala de jantar”, não retorna link. Sem pedido no gateway,
+  composto exige o nome completo e nome curto não responde por ambiente
+  composto: “Sala” não cobre “Sala de jantar”, e menção parcial ou ambígua, como
+  “da sala” com “Sala de estar” e “Sala de jantar”, não retorna link; cortesia
+  no fim do pedido não altera o nome exato. Sem pedido no gateway,
   a consulta considera a unidade atual da conversa para não varrer o histórico;
   o fallback legado pela conversa permanece apenas sem identificador de unidade.
   Consulta genérica recebe o estado seguro das unidades do pedido atual. Canal e

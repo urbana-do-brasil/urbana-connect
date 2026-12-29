@@ -107,6 +107,29 @@ class SchedulingQueryResponderTest {
     }
 
     @Test
+    void exactShortEnvironmentNameDoesNotAnswerForLongerQualifierAndPolitenessStillMatches() {
+        var sala = view("unit-sala", "Sala", "HANDOFF_READY", BOOKING, NOW, null, 1,
+                NOW.minusSeconds(60));
+
+        var longer = SchedulingQueryResponder.respond(
+                List.of(sala), "Me envie o link da agenda da sala de jantar");
+        assertThat(longer.channelMessage())
+                .contains("Ainda não há link da agenda confirmado")
+                .doesNotContain(BOOKING, "Decor Interiores (Sala)", "já foi encaminhado");
+        assertThat(SchedulingQueryResponder.confirmedLinks(
+                List.of(sala), "Me envie o link da agenda da sala de jantar")).isEmpty();
+
+        var exact = SchedulingQueryResponder.respond(
+                List.of(sala), "Me envie o link da agenda da Sala, por favor");
+        assertThat(exact.channelMessage())
+                .contains("Decor Interiores (Sala)", BOOKING, "já foi encaminhado");
+        assertThat(SchedulingQueryResponder.confirmedLinks(
+                List.of(sala), "Me envie o link da agenda da Sala, por favor"))
+                .containsExactly(new SchedulingQueryResponder.ConfirmedLink(
+                        "Decor Interiores (Sala)", BOOKING));
+    }
+
+    @Test
     void namedUnitWithoutAHandoffNeverFallsBackToAnotherUnitsLink() {
         List<SchedulingHandoffService.SchedulingHandoffView> handoffs = List.of(
                 view("unit-sala", "Sala", "HANDOFF_READY", BOOKING, NOW, null));

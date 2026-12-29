@@ -28,7 +28,8 @@ public final class SchedulingQueryResponder {
     private static final Pattern UNIT_PREFIX = Pattern.compile(
             "\\b(?:unidade|ambiente|item)\\s+([a-z0-9]+)\\b");
     private static final Pattern AGENDA_QUALIFIER = Pattern.compile(
-            "\\b(?:agenda|agendamento)\\s+(?:da|do|de)\\s+([a-z0-9]+)\\b");
+            "\\b(?:agenda|agendamento)\\s+(?:da|do|de|para|pra|pro)\\s+"
+                    + "(?:(?:a|o|as|os)\\s+)?(.+)$");
     private static final Set<String> GENERIC_QUALIFIERS = Set.of(
             "agenda", "agendamento", "link", "url", "endereco", "acesso", "status", "consulta",
             "convite", "contratacao", "compra", "pedido", "servico", "decor", "voce", "aqui",
@@ -39,6 +40,9 @@ public final class SchedulingQueryResponder {
     private static final Set<String> STOP_WORDS = Set.of(
             "de", "da", "do", "das", "dos", "e", "ou", "a", "o", "as", "os", "para", "pra",
             "pro", "com", "sem", "em", "no", "na", "nos", "nas", "um", "uma");
+    private static final Set<String> TRAILING_FILLERS = Set.of(
+            "por", "favor", "gentileza", "obrigado", "obrigada", "agradeco", "please",
+            "agora", "hoje", "aqui", "rapido", "logo", "se", "possivel", "puder", "quando");
 
     private SchedulingQueryResponder() {
     }
@@ -102,22 +106,23 @@ public final class SchedulingQueryResponder {
         if (query.isEmpty()) {
             return latest;
         }
+        List<String> qualifierTokens = qualifierTokens(query);
         List<SchedulingHandoffService.SchedulingHandoffView> byEnvironment = latest.stream()
-                .filter(view -> matchesEnvironment(view, query))
+                .filter(view -> matchesEnvironment(view, qualifierTokens))
                 .toList();
         if (!byEnvironment.isEmpty()) {
             return byEnvironment.size() == 1 ? byEnvironment : List.of();
         }
-        if (referencesPartialEnvironment(latest, query)) {
+        if (referencesPartialEnvironment(latest, qualifierTokens)) {
             return List.of();
         }
         List<SchedulingHandoffService.SchedulingHandoffView> byService = latest.stream()
                 .filter(view -> matchesService(view, query))
                 .toList();
         if (!byService.isEmpty()) {
-            return byService.size() == 1 ? byService : List.of();
+            return byService;
         }
-        return mentionsSpecificUnit(query) ? List.of() : latest;
+        return mentionsSpecificUnit(query, qualifierTokens) ? List.of() : latest;
     }
 
     private static List<SchedulingHandoffService.SchedulingHandoffView> latestByUnit(
@@ -137,39 +142,78 @@ public final class SchedulingQueryResponder {
     }
 
     private static boolean matchesEnvironment(
-            SchedulingHandoffService.SchedulingHandoffView view, String query) {
+            SchedulingHandoffService.SchedulingHandoffView view, List<String> qualifierTokens) {
+        if (qualifierTokens.isEmpty()) {
+            return false;
+        }
         String environment = SchedulingQueryDetector.normalize(view.environmentName());
         if (environment.isEmpty()) {
             return false;
         }
-        if (containsPhrase(query, environment)) {
-            return true;
-        }
-        List<String> tokens = distinctiveTokens(environment);
-        return !tokens.isEmpty() && tokens.stream().allMatch(token -> containsToken(query, token));
+        List<String> environmentTokens = distinctiveTokens(environment);
+        return !environmentTokens.isEmpty() && sameTokens(environmentTokens, qualifierTokens);
     }
 
     /**
-     * A query that names only part of a multi-word environment ("da sala" or
-     * "sala de jantar" when only "sala de estar" exists) is ambiguous or names
-     * another unit; it must not fall through to a sibling unit by a shared
-     * word.
+     * The unit named in the query is compared as a complete phrase, never as a
+     * prefix: "Sala" does not answer for "Sala de jantar". A shared word with
+     * a longer or shorter environment label marks an ambiguous or unknown unit
+     * and must not fall through to another unit's link.
      */
     private static boolean referencesPartialEnvironment(
-            List<SchedulingHandoffService.SchedulingHandoffView> handoffs, String query) {
+            List<SchedulingHandoffService.SchedulingHandoffView> handoffs,
+            List<String> qualifierTokens) {
+        if (qualifierTokens.isEmpty()) {
+            return false;
+        }
         for (SchedulingHandoffService.SchedulingHandoffView view : handoffs) {
-            List<String> tokens = distinctiveTokens(
+            List<String> environmentTokens = distinctiveTokens(
                     SchedulingQueryDetector.normalize(view.environmentName()));
-            if (tokens.size() <= 1) {
+            if (environmentTokens.isEmpty() || sameTokens(environmentTokens, qualifierTokens)) {
                 continue;
             }
-            boolean mentionsPart = tokens.stream().anyMatch(token -> containsToken(query, token));
-            boolean mentionsAll = tokens.stream().allMatch(token -> containsToken(query, token));
-            if (mentionsPart && !mentionsAll) {
+            boolean sharesWord = environmentTokens.stream()
+                    .anyMatch(environmentToken -> qualifierTokens.stream()
+                            .anyMatch(qualifierToken -> sameToken(environmentToken, qualifierToken)));
+            if (sharesWord) {
                 return true;
             }
         }
         return false;
+    }
+
+    private static List<String> qualifierTokens(String normalizedQuery) {
+        Matcher matcher = AGENDA_QUALIFIER.matcher(normalizedQuery);
+        if (!matcher.find()) {
+            return List.of();
+        }
+        List<String> raw = new ArrayList<>(List.of(matcher.group(1).trim().split("\\s+")));
+        while (!raw.isEmpty() && TRAILING_FILLERS.contains(raw.getLast())) {
+            raw.removeLast();
+        }
+        return raw.stream()
+                .filter(token -> token.length() >= 3 && !STOP_WORDS.contains(token))
+                .toList();
+    }
+
+    private static boolean sameTokens(List<String> left, List<String> right) {
+        if (left.size() != right.size()) {
+            return false;
+        }
+        for (int index = 0; index < left.size(); index++) {
+            if (!sameToken(left.get(index), right.get(index))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean sameToken(String left, String right) {
+        if (left.equals(right)) {
+            return true;
+        }
+        return left.equals(right + "s") || right.equals(left + "s")
+                || left.equals(right + "es") || right.equals(left + "es");
     }
 
     private static boolean matchesService(
@@ -212,20 +256,15 @@ public final class SchedulingQueryResponder {
                 .matcher(query).find();
     }
 
-    private static boolean mentionsSpecificUnit(String query) {
+    private static boolean mentionsSpecificUnit(String query, List<String> qualifierTokens) {
         Matcher unit = UNIT_PREFIX.matcher(query);
         while (unit.find()) {
             if (!GENERIC_QUALIFIERS.contains(unit.group(1))) {
                 return true;
             }
         }
-        Matcher agenda = AGENDA_QUALIFIER.matcher(query);
-        while (agenda.find()) {
-            if (!GENERIC_QUALIFIERS.contains(agenda.group(1))) {
-                return true;
-            }
-        }
-        return false;
+        return qualifierTokens.stream()
+                .anyMatch(token -> !GENERIC_QUALIFIERS.contains(token));
     }
 
     private static String nullToEmpty(String value) {
