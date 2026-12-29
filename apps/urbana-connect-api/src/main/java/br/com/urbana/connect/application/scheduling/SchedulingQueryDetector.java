@@ -97,6 +97,10 @@ public final class SchedulingQueryDetector {
         return SENT_CLAIM.matcher(normalized).find();
     }
 
+    static boolean isSchedulingWord(String token) {
+        return SCHEDULING_SUBJECTS.contains(token) || QUERY_OR_DELIVERY_WORDS.contains(token);
+    }
+
     private static boolean containsAny(String normalized, Set<String> words) {
         for (String word : words) {
             if (Pattern.compile("\\b" + Pattern.quote(word) + "\\b")

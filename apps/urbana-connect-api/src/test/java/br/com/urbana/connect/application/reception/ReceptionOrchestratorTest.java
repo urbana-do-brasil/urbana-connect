@@ -59,6 +59,7 @@ import br.com.urbana.connect.domain.funds.port.out.AiFundsStateGateway;
 import br.com.urbana.connect.domain.reception.model.ReceptionMessageDirection;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -2502,8 +2503,16 @@ class ReceptionOrchestratorTest {
         verifyNoMoreInteractions(service.privateLinks());
     }
 
-    @Test
-    void leadingEnvironmentMissingNeverReturnsSiblingLink() {
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "Para a Sala 2, pode reenviar o link da agenda?",
+            "Sala 2, pode reenviar o link da agenda?",
+            "Da Sala 2, pode reenviar o link da agenda?",
+            "Sobre a Sala 2, pode reenviar o link da agenda?",
+            "Pode reenviar, por favor, para a Sala 2 o link da agenda?",
+            "Pode reenviar o link da agenda? Sala 2, por favor."
+    })
+    void leadingEnvironmentMissingNeverReturnsSiblingLink(String query) {
         String link = "https://calendar.app.google/fixture-booking-sala-1";
         SalaScenario scenario = numberedSalaScenario("unit-sala-1", "Sala 1",
                 "unit-sala-2", "Sala 2", List.of(
@@ -2511,15 +2520,23 @@ class ReceptionOrchestratorTest {
                                 NOW.minusSeconds(120), NOW.minusSeconds(90))));
         var receipt = scenario.orchestrator().process(new InboundConversationEvent(
                 "leading-missing", "poc:ana", ReceptionMessageType.TEXT,
-                "Para a Sala 2, pode reenviar o link da agenda?", NOW.plusSeconds(5)));
+                query, NOW.plusSeconds(5)));
         assertThat(receipt.output().message()).contains("Ainda não há link da agenda confirmado")
                 .doesNotContain(link);
         assertThat(scenario.sessions().chatCalls).isZero();
         verifyNoInteractions(scenario.privateLinks());
     }
 
-    @Test
-    void leadingEnvironmentSelectsOnlyTheRequestedLink() {
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "Para a Sala 2, pode reenviar o link da agenda?",
+            "Sala 2, pode reenviar o link da agenda?",
+            "Da Sala 2, pode reenviar o link da agenda?",
+            "Sobre a Sala 2, pode reenviar o link da agenda?",
+            "Pode reenviar, por favor, para a Sala 2 o link da agenda?",
+            "Pode reenviar o link da agenda? Sala 2, por favor."
+    })
+    void leadingEnvironmentSelectsOnlyTheRequestedLink(String query) {
         String first = "https://calendar.app.google/fixture-booking-sala-1";
         String second = "https://calendar.app.google/fixture-booking-sala-2";
         SalaScenario scenario = numberedSalaScenario("unit-sala-1", "Sala 1",
@@ -2530,7 +2547,7 @@ class ReceptionOrchestratorTest {
                                 NOW.minusSeconds(90), NOW.minusSeconds(60))));
         var receipt = scenario.orchestrator().process(new InboundConversationEvent(
                 "leading-ready", "poc:ana", ReceptionMessageType.TEXT,
-                "Para a Sala 2, pode reenviar o link da agenda?", NOW.plusSeconds(5)));
+                query, NOW.plusSeconds(5)));
         assertThat(receipt.output().message()).contains(second).doesNotContain(first);
         verify(scenario.privateLinks()).showSchedulingInSimulator(
                 scenario.conversation(), "Decor Interiores (Sala 2)", second);

@@ -13,6 +13,42 @@ class SchedulingQueryResponderTest {
     private static final String OTHER_BOOKING = "https://calendar.app.google/fixture-quarto-booking";
 
     @Test
+    void wholeQueryRejectsUnknownTargetsAndConflictsEvenWithKnownService() {
+        var units = List.of(view("one", "Sala 1", "HANDOFF_READY", BOOKING, NOW, null),
+                view("two", "Sala 2", "HANDOFF_READY", OTHER_BOOKING, NOW, null));
+        for (String query : List.of("Sala 2, envie o link da agenda da Sala 1",
+                "Sobre a Sala 10, pode reenviar o link da agenda?",
+                "Varanda, pode reenviar o link da agenda do Decor Interiores?",
+                "Sala 1 ou Sala 2, pode reenviar o link da agenda?",
+                "Pode reenviar o link da agenda? Escritório B")) {
+            assertThat(SchedulingQueryResponder.respond(units, query).channelMessage())
+                    .as(query).isEqualTo(SchedulingQueryResponder.NO_HANDOFF_MESSAGE);
+            assertThat(SchedulingQueryResponder.confirmedLinks(units, query)).as(query).isEmpty();
+        }
+    }
+
+    @Test
+    void wholeQueryPreservesGenericStatusAndExplicitServiceScope() {
+        var units = List.of(view("one", "Sala 1", "HANDOFF_READY", BOOKING, NOW, null),
+                new SchedulingHandoffService.SchedulingHandoffView(
+                        "other", "brief", 1, "charge", "two", "DECOR_EXPRESS", "Decor Express",
+                        "Sala 2", OTHER_BOOKING, "HANDOFF_READY", NOW, NOW, NOW, null, NOW, 1, true));
+        for (String query : List.of("A agenda já está liberada?", "O link da agenda já chegou?",
+                "Pode mandar o link do agendamento para mim, por favor?")) {
+            assertThat(SchedulingQueryResponder.respond(units, query).channelMessage())
+                    .as(query).contains(BOOKING, OTHER_BOOKING);
+            assertThat(SchedulingQueryResponder.confirmedLinks(units, query)).as(query).hasSize(2);
+        }
+        for (String query : List.of("Decor Interiores, pode reenviar o link da agenda?",
+                "Me envie o link da agenda do Decor Interiores")) {
+            assertThat(SchedulingQueryResponder.respond(units, query).channelMessage())
+                    .as(query).contains(BOOKING).doesNotContain(OTHER_BOOKING);
+            assertThat(SchedulingQueryResponder.confirmedLinks(units, query))
+                    .extracting(SchedulingQueryResponder.ConfirmedLink::bookingUrl).containsExactly(BOOKING);
+        }
+    }
+
+    @Test
     void leadingEnvironmentMissingHasNoSimulatorLink() {
         var first = view("one", "Sala 1", "HANDOFF_READY", BOOKING, NOW, null);
         assertThat(SchedulingQueryResponder.confirmedLinks(List.of(first),
