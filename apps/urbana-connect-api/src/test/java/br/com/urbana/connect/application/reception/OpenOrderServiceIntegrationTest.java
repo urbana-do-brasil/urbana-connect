@@ -42,6 +42,7 @@ import br.com.urbana.connect.domain.payment.port.out.JointChargeGateway;
 import br.com.urbana.connect.domain.payment.port.out.PaymentChargeGateway;
 import br.com.urbana.connect.domain.payment.port.out.PaymentEventGateway;
 import br.com.urbana.connect.domain.reception.model.ContractingOrder;
+import br.com.urbana.connect.domain.reception.model.ContractingOrderItem;
 import br.com.urbana.connect.domain.reception.model.ActiveTurnLease;
 import br.com.urbana.connect.domain.reception.model.ActiveTurnLeaseStatus;
 import br.com.urbana.connect.domain.reception.model.CustomerFact;
@@ -310,7 +311,8 @@ class OpenOrderServiceIntegrationTest {
         transcript.add(outbound("ack-ambiguous", ReceptionMessageSender.URBA,
                 "Encaminhei sua conversa para a arquiteta.", NOW.plusSeconds(1)));
         transcript.add(outbound("human-evaluation", ReceptionMessageSender.HUMAN,
-                "Avaliei a Fachada: são duas unidades, parede externa e muro. Total R$ 700,00.",
+                "Avaliei a Fachada: são duas unidades, parede externa e muro. Total R$ 700,00. "
+                        + "Aceito os termos.",
                 NOW.plusSeconds(3)));
         transcript.add(message("message-follow",
                 "Pode seguir com o orçamento que a arquiteta aprovou.", NOW.plusSeconds(5)));
@@ -338,11 +340,15 @@ class OpenOrderServiceIntegrationTest {
                 NOW.plusSeconds(6));
         assertThat(firstTerms.status()).isEqualTo("ACCEPTANCE_REQUIRED");
         assertThat(firstTerms.customerMessage()).contains(expectedSummary, firstTerms.termsUrl());
+        assertThat(conversations.findByContactId(CONTACT).orElseThrow().termsStatus())
+                .isEqualTo(TermsStatus.PRESENTED);
+        assertThat(asaas.pixRequests).isEmpty();
         acceptPresentedItem("resume-first", NOW.plusSeconds(7));
         OpenOrderService.PaymentOutcome secondTerms = service.preparePayment(CONTACT, "PIX",
                 NOW.plusSeconds(8));
         assertThat(secondTerms.status()).isEqualTo("ACCEPTANCE_REQUIRED");
         assertThat(secondTerms.customerMessage()).contains(expectedSummary, secondTerms.termsUrl());
+        assertThat(asaas.pixRequests).isEmpty();
         acceptPresentedItem("resume-second", NOW.plusSeconds(9));
 
         OrderPaymentResult payment = service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(10))
@@ -356,6 +362,138 @@ class OpenOrderServiceIntegrationTest {
         assertThat(asaas.pixRequests).hasSize(1);
         assertThat(asaas.pixRequests.getFirst().value()).isEqualByComparingTo("700.00");
         assertThat(asaas.pixRequests.getFirst().description()).isEqualTo(expectedSummary);
+    }
+
+    @Test
+    void resumedEvaluationRestrictedByCustomerToMuroAddsOnlyMuroAndChargesOneUnit() {
+        ReceptionConversation returned = ReceptionConversation.start(CONVERSATION, CONTACT, NOW)
+                .requestHumanHandoff("escopo de fachada para avaliação", NOW.plusSeconds(1))
+                .beginResume("resume-1", "idem-1", "sha256:x", 3, NOW.plusSeconds(2))
+                .markResumeDeciding(NOW.plusSeconds(3))
+                .completeResume("WAIT", null, NOW.plusSeconds(4));
+        conversations.save(returned);
+        MemoryTranscript transcript = new MemoryTranscript();
+        transcript.add(message("message-ambiguous",
+                "Quero orçar Decor Fachada para parede e muro da mesma frente."));
+        transcript.add(outbound("ack-ambiguous", ReceptionMessageSender.URBA,
+                "Encaminhei sua conversa para a arquiteta.", NOW.plusSeconds(1)));
+        transcript.add(outbound("human-evaluation", ReceptionMessageSender.HUMAN,
+                "Avaliei a Fachada: são duas unidades, parede externa e muro. Total R$ 700,00.",
+                NOW.plusSeconds(3)));
+        transcript.add(message("message-restrict", "Quero apenas muro.", NOW.plusSeconds(5)));
+        StatefulDomainToolService tools = new StatefulDomainToolService(policy, conversations, facts,
+                transcript);
+        tools.setOpenOrderService(service);
+        ToolExecutionContext restricted = context("message-restrict", NOW.plusSeconds(5));
+
+        assertThatThrownBy(() -> tools.execute(DomainToolName.ADD_ORDER_ITEM, CONTACT,
+                Map.of("serviceType", "Decor Fachada", "environment", "parede externa"), restricted))
+                .isInstanceOfSatisfying(DomainToolInvocationUseCase.DomainRejectionException.class,
+                        rejection -> assertThat(rejection.code()).isEqualTo("ENVIRONMENT_NOT_CONFIRMED"));
+        assertThat(orders.findAllByConversationId(CONVERSATION)).isEmpty();
+        assertThat(asaas.pixRequests).isEmpty();
+
+        Map<String, Object> added = tools.execute(DomainToolName.ADD_ORDER_ITEM, CONTACT,
+                Map.of("serviceType", "Decor Fachada", "environment", "muro"), restricted);
+        assertThat(added).containsEntry("status", "ITEM_ADDED");
+        assertThat(orders.findByConversationId(CONVERSATION).orElseThrow().items())
+                .singleElement()
+                .satisfies(item -> {
+                    assertThat(item.environmentLabel()).isEqualTo("muro");
+                    assertThat(item.environmentSourceMessageId()).isEqualTo("message-restrict");
+                });
+
+        OpenOrderService.PaymentOutcome terms = service.preparePayment(CONTACT, "PIX",
+                NOW.plusSeconds(6));
+        assertThat(terms.status()).isEqualTo("ACCEPTANCE_REQUIRED");
+        assertThat(terms.order().summary())
+                .contains("1. Decor Fachada — muro — R$ 350,00",
+                        "Decor Fachada: 1 × R$ 350,00 = R$ 350,00",
+                        "Total: R$ 350,00")
+                .doesNotContain("parede externa");
+        assertThat(asaas.pixRequests).isEmpty();
+        acceptPresentedItem("restricted-muro", NOW.plusSeconds(7));
+        OrderPaymentResult payment = service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(8))
+                .payment();
+        assertThat(payment.amount()).isEqualByComparingTo("350.00");
+        assertThat(payment.items()).extracting(OrderPaymentResult.Item::environmentLabel)
+                .containsExactly("muro");
+        assertThat(asaas.pixRequests).hasSize(1);
+        assertThat(asaas.pixRequests.getFirst().value()).isEqualByComparingTo("350.00");
+    }
+
+    @Test
+    void newPurchaseAfterResumedEvaluationUsesCurrentScopeAndFreshAcceptance() {
+        webhook.setContractingOrders(orders);
+        ReceptionConversation returned = ReceptionConversation.start(CONVERSATION, CONTACT, NOW)
+                .requestHumanHandoff("escopo de fachada para avaliação", NOW.plusSeconds(1))
+                .beginResume("resume-1", "idem-1", "sha256:x", 3, NOW.plusSeconds(2))
+                .markResumeDeciding(NOW.plusSeconds(3))
+                .completeResume("WAIT", null, NOW.plusSeconds(4));
+        conversations.save(returned);
+        MemoryTranscript transcript = new MemoryTranscript();
+        transcript.add(message("message-ambiguous",
+                "Quero orçar Decor Fachada para parede e muro da mesma frente."));
+        transcript.add(outbound("ack-ambiguous", ReceptionMessageSender.URBA,
+                "Encaminhei sua conversa para a arquiteta.", NOW.plusSeconds(1)));
+        transcript.add(outbound("human-evaluation", ReceptionMessageSender.HUMAN,
+                "Avaliei a Fachada: são duas unidades, parede externa e muro. Total R$ 700,00.",
+                NOW.plusSeconds(3)));
+        transcript.add(message("message-follow",
+                "Pode seguir com o orçamento que a arquiteta aprovou.", NOW.plusSeconds(5)));
+        transcript.add(message("message-new-purchase",
+                "Quero uma nova contratação de Decor Fachada para fachada.", NOW.plusSeconds(30)));
+        StatefulDomainToolService tools = new StatefulDomainToolService(policy, conversations, facts,
+                transcript);
+        tools.setOpenOrderService(service);
+        ToolExecutionContext followUp = context("message-follow", NOW.plusSeconds(5));
+
+        tools.execute(DomainToolName.ADD_ORDER_ITEM, CONTACT,
+                Map.of("serviceType", "Decor Fachada", "environment", "parede externa"), followUp);
+        tools.execute(DomainToolName.ADD_ORDER_ITEM, CONTACT,
+                Map.of("serviceType", "Decor Fachada", "environment", "muro"), followUp);
+        service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(6));
+        acceptPresentedItem("new-purchase-first", NOW.plusSeconds(7));
+        service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(8));
+        acceptPresentedItem("new-purchase-second", NOW.plusSeconds(9));
+        OrderPaymentResult firstPayment = service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(10))
+                .payment();
+        assertThat(receivePixCapture("evt-resume-paid", firstPayment.providerChargeId(),
+                firstPayment.chargeId(), firstPayment.amount()))
+                .isEqualTo(AsaasWebhookService.Result.RELEASED);
+        ContractingOrder firstOrder = orders.findByConversationId(CONVERSATION).orElseThrow();
+        assertThat(asaas.pixRequests).hasSize(1);
+
+        Map<String, Object> next = tools.execute(DomainToolName.ADD_ORDER_ITEM, CONTACT,
+                Map.of("serviceType", "Decor Fachada", "environment", "fachada",
+                        "orderIntent", "NEW_CONTRACT"),
+                context("message-new-purchase", NOW.plusSeconds(30)));
+
+        assertThat(next).containsEntry("status", "ITEM_ADDED")
+                .containsEntry("newPurchase", true);
+        assertThat(orders.findAllByConversationId(CONVERSATION)).hasSize(2);
+        assertThat(orders.findById(firstOrder.id()).orElseThrow().items())
+                .extracting(ContractingOrderItem::environmentLabel)
+                .containsExactly("parede externa", "muro");
+        ContractingOrder nextOrder = orders.findByConversationId(CONVERSATION).orElseThrow();
+        assertThat(nextOrder.id()).isNotEqualTo(firstOrder.id());
+        assertThat(nextOrder.items()).singleElement().satisfies(item -> {
+            assertThat(item.environmentLabel()).isEqualTo("fachada");
+            assertThat(item.environmentSourceMessageId()).isEqualTo("message-new-purchase");
+        });
+
+        OpenOrderService.PaymentOutcome terms = service.preparePayment(CONTACT, "PIX",
+                NOW.plusSeconds(31));
+        assertThat(terms.status()).isEqualTo("ACCEPTANCE_REQUIRED");
+        assertThat(terms.customerMessage()).contains("1. Decor Fachada — fachada — R$ 350,00");
+        assertThat(asaas.pixRequests).hasSize(1);
+        acceptPresentedItem("new-purchase-fachada", NOW.plusSeconds(32));
+        OrderPaymentResult newPayment = service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(33))
+                .payment();
+        assertThat(newPayment.amount()).isEqualByComparingTo("350.00");
+        assertThat(newPayment.providerChargeId()).isNotEqualTo(firstPayment.providerChargeId());
+        assertThat(asaas.pixRequests).hasSize(2);
+        assertThat(jointCharges.findById(firstPayment.chargeId()).orElseThrow().released()).isTrue();
     }
 
     private void facade(String environment, int seconds) {

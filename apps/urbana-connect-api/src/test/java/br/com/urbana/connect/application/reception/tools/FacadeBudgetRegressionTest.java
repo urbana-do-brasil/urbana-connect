@@ -234,6 +234,187 @@ class FacadeBudgetRegressionTest {
         verify(acceptance, never()).requireAcceptedEvidence(any());
     }
 
+    @Test
+    void currentRestrictionToMuroPreventsAddingParedeFromEarlierHumanEvaluation() {
+        MemoryConversation conversations = new MemoryConversation();
+        MemoryTranscript transcript = new MemoryTranscript();
+        conversations.value = returnedConversation(1);
+        transcript.messages.put("human-1", message("human-1", "Avaliei Decor Fachada: parede externa e muro.",
+                ReceptionMessageDirection.OUTBOUND, ReceptionMessageSender.HUMAN, NOW.plusSeconds(5)));
+        transcript.messages.put("user-2", message("user-2", "Quero apenas muro.",
+                ReceptionMessageDirection.INBOUND, ReceptionMessageSender.CONTACT, NOW.plusSeconds(6)));
+        OpenOrderService orders = mock(OpenOrderService.class);
+        OpenOrderService.OrderView view = new OpenOrderService.OrderView(
+                List.of(new OpenOrderService.OrderView.Item(1, "item-1", "DECOR_FACHADA", "Decor Fachada",
+                        "muro", new BigDecimal("350.00"), false, null, null)),
+                new BigDecimal("350.00"),
+                "1. Decor Fachada — muro — R$ 350,00\n"
+                        + "Decor Fachada: 1 × R$ 350,00 = R$ 350,00\nTotal: R$ 350,00",
+                false, 1, 1L, List.of(), false, "order-1");
+        when(orders.addItem(eq(CONTACT), any(OpenOrderService.ItemRequest.class), any(), any(Instant.class)))
+                .thenReturn(view);
+        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+                conversations, new MemoryFacts(), transcript);
+        tools.setOpenOrderService(orders);
+
+        assertThatThrownBy(() -> tools.execute(DomainToolName.ADD_ORDER_ITEM, CONTACT,
+                Map.of("serviceType", "Decor Fachada", "environment", "parede externa"),
+                context("user-2", "user-2", NOW.plusSeconds(6))))
+                .isInstanceOfSatisfying(DomainToolInvocationUseCase.DomainRejectionException.class,
+                        rejection -> assertThat(rejection.code()).isEqualTo("ENVIRONMENT_NOT_CONFIRMED"));
+        verify(orders, never()).addItem(any(), any(), any(), any());
+
+        Map<String, Object> restricted = tools.execute(DomainToolName.ADD_ORDER_ITEM, CONTACT,
+                Map.of("serviceType", "Decor Fachada", "environment", "muro"),
+                context("user-2", "user-2", NOW.plusSeconds(6)));
+        assertThat(restricted).containsEntry("status", "ITEM_ADDED");
+        ArgumentCaptor<OpenOrderService.ItemRequest> request =
+                ArgumentCaptor.forClass(OpenOrderService.ItemRequest.class);
+        verify(orders).addItem(eq(CONTACT), request.capture(), any(), any(Instant.class));
+        assertThat(request.getValue().environmentLabel()).isEqualTo("muro");
+        assertThat(request.getValue().environmentSourceMessageId()).isEqualTo("user-2");
+    }
+
+    @Test
+    void currentRefusalPreventsAddingParedeFromEarlierHumanEvaluation() {
+        MemoryConversation conversations = new MemoryConversation();
+        MemoryTranscript transcript = new MemoryTranscript();
+        conversations.value = returnedConversation(1);
+        transcript.messages.put("human-1", message("human-1", "Avaliei Decor Fachada: parede externa e muro.",
+                ReceptionMessageDirection.OUTBOUND, ReceptionMessageSender.HUMAN, NOW.plusSeconds(5)));
+        transcript.messages.put("user-2", message("user-2",
+                "Quero Decor Fachada, não quero parede externa.",
+                ReceptionMessageDirection.INBOUND, ReceptionMessageSender.CONTACT, NOW.plusSeconds(6)));
+        OpenOrderService orders = mock(OpenOrderService.class);
+        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+                conversations, new MemoryFacts(), transcript);
+        tools.setOpenOrderService(orders);
+
+        assertThatThrownBy(() -> tools.execute(DomainToolName.ADD_ORDER_ITEM, CONTACT,
+                Map.of("serviceType", "Decor Fachada", "environment", "parede externa"),
+                context("user-2", "user-2", NOW.plusSeconds(6))))
+                .isInstanceOfSatisfying(DomainToolInvocationUseCase.DomainRejectionException.class,
+                        rejection -> assertThat(rejection.code()).isEqualTo("ENVIRONMENT_NOT_CONFIRMED"));
+        verify(orders, never()).addItem(any(), any(), any(), any());
+    }
+
+    @Test
+    void humanProposalAloneDoesNotAddItemOrBecomeAcceptance() {
+        MemoryConversation conversations = new MemoryConversation();
+        MemoryTranscript transcript = new MemoryTranscript();
+        conversations.value = returnedConversation(1);
+        transcript.messages.put("human-1", message("human-1",
+                "Avaliei Decor Fachada: parede externa e muro. Total R$ 700,00. Aceito os termos.",
+                ReceptionMessageDirection.OUTBOUND, ReceptionMessageSender.HUMAN, NOW.plusSeconds(5)));
+        transcript.messages.put("user-2", message("user-2", "Oi, tudo bem?",
+                ReceptionMessageDirection.INBOUND, ReceptionMessageSender.CONTACT, NOW.plusSeconds(6)));
+        OpenOrderService orders = mock(OpenOrderService.class);
+        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+                conversations, new MemoryFacts(), transcript);
+        tools.setOpenOrderService(orders);
+
+        assertThatThrownBy(() -> tools.execute(DomainToolName.ADD_ORDER_ITEM, CONTACT,
+                Map.of("serviceType", "Decor Fachada", "environment", "parede externa"),
+                context("user-2", "user-2", NOW.plusSeconds(6))))
+                .isInstanceOfSatisfying(DomainToolInvocationUseCase.DomainRejectionException.class,
+                        rejection -> assertThat(rejection.code()).isEqualTo("ENVIRONMENT_NOT_CONFIRMED"));
+        verify(orders, never()).addItem(any(), any(), any(), any());
+    }
+
+    @Test
+    void newPurchaseAfterCompletedReturnCannotReuseEarlierEvaluation() {
+        MemoryConversation conversations = new MemoryConversation();
+        MemoryTranscript transcript = new MemoryTranscript();
+        conversations.value = returnedConversation(1);
+        transcript.messages.put("human-1", message("human-1", "Avaliei Decor Fachada: parede externa e muro.",
+                ReceptionMessageDirection.OUTBOUND, ReceptionMessageSender.HUMAN, NOW.plusSeconds(5)));
+        transcript.messages.put("user-2", message("user-2",
+                "Pode seguir com o orçamento que a arquiteta aprovou.",
+                ReceptionMessageDirection.INBOUND, ReceptionMessageSender.CONTACT, NOW.plusSeconds(6)));
+        transcript.messages.put("user-3", message("user-3", "Quero fazer uma nova compra.",
+                ReceptionMessageDirection.INBOUND, ReceptionMessageSender.CONTACT, NOW.plusSeconds(10)));
+        OpenOrderService orders = mock(OpenOrderService.class);
+        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+                conversations, new MemoryFacts(), transcript);
+        tools.setOpenOrderService(orders);
+
+        assertThatThrownBy(() -> tools.execute(DomainToolName.ADD_ORDER_ITEM, CONTACT,
+                Map.of("serviceType", "Decor Fachada", "environment", "parede externa"),
+                context("user-3", "user-3", NOW.plusSeconds(10))))
+                .isInstanceOfSatisfying(DomainToolInvocationUseCase.DomainRejectionException.class,
+                        rejection -> assertThat(rejection.code()).isEqualTo("SERVICE_NOT_CONFIRMED"));
+        verify(orders, never()).addItem(any(), any(), any(), any());
+    }
+
+    @Test
+    void humanEvaluationAboutFachadaCannotAuthorizeAnotherService() {
+        MemoryConversation conversations = new MemoryConversation();
+        MemoryTranscript transcript = new MemoryTranscript();
+        conversations.value = returnedConversation(1);
+        transcript.messages.put("human-1", message("human-1",
+                "Avaliei Decor Fachada: parede externa e muro. Não é Decor Interiores.",
+                ReceptionMessageDirection.OUTBOUND, ReceptionMessageSender.HUMAN, NOW.plusSeconds(5)));
+        transcript.messages.put("user-2", message("user-2",
+                "Pode seguir com o orçamento que a arquiteta aprovou.",
+                ReceptionMessageDirection.INBOUND, ReceptionMessageSender.CONTACT, NOW.plusSeconds(6)));
+        OpenOrderService orders = mock(OpenOrderService.class);
+        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+                conversations, new MemoryFacts(), transcript);
+        tools.setOpenOrderService(orders);
+
+        assertThatThrownBy(() -> tools.execute(DomainToolName.ADD_ORDER_ITEM, CONTACT,
+                Map.of("serviceType", "Decor Interiores", "environment", "muro"),
+                context("user-2", "user-2", NOW.plusSeconds(6))))
+                .isInstanceOfSatisfying(DomainToolInvocationUseCase.DomainRejectionException.class,
+                        rejection -> assertThat(rejection.code()).isEqualTo("SERVICE_NOT_CONFIRMED"));
+        verify(orders, never()).addItem(any(), any(), any(), any());
+    }
+
+    @Test
+    void humanEvaluationCannotConfirmProfileFactsOrBindEnvironment() {
+        MemoryConversation conversations = new MemoryConversation();
+        MemoryTranscript transcript = new MemoryTranscript();
+        MemoryFacts facts = new MemoryFacts();
+        conversations.value = returnedConversation(1);
+        transcript.messages.put("human-1", message("human-1",
+                "Avaliei Decor Fachada: parede externa e muro. A cliente é designer e o ambiente é muro.",
+                ReceptionMessageDirection.OUTBOUND, ReceptionMessageSender.HUMAN, NOW.plusSeconds(5)));
+        transcript.messages.put("user-2", message("user-2",
+                "Pode seguir com o orçamento que a arquiteta aprovou.",
+                ReceptionMessageDirection.INBOUND, ReceptionMessageSender.CONTACT, NOW.plusSeconds(6)));
+        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+                conversations, facts, transcript);
+
+        Map<String, Object> occupation = tools.execute(DomainToolName.UPDATE_CUSTOMER_FACT, CONTACT,
+                Map.of("factType", "OCCUPATION", "value", "DESIGNER", "confidence", "CONFIRMED"),
+                context("user-2", "user-2", NOW.plusSeconds(6)));
+        Map<String, Object> environment = tools.execute(DomainToolName.UPDATE_CUSTOMER_FACT, CONTACT,
+                Map.of("factType", "ENVIRONMENT", "value", "muro", "confidence", "CONFIRMED"),
+                context("user-2", "user-2", NOW.plusSeconds(6)));
+
+        assertThat(occupation).containsEntry("confidence", "TENTATIVE");
+        assertThat(environment).containsEntry("confidence", "TENTATIVE");
+        assertThat(facts.values).allSatisfy(fact -> assertThat(fact.sourceMessageId())
+                .isEqualTo("user-2"));
+        assertThat(conversations.value.contractingUnitId()).isNull();
+    }
+
+    private static ReceptionConversation returnedConversation(int boundary) {
+        return ReceptionConversation.start("conversation-1", CONTACT, NOW)
+                .requestHumanHandoff("escopo de fachada para avaliação", NOW.plusSeconds(1))
+                .beginResume("resume-1", "idem-1", "sha256:x", boundary, NOW.plusSeconds(2))
+                .markResumeDeciding(NOW.plusSeconds(3))
+                .completeResume("WAIT", null, NOW.plusSeconds(4));
+    }
+
+    private static ReceptionMessage message(String id, String text,
+                                            ReceptionMessageDirection direction,
+                                            ReceptionMessageSender sender, Instant createdAt) {
+        return new ReceptionMessage(id, id, "correlation-1", "conversation-1", CONTACT,
+                direction, sender, ReceptionMessageType.TEXT, text, null,
+                direction == ReceptionMessageDirection.INBOUND ? id : null, createdAt);
+    }
+
     private static ToolExecutionContext context(String sourceMessageId, String eventId, Instant now) {
         return new ToolExecutionContext(new ActiveTurnLease("session-1", "turn-1", CONTACT,
                 sourceMessageId, ActiveTurnLeaseStatus.RUNNING, now, now.plusSeconds(30), null, 0,
