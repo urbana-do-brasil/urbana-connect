@@ -10,11 +10,14 @@ import br.com.urbana.connect.domain.reception.port.out.ContractingOrderGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Explicit, unit-scoped notice opt-in and withdrawal. The offer is independent
@@ -31,10 +34,17 @@ import java.util.Set;
 public final class NoticePreferenceService {
     public static final String OFFER_TEXT =
             "Quer receber avisos opcionais desta contratação no WhatsApp? "
-                    + "Você pode seguir sem responder. O link de agendamento faz parte da contratação. "
+                    + "A escolha é opcional e não impede a contratação: você pode seguir sem responder. "
+                    + "O link de agendamento faz parte da contratação. "
                     + "Se quiser, envie AVISOS SIM ou AVISOS NÃO em outra mensagem, antes ou depois de Aceito.";
     public static final String OPT_IN_REPLY_ID = "NOTICE_OPT_IN";
     public static final String OPT_OUT_REPLY_ID = "NOTICE_OPT_OUT";
+
+    private static final Pattern URL_PATTERN = Pattern.compile("https?://\\S+");
+    private static final Pattern NOTICE_CUE_PATTERN = Pattern.compile(
+            "(?iu)\\b(?:quer\\s+(?:receber\\s+)?avisos|se\\s+quiser[^.!?\\n]*?avisos"
+                    + "|avisos\\s+(?:opcionais|sim|n[ãa]o)|responda\\s+avisos|envie\\s+avisos"
+                    + "|receber\\s+avisos)\\b");
 
     private static final Set<String> GRANT_PHRASES = Set.of(
             "AVISOS SIM", "SIM AVISOS", "QUERO RECEBER AVISOS", "QUERO OS AVISOS",
@@ -195,6 +205,105 @@ public final class NoticePreferenceService {
     public static boolean containsOffer(String text) {
         String normalized = normalize(text);
         return normalized.contains("AVISOS SIM") && normalized.contains("AVISOS NAO");
+    }
+
+    /**
+     * Backend-owned offer. Any notice question written by the model is
+     * removed before appending the single canonical offer, so the customer
+     * reads the optionality and response order once and only once.
+     */
+    public static String withOffer(String text) {
+        String base = withoutOffer(text);
+        return base.isBlank() ? OFFER_TEXT : base + "\n\n" + OFFER_TEXT;
+    }
+
+    /**
+     * Removes a notice offer from model wording while preserving terms links,
+     * the acceptance instruction and unrelated sentences.
+     */
+    public static String withoutOffer(String text) {
+        if (text == null || text.isBlank()) {
+            return "";
+        }
+        List<String> urls = new ArrayList<>();
+        Matcher urlMatcher = URL_PATTERN.matcher(text);
+        StringBuffer protectedText = new StringBuffer();
+        while (urlMatcher.find()) {
+            urls.add(urlMatcher.group());
+            urlMatcher.appendReplacement(protectedText,
+                    Matcher.quoteReplacement("@@URL" + (urls.size() - 1) + "@@"));
+        }
+        urlMatcher.appendTail(protectedText);
+        String value = protectedText.toString();
+        StringBuilder kept = new StringBuilder();
+        int start = 0;
+        int length = value.length();
+        for (int i = 0; i < length; i++) {
+            char current = value.charAt(i);
+            boolean newline = current == '\n';
+            boolean terminator = (current == '.' || current == '!' || current == '?')
+                    && (i + 1 == length || Character.isWhitespace(value.charAt(i + 1)));
+            if (!newline && !terminator) {
+                continue;
+            }
+            int end = newline ? i : i + 1;
+            appendWithoutOfferSentence(kept, value.substring(start, end));
+            if (newline) {
+                kept.append('\n');
+            } else if (i + 1 < length) {
+                kept.append(' ');
+            }
+            start = i + 1;
+        }
+        if (start < length) {
+            appendWithoutOfferSentence(kept, value.substring(start));
+        }
+        String result = kept.toString()
+                .replaceAll("[ \\t]+", " ")
+                .replaceAll(" *\\n *", "\n")
+                .replaceAll("\\n{3,}", "\n\n")
+                .replaceAll("\\s+([.,!?])", "$1")
+                .trim();
+        for (int i = 0; i < urls.size(); i++) {
+            result = result.replace("@@URL" + i + "@@", urls.get(i));
+        }
+        return result;
+    }
+
+    private static void appendWithoutOfferSentence(StringBuilder kept, String sentence) {
+        if (!mentionsOffer(sentence)) {
+            kept.append(sentence);
+            return;
+        }
+        if (!sentence.contains("@@URL")) {
+            return;
+        }
+        Matcher cue = NOTICE_CUE_PATTERN.matcher(sentence);
+        if (!cue.find()) {
+            return;
+        }
+        String prefix = sentence.substring(0, cue.start())
+                .replaceAll("(?i)\\s+(?:e\\s+)?(?:responda|envie|diga)\\s*$", "")
+                .replaceAll("(?i)[,;]?\\s*(?:e|ou)?\\s*$", "")
+                .stripTrailing();
+        if (!prefix.isBlank()) {
+            kept.append(prefix);
+            if (!prefix.matches(".*[.!?]$")) {
+                kept.append('.');
+            }
+            kept.append(' ');
+        }
+    }
+
+    private static boolean mentionsOffer(String sentence) {
+        String normalized = normalize(sentence);
+        if (normalized.contains("AVISOS SIM") || normalized.contains("AVISOS NAO")) {
+            return true;
+        }
+        return normalized.contains("AVISO")
+                && (normalized.contains("QUER") || normalized.contains("QUISER")
+                || normalized.contains("RECEBER") || normalized.contains("OPCIONA")
+                || normalized.contains("SIM") || normalized.contains("NAO"));
     }
 
     public static boolean isNoticeReply(String replyId, String text) {

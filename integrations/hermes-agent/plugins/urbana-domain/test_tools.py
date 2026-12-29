@@ -356,6 +356,14 @@ class PluginToolsTest(unittest.TestCase):
         self.assertIn("atendimento humano", collapsed)
         self.assertIn("sem pagar novamente", collapsed)
 
+    def test_notice_offer_is_single_optional_and_independent_from_terms_acceptance(self):
+        soul = (Path(__file__).resolve().parents[2] / "profile" / "SOUL.md").read_text()
+        collapsed = " ".join(soul.lower().split())
+        self.assertIn("o sistema inclui a oferta de avisos", collapsed)
+        self.assertIn("não escreva nem repita essa pergunta", collapsed)
+        self.assertIn("a escolha é opcional, em mensagem separada antes ou depois do aceite", collapsed)
+        self.assertIn("não bloqueia a compra", collapsed)
+
     def test_prompt_instructions_cover_undefined_scope_and_disputed_terms(self):
         text = (Path(__file__).resolve().parents[2] / "profile" / "SOUL.md").read_text()
         normalized = " ".join(text.lower().split())

@@ -1358,9 +1358,15 @@ public final class ReceptionOrchestrator {
         String quoted = TermsPresentationResources.withQuote(
                 terms.isPresent() ? terms.get().resultPayload() : null, output.message());
         String customerMessage = ensureInitialPresentation(canonical, quoted);
-        if (noticePreferences != null && noticeOfferForTurn(canonical, ledger, customerMessage)
-                && !NoticePreferenceService.containsOffer(customerMessage)) {
-            customerMessage = customerMessage + "\n\n" + NoticePreferenceService.OFFER_TEXT;
+        if (noticePreferences != null) {
+            if (noticeOfferForTurn(canonical, ledger, customerMessage)) {
+                customerMessage = NoticePreferenceService.withOffer(customerMessage);
+            } else if (termsDisclosedThisTurn(ledger, customerMessage)
+                    && NoticePreferenceService.containsOffer(customerMessage)) {
+                // A repeated terms turn after the order was already offered
+                // must not ask the notice question again.
+                customerMessage = NoticePreferenceService.withoutOffer(customerMessage);
+            }
         }
         output = new AgentOutput(customerMessage, output.nextAction());
         if (hasNewerInboundThan(canonical, last)) {
@@ -1669,14 +1675,23 @@ public final class ReceptionOrchestrator {
                                        String message) {
         if (conversation.termsStatus() != TermsStatus.PRESENTED
                 || conversation.activeTermsConsentId() != null
-                || conversation.contractingUnitId() == null
-                || message == null) {
+                || conversation.contractingUnitId() == null) {
+            return false;
+        }
+        return termsDisclosedThisTurn(ledger, message)
+                && noticePreferences.find(conversation.contactId(), conversation.contractingUnitId()).isEmpty();
+    }
+
+    private boolean termsDisclosedThisTurn(
+            List<br.com.urbana.connect.domain.reception.model.DomainToolInvocation> ledger,
+            String message) {
+        if (message == null) {
             return false;
         }
         return TermsPresentationResources.latest(ledger)
                 .map(invocation -> TermsPresentationResources.resource(invocation.resultPayload()))
                 .filter(message::contains)
-                .isPresent() && noticePreferences.find(conversation.contactId(), conversation.contractingUnitId()).isEmpty();
+                .isPresent();
     }
 
     private ReceptionConversation recordTermsPresentationIfNeeded(ReceptionConversation conversation,

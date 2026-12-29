@@ -174,6 +174,40 @@ class NoticePreferenceServiceTest {
     }
 
     @Test
+    void canonicalOfferExplainsOptionalChoiceAndResponseOrderOnce() {
+        String offered = NoticePreferenceService.withOffer(
+                "Leia os termos em https://fixtures.urbana.local/terms/decor-pintura. "
+                        + "Responda Aceito. Quer avisos? Responda AVISOS SIM ou AVISOS NÃO.");
+
+        assertThat(offered)
+                .contains("https://fixtures.urbana.local/terms/decor-pintura")
+                .contains("Responda Aceito")
+                .contains("avisos opcionais", "não impede a contratação", "outra mensagem",
+                        "antes ou depois de Aceito", "link de agendamento faz parte da contratação")
+                .containsOnlyOnce("AVISOS SIM")
+                .containsOnlyOnce("AVISOS NÃO")
+                .doesNotContain("Quer avisos?");
+        assertThat(NoticePreferenceService.containsOffer(offered)).isTrue();
+    }
+
+    @Test
+    void offerCleanupPreservesTheTermsLinkWhenModelMixesItWithTheQuestion() {
+        String mixed = "Leia os termos em https://fixtures.urbana.local/terms/decor-reforma "
+                + "e responda AVISOS SIM ou AVISOS NÃO.";
+        String cleaned = NoticePreferenceService.withoutOffer(mixed);
+
+        assertThat(cleaned)
+                .contains("https://fixtures.urbana.local/terms/decor-reforma")
+                .doesNotContain("AVISOS SIM", "AVISOS NÃO");
+        String offered = NoticePreferenceService.withOffer(mixed);
+        assertThat(offered)
+                .contains("https://fixtures.urbana.local/terms/decor-reforma")
+                .containsOnlyOnce("AVISOS SIM")
+                .containsOnlyOnce("AVISOS NÃO")
+                .contains("Se quiser, envie AVISOS SIM ou AVISOS NÃO em outra mensagem, antes ou depois de Aceito.");
+    }
+
+    @Test
     void aChoiceCannotBeRecordedBeforeTheOfferWasPresented() {
         assertThatThrownBy(() -> service.recordChoice(CONTACT, UNIT,
                 NoticePreferenceStatus.GRANTED, "message-yes", "event-yes", "AVISOS SIM", NOW))

@@ -22,6 +22,8 @@ import br.com.urbana.connect.domain.reception.model.TermsStatus;
 import br.com.urbana.connect.domain.reception.model.TermsConsentAudit;
 import br.com.urbana.connect.domain.reception.model.TermsConsentStatus;
 import br.com.urbana.connect.domain.reception.model.CommercialStage;
+import br.com.urbana.connect.domain.reception.model.ContractingOrder;
+import br.com.urbana.connect.domain.reception.port.out.ContractingOrderGateway;
 import br.com.urbana.connect.application.operator.WindowGuardedResumeGateway;
 import br.com.urbana.connect.domain.reception.port.out.AgentSessionLinkGateway;
 import br.com.urbana.connect.domain.reception.port.out.ActiveTurnLeaseGateway;
@@ -1567,7 +1569,8 @@ class ReceptionOrchestratorTest {
             "PREPARE_TERMS, url, '', false",
             "PREPARE_TERMS, url, Quer avisos? Responda AVISOS SIM ou AVISOS NÃO., false",
             "PREPARE_ORDER_PAYMENT, termsUrl, '', false",
-            "PREPARE_ORDER_PAYMENT, termsUrl, '', true"
+            "PREPARE_ORDER_PAYMENT, termsUrl, '', true",
+            "PREPARE_TERMS, url, Quer avisos? Responda AVISOS SIM ou AVISOS NÃO., true"
     })
     void publishesTermsWithOneIndependentNoticeOffer(DomainToolName tool, String key, String agentOffer,
                                                     boolean alreadyOffered) {
@@ -1602,19 +1605,87 @@ class ReceptionOrchestratorTest {
 
         assertThat(receipt.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.COMPLETED);
         if (alreadyOffered) {
-            assertThat(receipt.output().message()).doesNotContain("AVISOS SIM", "AVISOS NÃO");
+            assertThat(receipt.output().message())
+                    .doesNotContain("AVISOS SIM", "AVISOS NÃO", "Quer avisos?");
         } else {
-            assertThat(receipt.output().message()).containsOnlyOnce("AVISOS SIM").containsOnlyOnce("AVISOS NÃO");
-            if (agentOffer.isEmpty()) {
-                assertThat(receipt.output().message()).contains("avisos opcionais", "outra mensagem", "antes ou depois de Aceito",
-                        "link de agendamento faz parte da contratação");
-            }
+            assertThat(receipt.output().message())
+                    .containsOnlyOnce("AVISOS SIM").containsOnlyOnce("AVISOS NÃO")
+                    .doesNotContain("Quer avisos? Responda")
+                    .contains("avisos opcionais", "não impede a contratação", "outra mensagem",
+                            "antes ou depois de Aceito", "link de agendamento faz parte da contratação");
         }
         assertThat(preferences.find("poc:ana", "unit-1")).hasValueSatisfying(offer ->
                 assertThat(offer.status()).isEqualTo(NoticePreferenceStatus.OFFERED));
         assertThat(conversations.value.activeTermsConsentId()).isNotBlank();
         assertThat(audits.findByPresentationId(conversations.value.activeTermsConsentId()))
                 .hasValueSatisfying(value -> assertThat(value.status()).isEqualTo(TermsConsentStatus.PRESENTED));
+    }
+
+    @Test
+    void presentsOneNoticeOfferForJointOrderAndAppliesChoiceToBothUnits() {
+        CommercialPolicyService policy = new CommercialPolicyService();
+        String termsUrl = policy.termsUrl("DECOR_PINTURA");
+        MemoryAudits audits = new MemoryAudits();
+        MemoryInvocations invocations = new MemoryInvocations();
+        invocations.values.add(new DomainToolInvocation("invocation-joint", "key-joint", "any-turn",
+                "session-1", "poc:ana", DomainToolName.PREPARE_ORDER_PAYMENT, "hash",
+                DomainToolInvocationStatus.SUCCEEDED, "OK", Map.of("termsUrl", termsUrl),
+                NOW, NOW.plusSeconds(1)));
+        MemoryOrders orders = new MemoryOrders();
+        orders.value = ContractingOrder.open("order-conversation-1", "conversation-1", "poc:ana", NOW)
+                .addItem("item-1", "DECOR_PINTURA", "Decor Pintura", "quarto", "env-1", "unit-1",
+                        new java.math.BigDecimal("250.00"), NOW.plusSeconds(1))
+                .addItem("item-2", "DECOR_PINTURA", "Decor Pintura", "sala", "env-2", "unit-2",
+                        new java.math.BigDecimal("250.00"), NOW.plusSeconds(2));
+        MemoryConversation conversations = new MemoryConversation();
+        conversations.value = ReceptionConversation.start("conversation-1", "poc:ana", NOW)
+                .bindContractingUnit("unit-1", "quarto", "env-1", NOW.plusSeconds(1))
+                .selectService("DECOR_PINTURA", NOW.plusSeconds(3))
+                .presentTerms(NOW.plusSeconds(4));
+        MemoryTranscript transcript = new MemoryTranscript();
+        ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
+                new HermesSessionService(new FakeSessions(
+                        "Leia os termos em " + termsUrl + ". Responda Aceito para este item."),
+                        new MemoryLinks()), conversations, new MemoryFacts(), transcript,
+                new MemoryTurns(), policy, new ReceptionTurnCoordinator(), null, invocations,
+                Clock.fixed(NOW.plusSeconds(5), ZoneOffset.UTC));
+        orchestrator.setTermsAcceptanceUseCase(new TermsAcceptanceUseCase(audits, conversations));
+        MemoryPreferences preferences = new MemoryPreferences();
+        NoticePreferenceService notices = new NoticePreferenceService(preferences, conversations, orders);
+        orchestrator.setNoticePreferenceService(notices);
+
+        ReceptionOrchestrator.TurnReceipt first = orchestrator.process(new InboundConversationEvent(
+                "joint-terms-1", "poc:ana", ReceptionMessageType.TEXT, "Quero pagar", NOW.plusSeconds(5)));
+
+        assertThat(first.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.COMPLETED);
+        assertThat(first.output().message())
+                .containsOnlyOnce("AVISOS SIM").containsOnlyOnce("AVISOS NÃO")
+                .contains("avisos opcionais", "antes ou depois de Aceito");
+        assertThat(preferences.find("poc:ana", "unit-1")).hasValueSatisfying(value ->
+                assertThat(value.status()).isEqualTo(NoticePreferenceStatus.OFFERED));
+        assertThat(preferences.find("poc:ana", "unit-2")).hasValueSatisfying(value ->
+                assertThat(value.status()).isEqualTo(NoticePreferenceStatus.OFFERED));
+
+        conversations.value = conversations.value
+                .resetForOrderItem("unit-2", "sala", "env-2", "DECOR_PINTURA", NOW.plusSeconds(6))
+                .presentTerms(NOW.plusSeconds(7));
+        ReceptionOrchestrator.TurnReceipt second = orchestrator.process(new InboundConversationEvent(
+                "joint-terms-2", "poc:ana", ReceptionMessageType.TEXT, "Quero ver os termos do item 2",
+                NOW.plusSeconds(8)));
+
+        assertThat(second.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.COMPLETED);
+        assertThat(second.output().message())
+                .contains(termsUrl)
+                .doesNotContain("AVISOS SIM", "AVISOS NÃO", "avisos opcionais");
+
+        ReceptionOrchestrator.TurnReceipt choice = orchestrator.process(new InboundConversationEvent(
+                "joint-notice-choice", "poc:ana", ReceptionMessageType.TEXT, "AVISOS SIM", NOW.plusSeconds(9)));
+
+        assertThat(choice.output().message()).contains("receberá os avisos opcionais");
+        assertThat(preferences.find("poc:ana", "unit-1")).hasValueSatisfying(value ->
+                assertThat(value.status()).isEqualTo(NoticePreferenceStatus.GRANTED));
+        assertThat(preferences.find("poc:ana", "unit-2")).hasValueSatisfying(value ->
+                assertThat(value.status()).isEqualTo(NoticePreferenceStatus.GRANTED));
     }
 
     @Test
@@ -1946,6 +2017,31 @@ class ReceptionOrchestratorTest {
         ReceptionConversation value;
         @Override public Optional<ReceptionConversation> findByContactId(String contactId) { return Optional.ofNullable(value); }
         @Override public ReceptionConversation save(ReceptionConversation conversation) { return value = conversation; }
+    }
+
+    private static final class MemoryOrders implements ContractingOrderGateway {
+        ContractingOrder value;
+
+        @Override public Optional<ContractingOrder> findById(String id) {
+            return value != null && value.id().equals(id) ? Optional.of(value) : Optional.empty();
+        }
+        @Override public Optional<ContractingOrder> findByConversationId(String conversationId) {
+            return value != null && value.conversationId().equals(conversationId)
+                    ? Optional.of(value) : Optional.empty();
+        }
+        @Override public Optional<ContractingOrder> findByContactId(String contactId) {
+            return value != null && value.contactId().equals(contactId)
+                    ? Optional.of(value) : Optional.empty();
+        }
+        @Override public List<ContractingOrder> findAllByConversationId(String conversationId) {
+            return findByConversationId(conversationId).map(List::of).orElseGet(List::of);
+        }
+        @Override public Optional<ContractingOrder> findByContractingUnitId(String contractingUnitId) {
+            return value != null && value.items().stream()
+                    .anyMatch(item -> item.contractingUnitId().equals(contractingUnitId))
+                    ? Optional.of(value) : Optional.empty();
+        }
+        @Override public ContractingOrder save(ContractingOrder order) { return value = order; }
     }
 
     private static PaymentCharge releasedCharge() {
