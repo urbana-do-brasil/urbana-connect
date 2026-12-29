@@ -208,6 +208,74 @@ class NoticePreferenceServiceTest {
     }
 
     @Test
+    void offerCleanupPreservesAcceptanceBeforeAMixedNoticeOffer() {
+        String mixed = "Responda Aceito e, se quiser, envie AVISOS SIM ou AVISOS NÃO.";
+        String cleaned = NoticePreferenceService.withoutOffer(mixed);
+
+        assertThat(cleaned)
+                .isEqualTo("Responda Aceito.")
+                .doesNotContain("AVISOS SIM", "AVISOS NÃO", "se quiser");
+        String offered = NoticePreferenceService.withOffer(mixed);
+        assertThat(offered)
+                .startsWith("Responda Aceito.")
+                .contains(NoticePreferenceService.OFFER_TEXT)
+                .containsOnlyOnce("AVISOS SIM")
+                .containsOnlyOnce("AVISOS NÃO");
+    }
+
+    @Test
+    void offerCleanupPreservesTheTermsLinkAfterAMixedNoticeOffer() {
+        String mixed = "Se quiser receber avisos, envie AVISOS SIM ou AVISOS NÃO "
+                + "e confira os termos em https://example.org/termos.pdf";
+        String cleaned = NoticePreferenceService.withoutOffer(mixed);
+
+        assertThat(cleaned)
+                .contains("Confira os termos em https://example.org/termos.pdf")
+                .doesNotContain("AVISOS SIM", "AVISOS NÃO", "Se quiser receber avisos");
+        String offered = NoticePreferenceService.withOffer(mixed);
+        assertThat(offered)
+                .contains("Confira os termos em https://example.org/termos.pdf")
+                .contains(NoticePreferenceService.OFFER_TEXT)
+                .containsOnlyOnce("AVISOS SIM")
+                .containsOnlyOnce("AVISOS NÃO");
+    }
+
+    @Test
+    void offerCleanupPreservesValueAndInstructionsAroundAMixedNoticeOffer() {
+        String mixed = "O valor é R$ 350 e, se quiser, envie AVISOS SIM ou AVISOS NÃO. "
+                + "Leia os termos em https://fixtures.urbana.local/terms/decor e responda Aceito. "
+                + "Envie AVISOS SIM ou AVISOS NÃO e depois envie o comprovante.";
+        String cleaned = NoticePreferenceService.withoutOffer(mixed);
+
+        assertThat(cleaned)
+                .contains("O valor é R$ 350.")
+                .contains("Leia os termos em https://fixtures.urbana.local/terms/decor e responda Aceito.")
+                .contains("Depois envie o comprovante")
+                .doesNotContain("AVISOS SIM", "AVISOS NÃO");
+        String offered = NoticePreferenceService.withOffer(mixed);
+        assertThat(offered)
+                .contains("O valor é R$ 350.")
+                .contains("https://fixtures.urbana.local/terms/decor")
+                .contains("responda Aceito")
+                .contains("Depois envie o comprovante")
+                .contains(NoticePreferenceService.OFFER_TEXT)
+                .containsOnlyOnce("AVISOS SIM")
+                .containsOnlyOnce("AVISOS NÃO");
+    }
+
+    @Test
+    void offerCleanupIsIdempotentAndNeverLeavesAnEmptyReply() {
+        String onlyOffer = "Quer avisos? Responda AVISOS SIM ou AVISOS NÃO.";
+        assertThat(NoticePreferenceService.withoutOffer(onlyOffer)).isEmpty();
+        assertThat(NoticePreferenceService.withOffer(onlyOffer))
+                .isEqualTo(NoticePreferenceService.OFFER_TEXT);
+
+        String offered = NoticePreferenceService.withOffer(
+                "Responda Aceito e, se quiser, envie AVISOS SIM ou AVISOS NÃO.");
+        assertThat(NoticePreferenceService.withOffer(offered)).isEqualTo(offered);
+    }
+
+    @Test
     void aChoiceCannotBeRecordedBeforeTheOfferWasPresented() {
         assertThatThrownBy(() -> service.recordChoice(CONTACT, UNIT,
                 NoticePreferenceStatus.GRANTED, "message-yes", "event-yes", "AVISOS SIM", NOW))

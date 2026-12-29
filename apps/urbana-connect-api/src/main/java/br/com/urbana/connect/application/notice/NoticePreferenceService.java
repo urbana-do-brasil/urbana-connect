@@ -41,10 +41,9 @@ public final class NoticePreferenceService {
     public static final String OPT_OUT_REPLY_ID = "NOTICE_OPT_OUT";
 
     private static final Pattern URL_PATTERN = Pattern.compile("https?://\\S+");
-    private static final Pattern NOTICE_CUE_PATTERN = Pattern.compile(
-            "(?iu)\\b(?:quer\\s+(?:receber\\s+)?avisos|se\\s+quiser[^.!?\\n]*?avisos"
-                    + "|avisos\\s+(?:opcionais|sim|n[ãa]o)|responda\\s+avisos|envie\\s+avisos"
-                    + "|receber\\s+avisos)\\b");
+    private static final Pattern URL_PLACEHOLDER = Pattern.compile("@@URL\\d+@@");
+    private static final Pattern CLAUSE_DELIMITER = Pattern.compile(
+            "(?iu)(\\s+(?:e|ou|mas)(?=\\s|[,;])\\s*,?\\s*|\\s*,\\s*(?!\\d)|\\s*;\\s*)");
 
     private static final Set<String> GRANT_PHRASES = Set.of(
             "AVISOS SIM", "SIM AVISOS", "QUERO RECEBER AVISOS", "QUERO OS AVISOS",
@@ -225,6 +224,12 @@ public final class NoticePreferenceService {
         if (text == null || text.isBlank()) {
             return "";
         }
+        if (text.contains(OFFER_TEXT)) {
+            text = text.replace(OFFER_TEXT, " ").trim();
+            if (text.isEmpty()) {
+                return "";
+            }
+        }
         List<String> urls = new ArrayList<>();
         Matcher urlMatcher = URL_PATTERN.matcher(text);
         StringBuffer protectedText = new StringBuffer();
@@ -275,24 +280,107 @@ public final class NoticePreferenceService {
             kept.append(sentence);
             return;
         }
-        if (!sentence.contains("@@URL")) {
+        String trimmed = sentence.strip();
+        if (trimmed.isEmpty()) {
             return;
         }
-        Matcher cue = NOTICE_CUE_PATTERN.matcher(sentence);
-        if (!cue.find()) {
-            return;
+        String terminator = "";
+        char last = trimmed.charAt(trimmed.length() - 1);
+        String body = trimmed;
+        if (last == '.' || last == '!' || last == '?') {
+            terminator = String.valueOf(last);
+            body = trimmed.substring(0, trimmed.length() - 1).stripTrailing();
         }
-        String prefix = sentence.substring(0, cue.start())
-                .replaceAll("(?i)\\s+(?:e\\s+)?(?:responda|envie|diga)\\s*$", "")
-                .replaceAll("(?i)[,;]?\\s*(?:e|ou)?\\s*$", "")
-                .stripTrailing();
-        if (!prefix.isBlank()) {
-            kept.append(prefix);
-            if (!prefix.matches(".*[.!?]$")) {
-                kept.append('.');
+        List<Clause> keptClauses = new ArrayList<>();
+        List<String> orphanUrls = new ArrayList<>();
+        for (Clause clause : splitClauses(body)) {
+            String part = clause.text();
+            if (part.isBlank()) {
+                continue;
             }
-            kept.append(' ');
+            boolean offerPart = mentionsOffer(part) || isOfferFragment(part);
+            if (offerPart) {
+                Matcher url = URL_PLACEHOLDER.matcher(part);
+                while (url.find()) {
+                    if (!orphanUrls.contains(url.group())) {
+                        orphanUrls.add(url.group());
+                    }
+                }
+                continue;
+            }
+            keptClauses.add(new Clause(part.strip(),
+                    keptClauses.isEmpty() ? "" : clause.delimiter()));
         }
+        String rebuilt = joinClauses(keptClauses);
+        for (String url : orphanUrls) {
+            if (!rebuilt.contains(url)) {
+                rebuilt = rebuilt.isBlank() ? url : rebuilt + " " + url;
+            }
+        }
+        if (rebuilt.isBlank()) {
+            return;
+        }
+        if (!terminator.isEmpty() && !rebuilt.matches(".*[.!?]$")) {
+            rebuilt = rebuilt + terminator;
+        }
+        kept.append(capitalizeFirst(rebuilt));
+    }
+
+    private static List<Clause> splitClauses(String sentence) {
+        List<Clause> clauses = new ArrayList<>();
+        Matcher matcher = CLAUSE_DELIMITER.matcher(sentence);
+        String delimiter = "";
+        int start = 0;
+        while (matcher.find()) {
+            clauses.add(new Clause(sentence.substring(start, matcher.start()), delimiter));
+            delimiter = matcher.group(1);
+            start = matcher.end();
+        }
+        clauses.add(new Clause(sentence.substring(start), delimiter));
+        return clauses;
+    }
+
+    private static String joinClauses(List<Clause> clauses) {
+        StringBuilder joined = new StringBuilder();
+        for (int index = 0; index < clauses.size(); index++) {
+            Clause clause = clauses.get(index);
+            if (index > 0) {
+                String delimiter = clause.delimiter();
+                joined.append(delimiter == null || delimiter.isBlank() ? " " : delimiter);
+            }
+            joined.append(clause.text());
+        }
+        return joined.toString().strip();
+    }
+
+    private static boolean isOfferFragment(String clause) {
+        String normalized = normalize(clause);
+        if (normalized.isEmpty()) {
+            return true;
+        }
+        return normalized.matches("(?:E )?(?:SE (?:QUISER|DESEJAR)|CASO (?:QUEIRA|DESEJE)|SE PREFERIR|SO SE QUISER)")
+                || normalized.matches("(?:E )?(?:OPCIONAL|OPCIONALMENTE)")
+                || normalized.matches("(?:E )?(?:PARA|SOBRE|QUANTO A|REFERENTE A) (?:OS )?AVISOS(?: OPCIONAIS)?")
+                || normalized.matches("(?:E )?(?:AVISO|AVISOS)(?: OPCIONAIS)?");
+    }
+
+    private static String capitalizeFirst(String value) {
+        if (value.isEmpty()) {
+            return value;
+        }
+        int index = 0;
+        while (index < value.length() && !Character.isLetter(value.charAt(index))) {
+            index++;
+        }
+        if (index >= value.length()) {
+            return value;
+        }
+        return value.substring(0, index)
+                + Character.toUpperCase(value.charAt(index))
+                + value.substring(index + 1);
+    }
+
+    private record Clause(String text, String delimiter) {
     }
 
     private static boolean mentionsOffer(String sentence) {
