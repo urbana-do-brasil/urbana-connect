@@ -34,6 +34,8 @@ import br.com.urbana.connect.domain.payment.port.out.PaymentChargeGateway;
 import br.com.urbana.connect.domain.payment.port.out.PaymentEventGateway;
 import br.com.urbana.connect.domain.reception.model.ActiveTurnLease;
 import br.com.urbana.connect.domain.reception.model.ActiveTurnLeaseStatus;
+import br.com.urbana.connect.domain.reception.model.AgentSessionLink;
+import br.com.urbana.connect.domain.reception.model.AgentUsage;
 import br.com.urbana.connect.domain.reception.model.ContractingOrder;
 import br.com.urbana.connect.domain.reception.model.CustomerFact;
 import br.com.urbana.connect.domain.reception.model.DomainToolName;
@@ -43,13 +45,17 @@ import br.com.urbana.connect.domain.reception.model.ReceptionMessage;
 import br.com.urbana.connect.domain.reception.model.ReceptionMessageDirection;
 import br.com.urbana.connect.domain.reception.model.ReceptionMessageSender;
 import br.com.urbana.connect.domain.reception.model.ReceptionMessageType;
+import br.com.urbana.connect.domain.reception.model.ReceptionTurn;
 import br.com.urbana.connect.domain.reception.model.TermsConsentAudit;
 import br.com.urbana.connect.domain.reception.model.TermsConsentStatus;
 import br.com.urbana.connect.domain.reception.model.TermsStatus;
+import br.com.urbana.connect.domain.reception.port.out.AgentSessionLinkGateway;
 import br.com.urbana.connect.domain.reception.port.out.ContractingOrderGateway;
 import br.com.urbana.connect.domain.reception.port.out.CustomerFactGateway;
+import br.com.urbana.connect.domain.reception.port.out.HermesSessionsGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionTranscriptGateway;
+import br.com.urbana.connect.domain.reception.port.out.ReceptionTurnGateway;
 import br.com.urbana.connect.domain.reception.port.out.TermsConsentAuditGateway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -200,8 +206,15 @@ class RecurringPurchaseRegressionIntegrationTest {
         String firstChargeId = prepared.get("chargeId").toString();
         String firstProviderId = prepared.get("providerChargeId").toString();
         String firstBriefingUrl = briefingUrl(prepared, 0);
+        String secondBriefingUrl = briefingUrl(prepared, 1);
         ContractingOrder firstOrder = orderGateway.findByConversationId(CONVERSATION).orElseThrow();
         String firstUnit = firstOrder.items().getFirst().contractingUnitId();
+        String firstSalaUnit = firstOrder.items().stream()
+                .filter(item -> item.environmentLabel().equals("sala")).findFirst().orElseThrow()
+                .contractingUnitId();
+        String firstQuartoUnit = firstOrder.items().stream()
+                .filter(item -> item.environmentLabel().equals("quarto")).findFirst().orElseThrow()
+                .contractingUnitId();
         notices.offer(CONTACT, firstUnit, CONVERSATION, "terms-sala", "outbound-terms-sala", NOW);
         notices.recordChoice(CONTACT, firstUnit, br.com.urbana.connect.domain.notice.model.NoticePreferenceStatus.GRANTED,
                 "msg-aviso", "evt-aviso", "AVISOS SIM", NOW.plusSeconds(1));
@@ -289,17 +302,122 @@ class RecurringPurchaseRegressionIntegrationTest {
                 conversationGateway, unitCharges, jointCharges, properties);
         reissue.setBriefingRetentionGateway(retentionGateway);
         reissue.setBriefingLocatorVault(locatorVault);
-        Optional<String> recovered = reissue.reissueCurrentLink(CONTACT, clock.instant().plusSeconds(2));
-        assertThat(recovered).isPresent();
-        String recoveredToken = recovered.orElseThrow();
-        recoveredToken = recoveredToken.substring(recoveredToken.lastIndexOf('/') + 1);
-        BriefingPageService.BriefingAccess recoveredAccess = briefingPageService.access(recoveredToken);
-        assertThat(recoveredAccess.found()).isTrue();
-        assertThat(recoveredAccess.released()).isTrue();
-        assertThat(firstOrder.items().stream()
-                .map(br.com.urbana.connect.domain.reception.model.ContractingOrderItem::contractingUnitId))
-                .contains(recoveredAccess.contractingUnitId());
-        assertThat(briefingPageService.access(oldToken).released()).isTrue();
+        reissue.setContractingOrders(orderGateway);
+        String salaHashBefore = jointCharges.findById(firstChargeId).orElseThrow()
+                .itemByContractingUnitId(firstSalaUnit).orElseThrow().briefingTokenHash();
+        String quartoHashBefore = jointCharges.findById(firstChargeId).orElseThrow()
+                .itemByContractingUnitId(firstQuartoUnit).orElseThrow().briefingTokenHash();
+        String pendingHashBefore = unitCharges.findById(secondChargeId).orElseThrow()
+                .briefingTokenHash();
+        Instant reissueAt = clock.instant().plusSeconds(2);
+        var ambiguous = reissue.reissueRequestedLink(CONTACT,
+                "Pode reenviar o link do briefing?", reissueAt);
+        assertThat(ambiguous.outcome())
+                .isEqualTo(BriefingLinkDeliveryService.ReissueResult.Outcome.CLARIFICATION_REQUIRED);
+        assertThat(ambiguous.linkOptional()).isEmpty();
+        assertThat(ambiguous.options()).containsExactlyInAnyOrder("sala", "quarto");
+        assertThat(ambiguous.pendingOptions()).contains("varanda");
+        assertThat(jointCharges.findById(firstChargeId).orElseThrow()
+                .itemByContractingUnitId(firstSalaUnit).orElseThrow().briefingTokenHash())
+                .isEqualTo(salaHashBefore);
+        assertThat(jointCharges.findById(firstChargeId).orElseThrow()
+                .itemByContractingUnitId(firstQuartoUnit).orElseThrow().briefingTokenHash())
+                .isEqualTo(quartoHashBefore);
+        assertThat(unitCharges.findById(secondChargeId).orElseThrow().briefingTokenHash())
+                .isEqualTo(pendingHashBefore);
+
+        var quartoResult = reissue.reissueRequestedLink(CONTACT,
+                "Pode reenviar o link do briefing do quarto?", reissueAt);
+        assertThat(quartoResult.outcome())
+                .isEqualTo(BriefingLinkDeliveryService.ReissueResult.Outcome.REISSUED);
+        assertThat(quartoResult.environmentLabel()).isEqualTo("quarto");
+        assertThat(quartoResult.unitId()).isEqualTo(firstQuartoUnit);
+        String quartoRecovered = quartoResult.linkOptional().orElseThrow();
+        BriefingPageService.BriefingAccess quartoAccess = briefingPageService.access(
+                quartoRecovered.substring(quartoRecovered.lastIndexOf('/') + 1));
+        assertThat(quartoAccess.found()).isTrue();
+        assertThat(quartoAccess.released()).isTrue();
+        assertThat(quartoAccess.contractingUnitId()).isEqualTo(firstQuartoUnit);
+        assertThat(quartoAccess.environmentLabel()).isEqualTo("quarto");
+        assertThat(briefingPageService.access(
+                firstBriefingUrl.substring(firstBriefingUrl.lastIndexOf('/') + 1)).released())
+                .isTrue();
+        assertThat(briefingPageService.access(
+                secondBriefingUrl.substring(secondBriefingUrl.lastIndexOf('/') + 1)).released())
+                .isTrue();
+
+        var salaResult = reissue.reissueRequestedLink(CONTACT,
+                "Quero o link do briefing da sala.", reissueAt);
+        assertThat(salaResult.outcome())
+                .isEqualTo(BriefingLinkDeliveryService.ReissueResult.Outcome.REISSUED);
+        assertThat(salaResult.environmentLabel()).isEqualTo("sala");
+        assertThat(salaResult.unitId()).isEqualTo(firstSalaUnit);
+        String salaRecovered = salaResult.linkOptional().orElseThrow();
+        BriefingPageService.BriefingAccess salaAccess = briefingPageService.access(
+                salaRecovered.substring(salaRecovered.lastIndexOf('/') + 1));
+        assertThat(salaAccess.found()).isTrue();
+        assertThat(salaAccess.released()).isTrue();
+        assertThat(salaAccess.contractingUnitId()).isEqualTo(firstSalaUnit);
+        assertThat(salaAccess.environmentLabel()).isEqualTo("sala");
+
+        var pendingResult = reissue.reissueRequestedLink(CONTACT,
+                "Pode reenviar o link do briefing da varanda?", reissueAt);
+        assertThat(pendingResult.outcome())
+                .isEqualTo(BriefingLinkDeliveryService.ReissueResult.Outcome.PAYMENT_PENDING);
+        assertThat(pendingResult.linkOptional()).isEmpty();
+        assertThat(pendingResult.environmentLabel()).isEqualTo("varanda");
+        assertThat(unitCharges.findById(secondChargeId).orElseThrow().briefingTokenHash())
+                .isEqualTo(pendingHashBefore);
+        assertThat(jointCharges.findById(firstChargeId).orElseThrow()
+                .itemByContractingUnitId(firstSalaUnit).orElseThrow().briefingTokenHash())
+                .isEqualTo(salaHashBefore);
+        assertThat(jointCharges.findById(firstChargeId).orElseThrow()
+                .itemByContractingUnitId(firstQuartoUnit).orElseThrow().briefingTokenHash())
+                .isEqualTo(quartoHashBefore);
+        assertThat(fakeAsaas.requests).hasSize(2);
+
+        MemoryTurns turns = new MemoryTurns();
+        FakeHermesSessions sessions = new FakeHermesSessions();
+        ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
+                new HermesSessionService(sessions, new MemoryLinks(), clock),
+                conversationGateway, facts, transcript, turns, policy,
+                new ReceptionTurnCoordinator(), clock);
+        orchestrator.setBriefingLinkDeliveryService(reissue);
+        Instant turnAt = clock.instant().plusSeconds(1);
+        var ambiguousTurn = orchestrator.process(new InboundConversationEvent(
+                "briefing-ambiguo-103", CONTACT, ReceptionMessageType.TEXT,
+                "Pode reenviar o link do briefing?", turnAt));
+        assertThat(ambiguousTurn.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.COMPLETED);
+        assertThat(ambiguousTurn.output()).isNotNull();
+        assertThat(ambiguousTurn.output().message())
+                .contains("mais de um briefing", "sala", "quarto", "varanda", "Qual deles")
+                .doesNotContain("https://");
+        assertThat(sessions.chatCalls).isZero();
+        List<ReceptionMessage> ambiguousOutbound = transcript.findByConversationId(CONVERSATION)
+                .stream().filter(message -> message.direction() == ReceptionMessageDirection.OUTBOUND)
+                .toList();
+        assertThat(ambiguousOutbound.getLast().text()).doesNotContain("https://");
+
+        var pendingTurn = orchestrator.process(new InboundConversationEvent(
+                "briefing-varanda-pendente-103", CONTACT, ReceptionMessageType.TEXT,
+                "Pode reenviar o link do briefing da varanda?", turnAt.plusSeconds(1)));
+        assertThat(pendingTurn.output().message())
+                .contains("varanda", "ainda não foi liberado", "pagamento")
+                .doesNotContain("https://");
+        assertThat(sessions.chatCalls).isZero();
+
+        var quartoTurn = orchestrator.process(new InboundConversationEvent(
+                "briefing-quarto-103", CONTACT, ReceptionMessageType.TEXT,
+                "Pode reenviar o link do briefing do quarto?", turnAt.plusSeconds(2)));
+        assertThat(quartoTurn.output().message())
+                .contains("briefing (quarto)", "http://localhost:8080/briefing/");
+        assertThat(sessions.chatCalls).isZero();
+        List<ReceptionMessage> quartoOutbound = transcript.findByConversationId(CONVERSATION)
+                .stream().filter(message -> message.direction() == ReceptionMessageDirection.OUTBOUND)
+                .toList();
+        assertThat(quartoOutbound.getLast().text())
+                .contains("Reenviei o link")
+                .doesNotContain("https://");
 
         assertThat(webhook.process(pixPaid("evt-second-paid", secondProviderId, secondChargeId,
                 new BigDecimal("400.00")), "hash-second").name()).isEqualTo("RELEASED");
@@ -532,6 +650,84 @@ class RecurringPurchaseRegressionIntegrationTest {
     private String briefingUrl(Map<String, Object> prepared, int index) {
         List<Map<String, Object>> items = (List<Map<String, Object>>) prepared.get("items");
         return items.get(index).get("briefingUrl").toString();
+    }
+
+    static final class MemoryTurns implements ReceptionTurnGateway {
+        private final Map<String, ReceptionTurn> values = new LinkedHashMap<>();
+
+        @Override
+        public ReceptionTurn save(ReceptionTurn turn) {
+            values.put(turn.id(), turn);
+            return turn;
+        }
+
+        @Override
+        public Optional<ReceptionTurn> findById(String turnId) {
+            return Optional.ofNullable(values.get(turnId));
+        }
+
+        @Override
+        public Optional<ReceptionTurn> findByInboundMessageId(String messageId) {
+            return values.values().stream()
+                    .filter(turn -> turn.inboundMessageIds().contains(messageId))
+                    .findFirst();
+        }
+    }
+
+    static final class FakeHermesSessions implements HermesSessionsGateway {
+        int chatCalls;
+
+        @Override
+        public String createSession(String contactId) {
+            return "session-briefing-103";
+        }
+
+        @Override
+        public HermesChatResult chat(String sessionId, HermesChatRequest request) {
+            chatCalls++;
+            throw new AssertionError("briefing reissue must not call the model");
+        }
+
+        @Override
+        public List<HermesHistoryMessage> history(String sessionId) {
+            return List.of();
+        }
+    }
+
+    static final class MemoryLinks implements AgentSessionLinkGateway {
+        private AgentSessionLink value;
+
+        @Override
+        public Optional<AgentSessionLink> findActiveByContactId(String contactId) {
+            return Optional.ofNullable(value);
+        }
+
+        @Override
+        public Optional<AgentSessionLink> findBySessionId(String sessionId) {
+            return Optional.ofNullable(value);
+        }
+
+        @Override
+        public AgentSessionLink createIfAbsent(AgentSessionLink link) {
+            if (value == null) {
+                value = link;
+            }
+            return value;
+        }
+
+        @Override
+        public AgentSessionLink touchActive(String contactId, String expectedSessionId, Instant lastUsedAt) {
+            value = value.touch(lastUsedAt);
+            return value;
+        }
+
+        @Override
+        public AgentSessionLink replaceActive(String contactId, String expectedSessionId,
+                                              AgentSessionLink replacement,
+                                              br.com.urbana.connect.domain.reception.model.SessionLinkStatus previousStatus) {
+            value = replacement;
+            return value;
+        }
     }
 
     @TestConfiguration(proxyBeanMethods = false)

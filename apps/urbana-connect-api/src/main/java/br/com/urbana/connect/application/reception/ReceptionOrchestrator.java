@@ -1279,17 +1279,22 @@ public final class ReceptionOrchestrator {
                 .filter(text -> text != null && !text.isBlank())
                 .reduce((left, right) -> left + "\n" + right).orElse("");
         if (briefingLinks != null && BriefingLinkRequestDetector.matches(inboundText)) {
-            Optional<String> reissued;
+            BriefingLinkDeliveryService.ReissueResult reissued = null;
             try {
-                reissued = briefingLinks.reissueCurrentLink(first.contactId(), last.occurredAt());
+                reissued = briefingLinks.reissueRequestedLink(
+                        first.contactId(), inboundText, last.occurredAt());
             } catch (RuntimeException unavailable) {
                 LOGGER.warn("briefing_link_reissue_failed contact={} reason={}",
                         first.contactId(), unavailable.getClass().getSimpleName());
-                reissued = Optional.empty();
             }
-            if (reissued.isPresent()) {
+            if (reissued != null
+                    && reissued.outcome()
+                    == BriefingLinkDeliveryService.ReissueResult.Outcome.REISSUED
+                    && reissued.linkOptional().isPresent()) {
+                String link = reissued.linkOptional().orElseThrow();
                 if (privateLinks != null) {
-                    privateLinks.showBriefingInSimulator(initial, reissued.orElseThrow());
+                    privateLinks.showBriefingInSimulator(initial, reissued.unitId(),
+                            reissued.environmentLabel(), link);
                 }
                 // The durable transcript and turn keep only a redacted marker;
                 // the locator exists only in the channel-bound receipt.
@@ -1300,12 +1305,26 @@ public final class ReceptionOrchestrator {
                 ReceptionTurn completed = turn.complete(AgentUsage.empty(), clock.instant(), stored);
                 turns.save(completed);
                 metrics.recordTurn(completed);
+                String label = reissued.environmentLabel();
+                String labelSuffix = label == null || label.isBlank() ? "" : " (" + label + ")";
                 AgentOutput channel = new AgentOutput(
-                        "Aqui está o link da sua ficha do ambiente (briefing): " + reissued.orElseThrow()
+                        "Aqui está o link da sua ficha do ambiente (briefing)"
+                                + labelSuffix + ": " + link
                                 + "\nO acesso continua exigindo a confirmação pelo WhatsApp desta contratação.",
                         AgentNextAction.AWAIT_CUSTOMER);
                 return new TurnReceipt(last.eventId(), turn.correlationId(),
                         TurnStatus.COMPLETED, channel, null);
+            }
+            if (reissued != null) {
+                String message = briefingReissueMessage(reissued);
+                appendOutbound(initial, last.eventId() + ":briefing-status",
+                        turn.correlationId(), message);
+                AgentOutput output = new AgentOutput(message, AgentNextAction.AWAIT_CUSTOMER);
+                ReceptionTurn completed = turn.complete(AgentUsage.empty(), clock.instant(), output);
+                turns.save(completed);
+                metrics.recordTurn(completed);
+                return new TurnReceipt(last.eventId(), turn.correlationId(),
+                        TurnStatus.COMPLETED, output, null);
             }
         }
         if (schedulingHandoffs != null && SchedulingQueryDetector.matches(inboundText)) {
@@ -1741,6 +1760,63 @@ public final class ReceptionOrchestrator {
         return normalized.contains("timeout") || normalized.contains("timed out")
                 || normalized.contains("temporar") || normalized.contains("connection reset")
                 || normalized.contains("unavailable");
+    }
+
+    private static String briefingReissueMessage(
+            BriefingLinkDeliveryService.ReissueResult result) {
+        String label = result.environmentLabel();
+        String target = label == null || label.isBlank() ? "" : " de " + label;
+        return switch (result.outcome()) {
+            case CLARIFICATION_REQUIRED -> briefingClarificationMessage(result);
+            case PAYMENT_PENDING -> "O briefing" + target
+                    + " ainda não foi liberado. Ele fica disponível após a confirmação do pagamento.";
+            case PAYMENT_UNDER_REVIEW -> "O pagamento" + target
+                    + " está em conferência. O briefing será liberado após a confirmação.";
+            case NOT_RELEASED -> "O briefing" + target
+                    + " ainda não está disponível. A contratação desse ambiente ainda não foi concluída.";
+            case UNAVAILABLE -> "Não é possível reenviar o briefing" + target + " no momento.";
+            case NO_BRIEFING -> "Ainda não há um briefing liberado para reenvio nesta conversa.";
+            case REISSUED -> "";
+        };
+    }
+
+    private static String briefingClarificationMessage(
+            BriefingLinkDeliveryService.ReissueResult result) {
+        List<String> released = result.options();
+        List<String> pending = result.pendingOptions();
+        StringBuilder message = new StringBuilder();
+        if (released.size() > 1) {
+            message.append("Você tem mais de um briefing liberado: ")
+                    .append(joinPortuguese(released)).append(". ");
+        } else if (released.size() == 1) {
+            message.append("Encontrei mais de um briefing para ")
+                    .append(released.getFirst()).append(". ");
+        } else {
+            message.append("Encontrei mais de uma contratação com esse nome. ");
+        }
+        if (!pending.isEmpty()) {
+            if (pending.size() == 1) {
+                message.append("O briefing de ").append(pending.getFirst())
+                        .append(" ainda aguarda a confirmação do pagamento. ");
+            } else {
+                message.append("Os briefings de ").append(joinPortuguese(pending))
+                        .append(" ainda aguardam a confirmação do pagamento. ");
+            }
+        }
+        message.append("Qual deles você quer receber? Responda com o ambiente e a expressão "
+                + "“link do briefing”, por exemplo: link do briefing da sala.");
+        return message.toString();
+    }
+
+    private static String joinPortuguese(List<String> values) {
+        if (values.size() == 1) {
+            return values.getFirst();
+        }
+        if (values.size() == 2) {
+            return values.get(0) + " e " + values.get(1);
+        }
+        return String.join(", ", values.subList(0, values.size() - 1))
+                + " e " + values.getLast();
     }
 
     private ReceptionMessage appendOutbound(ReceptionConversation conversation, String eventId,

@@ -6,7 +6,9 @@ import br.com.urbana.connect.domain.notice.port.out.BriefingLocatorVault;
 import br.com.urbana.connect.domain.payment.model.AsaasPixCharge;
 import br.com.urbana.connect.domain.payment.model.JointCharge;
 import br.com.urbana.connect.domain.payment.model.JointChargeItemDraft;
+import br.com.urbana.connect.domain.payment.model.JointChargeStatus;
 import br.com.urbana.connect.domain.payment.model.PaymentCharge;
+import br.com.urbana.connect.domain.payment.model.PaymentChargeStatus;
 import br.com.urbana.connect.domain.payment.port.out.JointChargeGateway;
 import br.com.urbana.connect.domain.payment.port.out.PaymentChargeGateway;
 import br.com.urbana.connect.domain.reception.model.ReceptionConversation;
@@ -19,7 +21,9 @@ import java.math.BigDecimal;
 import java.net.URI;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -106,6 +110,222 @@ class BriefingLinkDeliveryServiceTest {
                 .isEqualTo("hash-sala");
         assertThat(joints.current.itemByContractingUnitId("unit-quarto").orElseThrow().briefingTokenHash())
                 .isNotEqualTo("hash-quarto");
+    }
+
+    @Test
+    void explicitRequestSelectsTheRequestedUnitWhenJointBriefingsShareReleasedAt() {
+        MemoryCharges charges = new MemoryCharges();
+        charges.current = pendingNewPurchaseCharge();
+        MemoryJointCharges joints = new MemoryJointCharges(releasedJointCharge());
+        var service = service(newPurchase(), charges, joints, BASE, new MemoryRetentions());
+
+        var result = service.reissueRequestedLink(CONTACT,
+                "Pode reenviar o link do briefing do quarto?", NOW.plusSeconds(30));
+
+        assertThat(result.outcome())
+                .isEqualTo(BriefingLinkDeliveryService.ReissueResult.Outcome.REISSUED);
+        assertThat(result.environmentLabel()).isEqualTo("quarto");
+        assertThat(result.unitId()).isEqualTo("unit-quarto");
+        String token = tokenOf(result.linkOptional().orElseThrow());
+        assertThat(joints.current.itemByContractingUnitId("unit-quarto").orElseThrow()
+                .briefingTokenHash()).isEqualTo(hash(token));
+        assertThat(joints.current.itemByContractingUnitId(UNIT).orElseThrow()
+                .briefingTokenHash()).isEqualTo("hash-sala");
+        assertThat(charges.current.briefingTokenHash()).isEqualTo("new-hash");
+        assertThat(joints.saves).hasSize(1);
+        assertThat(charges.saves).isEmpty();
+    }
+
+    @Test
+    void genericRequestWithTwoEligibleJointBriefingsRequiresClarificationWithoutGuessing() {
+        MemoryCharges charges = new MemoryCharges();
+        charges.current = pendingNewPurchaseCharge();
+        MemoryJointCharges joints = new MemoryJointCharges(releasedJointCharge());
+        var service = service(newPurchase(), charges, joints, BASE, new MemoryRetentions());
+
+        var result = service.reissueRequestedLink(CONTACT,
+                "Pode reenviar o link do briefing?", NOW.plusSeconds(30));
+
+        assertThat(result.outcome())
+                .isEqualTo(BriefingLinkDeliveryService.ReissueResult.Outcome.CLARIFICATION_REQUIRED);
+        assertThat(result.linkOptional()).isEmpty();
+        assertThat(result.options()).containsExactlyInAnyOrder("sala", "quarto");
+        assertThat(result.pendingOptions()).containsExactly("varanda");
+        assertThat(service.reissueCurrentLink(CONTACT, NOW.plusSeconds(30))).isEmpty();
+        assertThat(joints.saves).isEmpty();
+        assertThat(charges.saves).isEmpty();
+        assertThat(joints.current.itemByContractingUnitId(UNIT).orElseThrow()
+                .briefingTokenHash()).isEqualTo("hash-sala");
+        assertThat(joints.current.itemByContractingUnitId("unit-quarto").orElseThrow()
+                .briefingTokenHash()).isEqualTo("hash-quarto");
+        assertThat(charges.current.briefingTokenHash()).isEqualTo("new-hash");
+    }
+
+    @Test
+    void explicitRequestForPendingNewUnitNeverFallsBackToAnotherBriefing() {
+        MemoryCharges charges = new MemoryCharges();
+        charges.current = pendingNewPurchaseCharge();
+        MemoryJointCharges joints = new MemoryJointCharges(releasedJointCharge());
+        var service = service(newPurchase(), charges, joints, BASE, new MemoryRetentions());
+
+        var result = service.reissueRequestedLink(CONTACT,
+                "Pode reenviar o link do briefing da varanda?", NOW.plusSeconds(30));
+
+        assertThat(result.outcome())
+                .isEqualTo(BriefingLinkDeliveryService.ReissueResult.Outcome.PAYMENT_PENDING);
+        assertThat(result.linkOptional()).isEmpty();
+        assertThat(result.environmentLabel()).isEqualTo("varanda");
+        assertThat(joints.saves).isEmpty();
+        assertThat(charges.saves).isEmpty();
+        assertThat(joints.current.itemByContractingUnitId(UNIT).orElseThrow()
+                .briefingTokenHash()).isEqualTo("hash-sala");
+        assertThat(joints.current.itemByContractingUnitId("unit-quarto").orElseThrow()
+                .briefingTokenHash()).isEqualTo("hash-quarto");
+        assertThat(charges.current.briefingTokenHash()).isEqualTo("new-hash");
+    }
+
+    @Test
+    void explicitRequestForEveryNonReleasedStateNeverFallsBackToPreviousBriefing() {
+        Map<PaymentChargeStatus, BriefingLinkDeliveryService.ReissueResult.Outcome> expected =
+                new LinkedHashMap<>();
+        expected.put(PaymentChargeStatus.PENDING_CREATION,
+                BriefingLinkDeliveryService.ReissueResult.Outcome.PAYMENT_PENDING);
+        expected.put(PaymentChargeStatus.AWAITING_PAYMENT,
+                BriefingLinkDeliveryService.ReissueResult.Outcome.PAYMENT_PENDING);
+        expected.put(PaymentChargeStatus.PAID_REVIEW_REQUIRED,
+                BriefingLinkDeliveryService.ReissueResult.Outcome.PAYMENT_UNDER_REVIEW);
+        expected.put(PaymentChargeStatus.PAID_ON_SUPERSEDED,
+                BriefingLinkDeliveryService.ReissueResult.Outcome.PAYMENT_UNDER_REVIEW);
+        expected.put(PaymentChargeStatus.CREATION_FAILED,
+                BriefingLinkDeliveryService.ReissueResult.Outcome.NOT_RELEASED);
+        expected.put(PaymentChargeStatus.SUPERSEDED,
+                BriefingLinkDeliveryService.ReissueResult.Outcome.NOT_RELEASED);
+
+        for (Map.Entry<PaymentChargeStatus, BriefingLinkDeliveryService.ReissueResult.Outcome> entry
+                : expected.entrySet()) {
+            MemoryCharges charges = new MemoryCharges();
+            charges.previousReleased = releasedCharge("old-hash");
+            charges.current = newPurchaseChargeWithStatus(entry.getKey());
+            var service = service(newPurchase(), charges, new MemoryJointCharges(),
+                    BASE, new MemoryRetentions());
+
+            var result = service.reissueRequestedLink(CONTACT,
+                    "Pode reenviar o link do briefing da varanda?", NOW.plusSeconds(30));
+
+            assertThat(result.outcome()).as("explicit status %s", entry.getKey())
+                    .isEqualTo(entry.getValue());
+            assertThat(result.linkOptional()).as("explicit status %s", entry.getKey()).isEmpty();
+            assertThat(charges.saves).as("explicit status %s", entry.getKey()).isEmpty();
+            assertThat(charges.previousReleased.briefingTokenHash()).isEqualTo("old-hash");
+            assertThat(charges.current.briefingTokenHash()).isEqualTo("new-hash");
+        }
+    }
+
+    @Test
+    void explicitRequestForBlockedJointUnitDoesNotDeliverTheOtherUnit() {
+        MemoryCharges charges = new MemoryCharges();
+        charges.current = pendingNewPurchaseCharge();
+        MemoryJointCharges joints = new MemoryJointCharges(releasedJointCharge());
+        var retentions = new MemoryRetentions(retention(UNIT, BriefingRetention.DISPOSED));
+        var service = service(newPurchase(), charges, joints, BASE, retentions);
+
+        var result = service.reissueRequestedLink(CONTACT,
+                "Pode reenviar o link do briefing da sala?", NOW.plusSeconds(30));
+
+        assertThat(result.outcome())
+                .isEqualTo(BriefingLinkDeliveryService.ReissueResult.Outcome.UNAVAILABLE);
+        assertThat(result.linkOptional()).isEmpty();
+        assertThat(result.environmentLabel()).isEqualTo("sala");
+        assertThat(joints.saves).isEmpty();
+        assertThat(charges.saves).isEmpty();
+        assertThat(joints.current.itemByContractingUnitId(UNIT).orElseThrow()
+                .briefingTokenHash()).isEqualTo("hash-sala");
+        assertThat(joints.current.itemByContractingUnitId("unit-quarto").orElseThrow()
+                .briefingTokenHash()).isEqualTo("hash-quarto");
+    }
+
+    @Test
+    void allSingleChargeStatesAreClassifiedSafely() {
+        Map<PaymentChargeStatus, BriefingLinkDeliveryService.ReissueResult.Outcome> expected =
+                new LinkedHashMap<>();
+        expected.put(PaymentChargeStatus.PENDING_CREATION,
+                BriefingLinkDeliveryService.ReissueResult.Outcome.PAYMENT_PENDING);
+        expected.put(PaymentChargeStatus.AWAITING_PAYMENT,
+                BriefingLinkDeliveryService.ReissueResult.Outcome.PAYMENT_PENDING);
+        expected.put(PaymentChargeStatus.PAID_REVIEW_REQUIRED,
+                BriefingLinkDeliveryService.ReissueResult.Outcome.PAYMENT_UNDER_REVIEW);
+        expected.put(PaymentChargeStatus.PAID_ON_SUPERSEDED,
+                BriefingLinkDeliveryService.ReissueResult.Outcome.PAYMENT_UNDER_REVIEW);
+        expected.put(PaymentChargeStatus.CREATION_FAILED,
+                BriefingLinkDeliveryService.ReissueResult.Outcome.NOT_RELEASED);
+        expected.put(PaymentChargeStatus.SUPERSEDED,
+                BriefingLinkDeliveryService.ReissueResult.Outcome.NOT_RELEASED);
+        expected.put(PaymentChargeStatus.RELEASED,
+                BriefingLinkDeliveryService.ReissueResult.Outcome.REISSUED);
+
+        for (Map.Entry<PaymentChargeStatus, BriefingLinkDeliveryService.ReissueResult.Outcome> entry
+                : expected.entrySet()) {
+            MemoryCharges charges = new MemoryCharges();
+            charges.current = singleChargeWithStatus(entry.getKey());
+            var service = service(new MemoryConversations(conversation()), charges,
+                    new MemoryJointCharges(), BASE, new MemoryRetentions());
+
+            var result = service.reissueRequestedLink(CONTACT,
+                    "Pode reenviar o link do briefing da sala?", NOW);
+
+            assertThat(result.outcome()).as("single charge status %s", entry.getKey())
+                    .isEqualTo(entry.getValue());
+            if (entry.getKey() == PaymentChargeStatus.RELEASED) {
+                assertThat(result.linkOptional()).isPresent();
+                assertThat(charges.saves).hasSize(1);
+            } else {
+                assertThat(result.linkOptional()).isEmpty();
+                assertThat(charges.saves).isEmpty();
+                assertThat(charges.current.briefingTokenHash()).isEqualTo("old-hash");
+            }
+        }
+    }
+
+    @Test
+    void allJointChargeStatesAreClassifiedSafely() {
+        Map<JointChargeStatus, BriefingLinkDeliveryService.ReissueResult.Outcome> expected =
+                new LinkedHashMap<>();
+        expected.put(JointChargeStatus.PENDING_CREATION,
+                BriefingLinkDeliveryService.ReissueResult.Outcome.PAYMENT_PENDING);
+        expected.put(JointChargeStatus.AWAITING_PAYMENT,
+                BriefingLinkDeliveryService.ReissueResult.Outcome.PAYMENT_PENDING);
+        expected.put(JointChargeStatus.REVIEW_REQUIRED,
+                BriefingLinkDeliveryService.ReissueResult.Outcome.PAYMENT_UNDER_REVIEW);
+        expected.put(JointChargeStatus.PAID_ON_SUPERSEDED,
+                BriefingLinkDeliveryService.ReissueResult.Outcome.PAYMENT_UNDER_REVIEW);
+        expected.put(JointChargeStatus.CREATION_FAILED,
+                BriefingLinkDeliveryService.ReissueResult.Outcome.NOT_RELEASED);
+        expected.put(JointChargeStatus.SUPERSEDED,
+                BriefingLinkDeliveryService.ReissueResult.Outcome.NOT_RELEASED);
+        expected.put(JointChargeStatus.RELEASED,
+                BriefingLinkDeliveryService.ReissueResult.Outcome.REISSUED);
+
+        for (Map.Entry<JointChargeStatus, BriefingLinkDeliveryService.ReissueResult.Outcome> entry
+                : expected.entrySet()) {
+            MemoryJointCharges joints = new MemoryJointCharges(jointChargeWithStatus(entry.getKey()));
+            var service = service(new MemoryConversations(conversation()), new MemoryCharges(),
+                    joints, BASE, new MemoryRetentions());
+
+            var result = service.reissueRequestedLink(CONTACT,
+                    "Pode reenviar o link do briefing da sala?", NOW);
+
+            assertThat(result.outcome()).as("joint charge status %s", entry.getKey())
+                    .isEqualTo(entry.getValue());
+            if (entry.getKey() == JointChargeStatus.RELEASED) {
+                assertThat(result.linkOptional()).isPresent();
+                assertThat(joints.saves).hasSize(1);
+            } else {
+                assertThat(result.linkOptional()).isEmpty();
+                assertThat(joints.saves).isEmpty();
+                assertThat(joints.current.itemByContractingUnitId(UNIT).orElseThrow()
+                        .briefingTokenHash()).isEqualTo("hash-sala");
+            }
+        }
     }
 
     private static MemoryConversations newPurchase() {
@@ -299,6 +519,76 @@ class BriefingLinkDeliveryServiceTest {
                 "https://fixtures.urbana.local/terms/" + serviceType.toLowerCase(),
                 "v1", "acceptance-message-" + unitId, "acceptance-event-" + unitId,
                 "Aceito os termos", NOW.minusSeconds(10), new BigDecimal("400.00"));
+    }
+
+    private static PaymentCharge pendingNewPurchaseBase() {
+        return PaymentCharge.pendingCreation("charge-new", "conversation-1", CONTACT,
+                "unit-new", "DECOR_INTERIORES", "terms-new",
+                "https://fixtures.urbana.local/terms", new BigDecimal("400.00"),
+                "new-hash", "idem-new", NOW.plusSeconds(20));
+    }
+
+    private static PaymentCharge pendingNewPurchaseCharge() {
+        return pendingNewPurchaseBase().activate(new AsaasPixCharge("pay-new", "PENDING",
+                "https://sandbox.asaas.com/i/pay-new", "PIX", null, null), NOW.plusSeconds(21));
+    }
+
+    private static PaymentCharge newPurchaseChargeWithStatus(PaymentChargeStatus status) {
+        PaymentCharge base = pendingNewPurchaseBase();
+        AsaasPixCharge provider = new AsaasPixCharge("pay-new", "PENDING",
+                "https://sandbox.asaas.com/i/pay-new", "PIX", null, null);
+        return switch (status) {
+            case PENDING_CREATION -> base;
+            case AWAITING_PAYMENT -> base.activate(provider, NOW.plusSeconds(21));
+            case CREATION_FAILED -> base.failCreation("PROVIDER_CREATION_FAILED", NOW.plusSeconds(21));
+            case SUPERSEDED -> base.supersede("next-charge", NOW.plusSeconds(21));
+            case PAID_ON_SUPERSEDED -> base.supersede("next-charge", NOW.plusSeconds(21))
+                    .markPaidOnSuperseded("RECEIVED", NOW.plusSeconds(22));
+            case PAID_REVIEW_REQUIRED -> base.markReview("REVIEW", "RECEIVED", NOW.plusSeconds(21));
+            case RELEASED -> base.activate(provider, NOW.plusSeconds(21))
+                    .release("RECEIVED", NOW.plusSeconds(22));
+        };
+    }
+
+    private static PaymentCharge singleChargeWithStatus(PaymentChargeStatus status) {
+        PaymentCharge base = pendingCharge();
+        AsaasPixCharge provider = new AsaasPixCharge("pay-1", "PENDING",
+                "https://sandbox.asaas.com/i/pay-1", "PIX", null, null);
+        return switch (status) {
+            case PENDING_CREATION -> base;
+            case AWAITING_PAYMENT -> base.activate(provider, NOW);
+            case RELEASED -> base.activate(provider, NOW).release("RECEIVED", NOW.plusSeconds(1));
+            case CREATION_FAILED -> base.failCreation("PROVIDER_CREATION_FAILED", NOW);
+            case SUPERSEDED -> base.supersede("next-charge", NOW);
+            case PAID_ON_SUPERSEDED -> base.supersede("next-charge", NOW)
+                    .markPaidOnSuperseded("RECEIVED", NOW);
+            case PAID_REVIEW_REQUIRED -> base.markReview("REVIEW", "RECEIVED", NOW);
+        };
+    }
+
+    private static JointCharge jointChargeWithStatus(JointChargeStatus status) {
+        JointCharge base = JointCharge.pendingCreation("joint-1", CONTACT, "conversation-1",
+                List.of(draft(UNIT, "sala", "DECOR_INTERIORES")),
+                Map.of(UNIT, "hash-sala"), "joint-idem", NOW);
+        AsaasPixCharge provider = new AsaasPixCharge("pay-joint", "PENDING",
+                "https://sandbox.asaas.com/i/pay-joint", "PIX", null, null);
+        return switch (status) {
+            case PENDING_CREATION -> base;
+            case AWAITING_PAYMENT -> base.activate(provider, NOW.plusSeconds(1));
+            case RELEASED -> base.activate(provider, NOW.plusSeconds(1))
+                    .makeCurrent(NOW.plusSeconds(2)).release(NOW.plusSeconds(3));
+            case CREATION_FAILED -> base.failCreation("PROVIDER_CREATION_FAILED", NOW.plusSeconds(1));
+            case SUPERSEDED -> base.supersede("next-joint", NOW.plusSeconds(1));
+            case REVIEW_REQUIRED -> base.activate(provider, NOW.plusSeconds(1))
+                    .makeCurrent(NOW.plusSeconds(2))
+                    .markReview("REVIEW", "RECEIVED", NOW.plusSeconds(3));
+            case PAID_ON_SUPERSEDED -> base.supersede("next-joint", NOW.plusSeconds(1))
+                    .markPaidOnSuperseded(new BigDecimal("400.00"), "RECEIVED", NOW.plusSeconds(2));
+        };
+    }
+
+    private static String tokenOf(String url) {
+        return URI.create(url).getPath().substring("/briefing/".length());
     }
 
     private static PaymentCharge pendingCharge() {
