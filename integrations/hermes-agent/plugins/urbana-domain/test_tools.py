@@ -294,6 +294,25 @@ class PluginToolsTest(unittest.TestCase):
         self.assertIn("responsável legal", normalized)
         self.assertIn("o sistema inclui a oferta de avisos", normalized)
 
+    def test_offer_clarity_puts_price_limit_and_next_question_first_for_all_services(self):
+        soul = (Path(__file__).resolve().parents[2] / "profile" / "SOUL.md").read_text()
+        normalized = " ".join(soul.lower().split())
+        self.assertIn("no primeiro parágrafo, antes de qualquer lista longa", normalized)
+        self.assertIn("nunca deixe a pergunta depois de uma lista de entregas", normalized)
+        house = normalized.split("na decor fachada", 1)[1].split("separe claramente", 1)[0]
+        self.assertIn("preço é por ambiente/unidade contratada", house)
+        self.assertIn("não o total automático da frente", house)
+        self.assertIn("escopo claro", house)
+        self.assertIn("2 × r$ 350 = r$ 700", house)
+        self.assertIn("parede e muro fizerem parte da mesma frente", house)
+        self.assertIn("não feche total nem prepare termos ou cobrança", house)
+        self.assertIn("antes do pagamento", house)
+        self.assertIn("sem exigir a ficha", house)
+        reform = normalized.split("quando a dúvida for sobre o material da decor reforma", 1)[1]
+        self.assertIn("responda logo na primeira frase", reform)
+        self.assertIn("não garante projeto executivo de marcenaria", reform)
+        self.assertIn("projeto executivo é o desenho técnico detalhado", reform)
+
     def test_prompt_instructions_cover_undefined_scope_and_disputed_terms(self):
         text = (Path(__file__).resolve().parents[2] / "profile" / "SOUL.md").read_text()
         normalized = " ".join(text.lower().split())
