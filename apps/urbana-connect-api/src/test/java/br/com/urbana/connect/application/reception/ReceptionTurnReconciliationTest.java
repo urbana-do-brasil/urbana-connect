@@ -208,7 +208,7 @@ class ReceptionTurnReconciliationTest {
         transcript.messages.add(new ReceptionMessage("message-terms", "event-terms", "corr-terms",
                 "conversation-terms", "poc:ana", ReceptionMessageDirection.INBOUND,
                 ReceptionMessageSender.CONTACT, ReceptionMessageType.TEXT, "aguardo os termos", null, null, NOW));
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         String termsUrl = policy.termsUrl("DECOR_INTERIORES");
         MemoryAudits audits = new MemoryAudits();
         DomainToolInvocation invocation = new DomainToolInvocation("invocation-terms", "key-terms", "turn-terms",
@@ -219,7 +219,7 @@ class ReceptionTurnReconciliationTest {
                 new HermesSessionService(new TermsSessions(termsUrl), new EmptyLinks()), conversations, transcript,
                 turns, Clock.fixed(NOW.plusSeconds(2), ZoneOffset.UTC),
                 new ReceptionTurnReconciliationService.Dependencies(null, policy,
-                        new TermsAcceptanceUseCase(audits, conversations), invocations));
+                        new TermsAcceptanceUseCase(audits, conversations, policy.termsPolicy()), invocations));
 
         assertThat(service.reconcile("turn-terms")).hasValueSatisfying(value ->
                 assertThat(value).contains(termsUrl));
@@ -262,7 +262,7 @@ class ReceptionTurnReconciliationTest {
         ReceptionTurnReconciliationService service = new ReceptionTurnReconciliationService(
                 new HermesSessionService(sessions, new EmptyLinks()), conversations, transcript, turns,
                 Clock.fixed(NOW.plusSeconds(2), ZoneOffset.UTC),
-                new ReceptionTurnReconciliationService.Dependencies(null, new CommercialPolicyService(), null, null));
+                new ReceptionTurnReconciliationService.Dependencies(null, TestTermsDocuments.service(), null, null));
 
         assertThat(service.reconcile("turn-payment")).hasValueSatisfying(value -> assertThat(value)
                 .contains("simulação", "1 serviço para cada ambiente contratado", "comprovante")
@@ -344,7 +344,7 @@ class ReceptionTurnReconciliationTest {
                     new HermesSessionService(sessions, new EmptyLinks()), conversations, transcript, turns,
                     Clock.fixed(NOW.plusSeconds(2), ZoneOffset.UTC),
                     new ReceptionTurnReconciliationService.Dependencies(null,
-                            new CommercialPolicyService(), null, null));
+                            TestTermsDocuments.service(), null, null));
 
             assertThat(service.reconcile(turn.id())).isPresent();
             assertThat(turns.value.status()).isEqualTo(ReceptionTurnStatus.COMPLETED);

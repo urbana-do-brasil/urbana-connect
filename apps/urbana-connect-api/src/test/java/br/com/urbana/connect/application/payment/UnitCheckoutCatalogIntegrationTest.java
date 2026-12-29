@@ -1,5 +1,7 @@
 package br.com.urbana.connect.application.payment;
 
+import br.com.urbana.connect.application.reception.TestTermsDocuments;
+import br.com.urbana.connect.application.reception.TermsDocumentPolicy;
 import br.com.urbana.connect.domain.conversation.port.out.WhatsAppMessageGateway;
 import br.com.urbana.connect.domain.payment.model.AsaasCustomer;
 import br.com.urbana.connect.domain.payment.model.AsaasCustomerRequest;
@@ -501,6 +503,12 @@ class UnitCheckoutCatalogIntegrationTest {
 
     @TestConfiguration(proxyBeanMethods = false)
     static class FakeProviderConfiguration {
+        @Bean
+        @Primary
+        TermsDocumentPolicy testTermsDocumentPolicy() {
+            return TestTermsDocuments.policy();
+        }
+
         @Bean
         @Primary
         FakeAsaasPaymentGateway fakeAsaasPaymentGateway() {

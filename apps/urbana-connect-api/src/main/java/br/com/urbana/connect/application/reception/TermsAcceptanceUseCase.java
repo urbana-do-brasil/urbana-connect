@@ -15,16 +15,28 @@ import java.util.Objects;
 public class TermsAcceptanceUseCase {
     private final TermsConsentAuditGateway audits;
     private final ReceptionConversationGateway conversations;
+    private final TermsDocumentPolicy termsPolicy;
 
-    /** Compatibility constructor for isolated domain tests and legacy callers. */
+    /** Compatibility constructor for isolated callers; uses the fail-closed empty policy. */
     public TermsAcceptanceUseCase(TermsConsentAuditGateway audits) {
-        this(audits, null);
+        this(audits, null, TermsDocumentPolicy.empty());
+    }
+
+    public TermsAcceptanceUseCase(TermsConsentAuditGateway audits, TermsDocumentPolicy termsPolicy) {
+        this(audits, null, termsPolicy);
     }
 
     public TermsAcceptanceUseCase(TermsConsentAuditGateway audits,
                                   ReceptionConversationGateway conversations) {
+        this(audits, conversations, TermsDocumentPolicy.empty());
+    }
+
+    public TermsAcceptanceUseCase(TermsConsentAuditGateway audits,
+                                  ReceptionConversationGateway conversations,
+                                  TermsDocumentPolicy termsPolicy) {
         this.audits = Objects.requireNonNull(audits);
         this.conversations = conversations;
+        this.termsPolicy = Objects.requireNonNull(termsPolicy, "termsPolicy");
     }
 
     public TermsConsentAudit recordAcceptance(String presentationId, String eventId, String messageId,
@@ -37,7 +49,7 @@ public class TermsAcceptanceUseCase {
             throw new IllegalArgumentException("conversationVersion must be non-negative");
         }
         Objects.requireNonNull(now, "now");
-        audits.findByPresentationId(presentationId).ifPresent(TermsAcceptanceUseCase::requireDefinitiveEvidence);
+        audits.findByPresentationId(presentationId).ifPresent(this::requireDefinitiveEvidence);
         return audits.acceptIfPresented(presentationId, eventId, messageId, exactText, conversationVersion, now);
     }
 
@@ -103,9 +115,12 @@ public class TermsAcceptanceUseCase {
         return audit;
     }
 
-    private static void requireDefinitiveEvidence(TermsConsentAudit audit) {
-        TermsDocumentPolicy.requireDefinitive(audit.termsResource());
-        TermsDocumentPolicy.requireRecordedVersion(audit.termsResource(), audit.termsVersion());
+    public String requireApprovedVersion(String serviceType, String resource) {
+        return termsPolicy.requireApprovedVersion(serviceType, resource);
+    }
+
+    private void requireDefinitiveEvidence(TermsConsentAudit audit) {
+        termsPolicy.requireDefinitive(audit.serviceType(), audit.termsResource(), audit.termsVersion());
     }
 
     private static void require(String value, String field) {

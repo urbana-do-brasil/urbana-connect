@@ -142,7 +142,7 @@ class ReturningCustomerServiceTest {
     private static ReturningCustomerService service(MemoryFacts gateway) {
         return new ReturningCustomerService(
                 gateway,
-                new CommercialPolicyService(),
+                TestTermsDocuments.service(),
                 Clock.fixed(NOW, ZoneOffset.UTC));
     }
 

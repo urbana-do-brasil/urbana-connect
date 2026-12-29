@@ -2,6 +2,7 @@ package br.com.urbana.connect.application.reception;
 
 import br.com.urbana.connect.application.payment.AsaasWebhookEvent;
 import br.com.urbana.connect.application.payment.AsaasWebhookService;
+import br.com.urbana.connect.application.payment.BriefingPageService;
 import br.com.urbana.connect.application.payment.FiscalDataInput;
 import br.com.urbana.connect.application.payment.FiscalDataService;
 import br.com.urbana.connect.application.payment.FiscalFormService;
@@ -97,7 +98,7 @@ class OpenOrderServiceIntegrationTest {
     private static final String CONTACT = "contact-1";
     private static final String CONVERSATION = "conversation-1";
 
-    private final CommercialPolicyService policy = new CommercialPolicyService();
+    private final CommercialPolicyService policy = TestTermsDocuments.service();
     private final MemoryConversations conversations = new MemoryConversations();
     private final MemoryOrders orders = new MemoryOrders();
     private final MemoryAudits audits = new MemoryAudits();
@@ -125,7 +126,8 @@ class OpenOrderServiceIntegrationTest {
         properties.setBriefingBaseUrl("http://localhost:8080");
 
         Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
-        TermsAcceptanceUseCase acceptance = new TermsAcceptanceUseCase(audits, conversations);
+        TermsAcceptanceUseCase acceptance = new TermsAcceptanceUseCase(
+                audits, conversations, policy.termsPolicy());
         pixCheckout = new PixCheckoutService(properties, conversations, acceptance, policy,
                 unitCharges, notices, asaas, clock);
         jointService = new JointChargeService(properties, conversations, audits,
@@ -679,7 +681,11 @@ class OpenOrderServiceIntegrationTest {
                         item.scope(), item.deliverables(), item.process(), item.responsibilities(),
                         item.exclusions(), item.support()))
                 .toList();
-        var nextPolicy = new CommercialPolicyService(changedCatalog);
+        var nextPolicy = new CommercialPolicyService(changedCatalog, TermsDocumentPolicy.of(
+                changedCatalog.stream()
+                        .map(item -> new TermsDocumentPolicy.ApprovedDocument(
+                                item.serviceType(), item.termsUrl(), "v2"))
+                        .toList()));
         var nextService = new OpenOrderService(nextPolicy, orders, conversations, audits, facts, nextClock);
         assertThat(nextService.get(CONTACT).allAccepted()).isFalse();
         var result = nextService.preparePayment(CONTACT, "PIX", nextClock.instant());
@@ -725,13 +731,39 @@ class OpenOrderServiceIntegrationTest {
                 .isInstanceOf(TermsApprovalPendingException.class);
 
         PixCheckoutService localCheckout = new PixCheckoutService(properties, conversations,
-                new TermsAcceptanceUseCase(audits, conversations), localPolicy, unitCharges, notices,
+                new TermsAcceptanceUseCase(audits, conversations, localPolicy.termsPolicy()),
+                localPolicy, unitCharges, notices,
                 asaas, Clock.fixed(NOW, ZoneOffset.UTC));
         ReceptionConversation acceptedLegacy = conversation;
         assertThatThrownBy(() -> localCheckout.createOrResume(acceptedLegacy, "PIX", NOW.plusSeconds(4)))
                 .isInstanceOf(TermsNotAcceptedException.class);
         assertThat(asaas.pixRequests).isEmpty();
         assertThat(unitCharges.findCurrentByContractingUnitId(unitId)).isEmpty();
+    }
+
+    @Test
+    void allFourCurrentEditorialPdfsBlockNewOrdersBeforeAcceptanceOrCharge() {
+        CommercialPolicyService localPolicy = new CommercialPolicyService("http://localhost:3000");
+        for (String service : List.of("DECOR_INTERIORES", "DECOR_PINTURA", "DECOR_FACHADA", "DECOR_REFORMA")) {
+            String contact = "contact-blocked-" + service;
+            String conversationId = "conversation-blocked-" + service;
+            MemoryConversations localConversations = new MemoryConversations();
+            localConversations.save(ReceptionConversation.start(conversationId, contact, NOW));
+            MemoryOrders localOrders = new MemoryOrders();
+            MemoryAudits localAudits = new MemoryAudits();
+            OpenOrderService localService = new OpenOrderService(localPolicy, localOrders, localConversations,
+                    localAudits, new MemoryFacts(), Clock.fixed(NOW, ZoneOffset.UTC));
+            String label = "DECOR_FACHADA".equals(service) ? "parede externa" : "sala";
+            String source = "message-blocked-" + service;
+            localService.addItem(contact, service, service, label, source,
+                    OpenOrderService.contractingUnitId(conversationId, source, label), NOW);
+            assertThat(localPolicy.termsUrl(service)).contains("-2026-12-01.pdf");
+            assertThatThrownBy(() -> localService.preparePayment(contact, "PIX", NOW.plusSeconds(1)))
+                    .isInstanceOf(TermsApprovalPendingException.class)
+                    .hasMessageContaining("minuta");
+            assertThat(localAudits.count()).isZero();
+            assertThat(localOrders.findByConversationId(conversationId)).isPresent();
+        }
     }
 
     @Test
@@ -1456,6 +1488,155 @@ class OpenOrderServiceIntegrationTest {
                 .isNotEqualTo(PaymentStatus.CONFIRMED);
     }
 
+    @Test
+    void paidCustomerKeepsOrderHistoryAndBriefingWithoutRetroactiveAcceptanceOrNewChargeUnderDefaultPolicy() {
+        service.addItem(CONTACT, "DECOR_INTERIORES", "Decor Interiores", "sala",
+                "message-sala", unit("message-sala", "sala"), NOW);
+        service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(1));
+        acceptPresentedItem("presentation-paid-history", NOW.plusSeconds(2));
+        var paid = service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(3)).payment();
+        String briefingUrl = paid.items().getFirst().briefingUrl();
+        assertThat(briefingUrl).contains("/briefing/");
+        assertThat(receivePixCapture("evt-paid-history", paid.providerChargeId(), paid.chargeId(), paid.amount()))
+                .isEqualTo(AsaasWebhookService.Result.RELEASED);
+
+        ContractingOrder orderBefore = orders.findByConversationId(CONVERSATION).orElseThrow();
+        TermsConsentAudit auditBefore = audits.findByPresentationId("presentation-paid-history").orElseThrow();
+        PaymentCharge chargeBefore = unitCharges.findById(paid.chargeId()).orElseThrow();
+        ReceptionConversation conversationBefore = conversations.findByContactId(CONTACT).orElseThrow();
+        int auditsBefore = audits.count();
+        int chargeRequestsBefore = asaas.pixRequests.size();
+        String token = briefingUrl.substring(briefingUrl.indexOf("/briefing/") + "/briefing/".length());
+        assertThat(new BriefingPageService(unitCharges).access(token).released()).isTrue();
+
+        CommercialPolicyService defaultPolicy = new CommercialPolicyService();
+        OpenOrderService defaultService = new OpenOrderService(defaultPolicy, orders, conversations, audits,
+                facts, Clock.fixed(NOW.plusSeconds(4), ZoneOffset.UTC));
+        OpenOrderService.Consultation consultation = defaultService.consult(CONTACT);
+        assertThat(consultation.state()).isEqualTo(OpenOrderService.OrderState.PAID);
+        assertThat(consultation.order().items()).singleElement().satisfies(item -> {
+            assertThat(item.accepted()).isTrue();
+            assertThat(item.termsPresentationId()).isEqualTo("presentation-paid-history");
+            assertThat(item.acceptedAt()).isEqualTo(NOW.plusSeconds(2));
+        });
+        assertThat(consultation.order().summary()).isEqualTo(orderBefore.summary());
+        assertThat(consultation.order().total()).isEqualByComparingTo(orderBefore.total());
+        assertThat(consultation.order().history()).hasSameSizeAs(orderBefore.history());
+        assertThat(defaultService.get(CONTACT).items()).singleElement()
+                .extracting(OpenOrderService.OrderView.Item::accepted).isEqualTo(true);
+
+        assertThat(orders.findByConversationId(CONVERSATION)).contains(orderBefore);
+        assertThat(audits.findByPresentationId("presentation-paid-history")).contains(auditBefore);
+        assertThat(auditBefore.status()).isEqualTo(TermsConsentStatus.ACCEPTED);
+        assertThat(auditBefore.termsVersion()).isEqualTo(TestTermsDocuments.FIXTURE_VERSION);
+        assertThat(unitCharges.findById(paid.chargeId())).contains(chargeBefore);
+        assertThat(chargeBefore.released()).isTrue();
+        assertThat(conversations.findByContactId(CONTACT)).contains(conversationBefore);
+        assertThat(new BriefingPageService(unitCharges).access(token).released()).isTrue();
+        assertThat(asaas.pixRequests).hasSize(chargeRequestsBefore);
+        assertThat(audits.count()).isEqualTo(auditsBefore);
+
+        OpenOrderService.OrderView newPurchase = defaultService.addItem(CONTACT, "DECOR_PINTURA",
+                "Decor Pintura", "quarto", "message-new-purchase",
+                unit("message-new-purchase", "quarto"), NOW.plusSeconds(5));
+        assertThat(newPurchase.newPurchase()).isTrue();
+        assertThatThrownBy(() -> defaultService.preparePayment(CONTACT, "PIX", NOW.plusSeconds(6)))
+                .isInstanceOf(TermsApprovalPendingException.class)
+                .hasMessageContaining("not explicitly approved");
+        assertThat(asaas.pixRequests).hasSize(chargeRequestsBefore);
+        assertThat(audits.count()).isEqualTo(auditsBefore);
+        assertThat(orders.findById(orderBefore.id())).contains(orderBefore);
+        assertThat(audits.findByPresentationId("presentation-paid-history")).contains(auditBefore);
+        assertThat(unitCharges.findById(paid.chargeId())).contains(chargeBefore);
+        assertThat(new BriefingPageService(unitCharges).access(token).released()).isTrue();
+    }
+
+    @Test
+    void versionChangePreservesHistoricalPaidOrderWhileNewPurchaseRequiresFreshApprovedVersion() {
+        service.addItem(CONTACT, "DECOR_INTERIORES", "Decor Interiores", "sala",
+                "message-sala", unit("message-sala", "sala"), NOW);
+        service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(1));
+        acceptPresentedItem("presentation-history-v1", NOW.plusSeconds(2));
+        var paid = service.preparePayment(CONTACT, "PIX", NOW.plusSeconds(3)).payment();
+        String briefingUrl = paid.items().getFirst().briefingUrl();
+        assertThat(receivePixCapture("evt-history-v1", paid.providerChargeId(), paid.chargeId(), paid.amount()))
+                .isEqualTo(AsaasWebhookService.Result.RELEASED);
+
+        ContractingOrder paidOrderBefore = orders.findByConversationId(CONVERSATION).orElseThrow();
+        TermsConsentAudit oldAudit = audits.findByPresentationId("presentation-history-v1").orElseThrow();
+        PaymentCharge oldCharge = unitCharges.findById(paid.chargeId()).orElseThrow();
+        int chargeRequestsBefore = asaas.pixRequests.size();
+        String token = briefingUrl.substring(briefingUrl.indexOf("/briefing/") + "/briefing/".length());
+
+        TermsDocumentPolicy version2Terms = TermsDocumentPolicy.of(List.of(
+                "DECOR_INTERIORES", "DECOR_PINTURA", "DECOR_FACHADA", "DECOR_REFORMA").stream()
+                .map(item -> new TermsDocumentPolicy.ApprovedDocument(
+                        item, TestTermsDocuments.fixtureResource(item), "v2"))
+                .toList());
+        CommercialPolicyService version2Policy = new CommercialPolicyService(version2Terms);
+        Clock version2Clock = Clock.fixed(NOW.plusSeconds(4), ZoneOffset.UTC);
+        TermsAcceptanceUseCase version2Acceptance = new TermsAcceptanceUseCase(
+                audits, conversations, version2Terms);
+        PixCheckoutService version2Pix = new PixCheckoutService(properties, conversations, version2Acceptance,
+                version2Policy, unitCharges, notices, asaas, version2Clock);
+        version2Pix.setContractingOrders(orders);
+        version2Pix.setJointCharges(jointCharges);
+        JointChargeService version2Joint = new JointChargeService(properties, conversations, audits,
+                version2Policy, jointCharges, asaas, version2Clock);
+        version2Joint.setContractingOrders(orders);
+        version2Joint.setUnitCharges(unitCharges);
+        OrderPaymentRouter version2Router = new OrderPaymentRouter(version2Pix, version2Joint, unitCharges,
+                jointCharges, asaas, conversations, version2Clock);
+        OpenOrderService version2Service = new OpenOrderService(version2Policy, orders, conversations, audits,
+                facts, version2Clock);
+        version2Service.setPaymentRouter(version2Router);
+        version2Service.setPixCheckoutService(version2Pix);
+
+        OpenOrderService.Consultation paidConsultation = version2Service.consult(CONTACT);
+        assertThat(paidConsultation.state()).isEqualTo(OpenOrderService.OrderState.PAID);
+        assertThat(paidConsultation.order().items()).singleElement().satisfies(item -> {
+            assertThat(item.accepted()).isTrue();
+            assertThat(item.termsPresentationId()).isEqualTo("presentation-history-v1");
+        });
+        assertThat(paidConsultation.order().history()).hasSameSizeAs(paidOrderBefore.history());
+        assertThat(orders.findById(paidOrderBefore.id())).contains(paidOrderBefore);
+        assertThat(audits.findByPresentationId("presentation-history-v1")).contains(oldAudit);
+        assertThat(oldAudit.status()).isEqualTo(TermsConsentStatus.ACCEPTED);
+        assertThat(oldAudit.termsVersion()).isEqualTo("v1");
+        assertThat(unitCharges.findById(paid.chargeId())).contains(oldCharge);
+        assertThat(new BriefingPageService(unitCharges).access(token).released()).isTrue();
+
+        OpenOrderService.OrderView newPurchase = version2Service.addItem(CONTACT, "DECOR_PINTURA",
+                "Decor Pintura", "quarto", "message-new-version",
+                unit("message-new-version", "quarto"), NOW.plusSeconds(5));
+        assertThat(newPurchase.newPurchase()).isTrue();
+        OpenOrderService.PaymentOutcome presented = version2Service.preparePayment(
+                CONTACT, "PIX", NOW.plusSeconds(6));
+        assertThat(presented.status()).isEqualTo("ACCEPTANCE_REQUIRED");
+        assertThat(presented.order().items()).singleElement()
+                .extracting(OpenOrderService.OrderView.Item::accepted).isEqualTo(false);
+
+        // An old-version acceptance cannot satisfy a new purchase under the new approval.
+        acceptPresentedItem("presentation-new-stale-v1", "quarto", NOW.plusSeconds(7), "v1");
+        assertThat(version2Service.get(CONTACT).allAccepted()).isFalse();
+        OpenOrderService.PaymentOutcome staleRejected = version2Service.preparePayment(
+                CONTACT, "PIX", NOW.plusSeconds(8));
+        assertThat(staleRejected.status()).isEqualTo("ACCEPTANCE_REQUIRED");
+        assertThat(staleRejected.order().allAccepted()).isFalse();
+        assertThat(asaas.pixRequests).hasSize(chargeRequestsBefore);
+
+        acceptPresentedItem("presentation-new-current-v2", "quarto", NOW.plusSeconds(9), "v2");
+        OpenOrderService.PaymentOutcome currentPurchase = version2Service.preparePayment(
+                CONTACT, "PIX", NOW.plusSeconds(10));
+        assertThat(currentPurchase.status()).isEqualTo("AWAITING_PAYMENT");
+        assertThat(currentPurchase.payment().mode()).isEqualTo("SINGLE_UNIT");
+        assertThat(asaas.pixRequests).hasSize(chargeRequestsBefore + 1);
+        assertThat(orders.findById(paidOrderBefore.id())).contains(paidOrderBefore);
+        assertThat(audits.findByPresentationId("presentation-history-v1")).contains(oldAudit);
+        assertThat(unitCharges.findById(paid.chargeId())).contains(oldCharge);
+        assertThat(new BriefingPageService(unitCharges).access(token).released()).isTrue();
+    }
+
     private static OrderToolException rejection(org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {
         Throwable thrown = org.assertj.core.api.Assertions.catchThrowable(call);
         assertThat(thrown).isInstanceOf(OrderToolException.class);
@@ -1506,6 +1687,11 @@ class OpenOrderServiceIntegrationTest {
     }
 
     private void acceptPresentedItem(String presentationId, String environmentSnapshot, Instant acceptedAt) {
+        acceptPresentedItem(presentationId, environmentSnapshot, acceptedAt, TestTermsDocuments.FIXTURE_VERSION);
+    }
+
+    private void acceptPresentedItem(String presentationId, String environmentSnapshot, Instant acceptedAt,
+                                     String version) {
         ReceptionConversation conversation = conversations.findByContactId(CONTACT).orElseThrow();
         assertThat(conversation.termsStatus())
                 .isEqualTo(br.com.urbana.connect.domain.reception.model.TermsStatus.PRESENTED);
@@ -1514,7 +1700,7 @@ class OpenOrderServiceIntegrationTest {
         TermsConsentAudit presentation = new TermsConsentAudit(presentationId, conversation.id(),
                 CONTACT, "turn-" + presentationId, conversation.contractingUnitId(),
                 environmentSnapshot, conversation.environmentSourceMessageId(),
-                conversation.selectedService(), resource, "v1", "invoke-" + presentationId,
+                conversation.selectedService(), resource, version, "invoke-" + presentationId,
                 "outbound-" + presentationId, presentedAt, null, null, null, null, presentedAt,
                 TermsConsentStatus.PRESENTED, conversation.version(), null);
         audits.savePresentationIfAbsent(presentation);
@@ -1627,6 +1813,10 @@ class OpenOrderServiceIntegrationTest {
 
     private static final class MemoryAudits implements TermsConsentAuditGateway {
         private final Map<String, TermsConsentAudit> byId = new LinkedHashMap<>();
+
+        int count() {
+            return byId.size();
+        }
 
         @Override
         public Optional<TermsConsentAudit> findByPresentationId(String presentationId) {

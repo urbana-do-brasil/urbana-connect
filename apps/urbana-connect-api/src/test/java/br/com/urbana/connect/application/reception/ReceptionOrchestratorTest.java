@@ -191,7 +191,7 @@ class ReceptionOrchestratorTest {
     private static ReceptionOrchestrator firstContact(FakeSessions sessions, MemoryConversation conversations,
                                                        MemoryTranscript transcript) {
         return new ReceptionOrchestrator(new HermesSessionService(sessions, new MemoryLinks()), conversations,
-                new MemoryFacts(), transcript, new MemoryTurns(), new CommercialPolicyService(),
+                new MemoryFacts(), transcript, new MemoryTurns(), TestTermsDocuments.service(),
                 new ReceptionTurnCoordinator(), java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC));
     }
 
@@ -493,7 +493,7 @@ class ReceptionOrchestratorTest {
                 .containsExactly(ReceptionMessageDirection.INBOUND);
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(sessions, new MemoryLinks()), conversations, new MemoryFacts(),
-                transcript, turns, new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                transcript, turns, TestTermsDocuments.service(), new ReceptionTurnCoordinator(),
                 java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC));
 
         ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(new InboundConversationEvent(
@@ -527,7 +527,7 @@ class ReceptionOrchestratorTest {
         MemoryTranscript transcript = new MemoryTranscript();
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(new FakeSessions("Olá, Emanuel! Como posso ajudar?"), new MemoryLinks()),
-                conversations, new MemoryFacts(), transcript, new MemoryTurns(), new CommercialPolicyService(),
+                conversations, new MemoryFacts(), transcript, new MemoryTurns(), TestTermsDocuments.service(),
                 new ReceptionTurnCoordinator(), java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC));
 
         ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(new InboundConversationEvent(
@@ -550,7 +550,7 @@ class ReceptionOrchestratorTest {
         String hermesText = "Olá! Sou a Urba, assistente virtual da Urbana do Brasil. Como posso ajudar?";
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(new FakeSessions(hermesText), new MemoryLinks()), conversations,
-                new MemoryFacts(), transcript, new MemoryTurns(), new CommercialPolicyService(),
+                new MemoryFacts(), transcript, new MemoryTurns(), TestTermsDocuments.service(),
                 new ReceptionTurnCoordinator(), java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC));
 
         ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(new InboundConversationEvent(
@@ -566,7 +566,7 @@ class ReceptionOrchestratorTest {
         FakeSessions sessions = new FakeSessions("Resposta textual do Hermes");
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(sessions, new MemoryLinks()), conversations, new MemoryFacts(),
-                transcript, new MemoryTurns(), new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                transcript, new MemoryTurns(), TestTermsDocuments.service(), new ReceptionTurnCoordinator(),
                 java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC));
 
         orchestrator.process(new InboundConversationEvent(
@@ -595,7 +595,7 @@ class ReceptionOrchestratorTest {
         conversations.value = ReceptionConversation.start("conversation-1", "poc:ana", NOW);
         MemoryTranscript transcript = new MemoryTranscript();
         MemoryTurns turns = new MemoryTurns();
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         FakeSessions sessions = new FakeSessions("{\"message\":\"Termos registrados\",\"nextAction\":\"AWAIT_CUSTOMER\"}");
         sessions.beforeResponse = () -> conversations.save(new ReceptionConversation(
                 "conversation-1", "poc:ana", br.com.urbana.connect.domain.reception.model.ReceptionMode.AI,
@@ -624,7 +624,7 @@ class ReceptionOrchestratorTest {
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(new FakeSessions("Ainda preciso do aceite claro"), new MemoryLinks()),
                 conversations, new MemoryFacts(), new MemoryTranscript(), new MemoryTurns(),
-                new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                TestTermsDocuments.service(), new ReceptionTurnCoordinator(),
                 java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC));
 
         orchestrator.process(new InboundConversationEvent(
@@ -645,7 +645,7 @@ class ReceptionOrchestratorTest {
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(new FakeSessions("Pagamento confirmado."), new MemoryLinks()),
                 conversations, new MemoryFacts(), transcript, new MemoryTurns(),
-                new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                TestTermsDocuments.service(), new ReceptionTurnCoordinator(),
                 java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC));
 
         ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(new InboundConversationEvent(
@@ -677,7 +677,7 @@ class ReceptionOrchestratorTest {
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(new FakeSessions("Pagamento confirmado."), new MemoryLinks()),
                 conversations, new MemoryFacts(), new MemoryTranscript(), new MemoryTurns(),
-                new CommercialPolicyService(), new ReceptionTurnCoordinator(), null, invocations,
+                TestTermsDocuments.service(), new ReceptionTurnCoordinator(), null, invocations,
                 java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC));
 
         ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(new InboundConversationEvent(
@@ -705,7 +705,7 @@ class ReceptionOrchestratorTest {
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(new FakeSessions("{\"message\":\"ok\",\"nextAction\":\"AWAIT_CUSTOMER\"}"),
                         new MemoryLinks()), conversations, facts, new MemoryTranscript(), new MemoryTurns(),
-                new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                TestTermsDocuments.service(), new ReceptionTurnCoordinator(),
                 java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC));
 
         ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(new InboundConversationEvent(
@@ -725,7 +725,7 @@ class ReceptionOrchestratorTest {
         MemoryFacts facts = new MemoryFacts();
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(sessions, new MemoryLinks()), conversations, facts,
-                transcript, turns, new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                transcript, turns, TestTermsDocuments.service(), new ReceptionTurnCoordinator(),
                 java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC));
 
         ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(new InboundConversationEvent(
@@ -752,7 +752,7 @@ class ReceptionOrchestratorTest {
         FakeSessions sessions = new FakeSessions("Hermes owns this conversation");
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(sessions, new MemoryLinks()), conversations, facts,
-                new MemoryTranscript(), new MemoryTurns(), new CommercialPolicyService(),
+                new MemoryTranscript(), new MemoryTurns(), TestTermsDocuments.service(),
                 new ReceptionTurnCoordinator(), java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC));
 
         ReceptionOrchestrator.TurnReceipt identity = orchestrator.process(new InboundConversationEvent(
@@ -784,7 +784,7 @@ class ReceptionOrchestratorTest {
         FakeSessions sessions = new FakeSessions("not-json");
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(sessions, new MemoryLinks()), conversations, new MemoryFacts(),
-                transcript, new MemoryTurns(), new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                transcript, new MemoryTurns(), TestTermsDocuments.service(), new ReceptionTurnCoordinator(),
                 java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC));
 
         ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(new InboundConversationEvent(
@@ -809,7 +809,7 @@ class ReceptionOrchestratorTest {
         FakeSessions sessions = new FakeSessions("  \n\t");
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(sessions, new MemoryLinks()), conversations, new MemoryFacts(),
-                transcript, turns, new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                transcript, turns, TestTermsDocuments.service(), new ReceptionTurnCoordinator(),
                 java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC));
 
         ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(new InboundConversationEvent(
@@ -835,7 +835,7 @@ class ReceptionOrchestratorTest {
         CapturingSessions sessions = new CapturingSessions();
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(sessions, new MemoryLinks()), conversations, new MemoryFacts(),
-                transcript, new MemoryTurns(), new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                transcript, new MemoryTurns(), TestTermsDocuments.service(), new ReceptionTurnCoordinator(),
                 java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC));
 
         ReceptionOrchestrator.TurnReceipt proof = orchestrator.process(new InboundConversationEvent(
@@ -883,7 +883,7 @@ class ReceptionOrchestratorTest {
         MemoryTranscript transcript = new MemoryTranscript();
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(new FakeSessions("unused"), new MemoryLinks()), conversations,
-                new MemoryFacts(), transcript, new MemoryTurns(), new CommercialPolicyService(),
+                new MemoryFacts(), transcript, new MemoryTurns(), TestTermsDocuments.service(),
                 new ReceptionTurnCoordinator(), Clock.fixed(NOW, ZoneOffset.UTC));
 
         ReceptionOrchestrator.HumanMessageReceipt first = orchestrator.recordHumanMessage(
@@ -935,7 +935,7 @@ class ReceptionOrchestratorTest {
         CapturingResumeGateway resume = new CapturingResumeGateway(HermesResumeGateway.Action.WAIT, null);
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(new FakeSessions("unused"), new MemoryLinks()), conversations,
-                facts, transcript, new MemoryTurns(), new CommercialPolicyService(),
+                facts, transcript, new MemoryTurns(), TestTermsDocuments.service(),
                 new ReceptionTurnCoordinator(), Clock.fixed(NOW, ZoneOffset.UTC));
 
         ReceptionOrchestrator.ResumeReceipt first = orchestrator.returnToUrba(
@@ -984,7 +984,7 @@ class ReceptionOrchestratorTest {
         send.nextStep = "BRIEFING";
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(new FakeSessions("unused"), new MemoryLinks()), conversations,
-                new MemoryFacts(), transcript, new MemoryTurns(), new CommercialPolicyService(),
+                new MemoryFacts(), transcript, new MemoryTurns(), TestTermsDocuments.service(),
                 new ReceptionTurnCoordinator(), Clock.fixed(NOW, ZoneOffset.UTC));
 
         ReceptionOrchestrator.ResumeReceipt sent = orchestrator.returnToUrba(
@@ -1005,7 +1005,7 @@ class ReceptionOrchestratorTest {
                 ReceptionMessageSender.CONTACT, ReceptionMessageType.TEXT, "Olá", null, null, NOW));
         ReceptionOrchestrator failedOrchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(new FakeSessions("unused"), new MemoryLinks()), failedConversations,
-                new MemoryFacts(), failedTranscript, new MemoryTurns(), new CommercialPolicyService(),
+                new MemoryFacts(), failedTranscript, new MemoryTurns(), TestTermsDocuments.service(),
                 new ReceptionTurnCoordinator(), Clock.fixed(NOW, ZoneOffset.UTC));
         CapturingResumeGateway unavailable = new CapturingResumeGateway(HermesResumeGateway.Action.WAIT, null);
         unavailable.failSync = true;
@@ -1038,7 +1038,7 @@ class ReceptionOrchestratorTest {
         WindowGuardedResumeGateway guarded = new WindowGuardedResumeGateway(send, () -> false);
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(new FakeSessions("unused"), new MemoryLinks()), conversations,
-                new MemoryFacts(), transcript, new MemoryTurns(), new CommercialPolicyService(),
+                new MemoryFacts(), transcript, new MemoryTurns(), TestTermsDocuments.service(),
                 new ReceptionTurnCoordinator(), Clock.fixed(NOW, ZoneOffset.UTC));
 
         ReceptionOrchestrator.ResumeReceipt receipt = orchestrator.returnToUrba(
@@ -1067,7 +1067,7 @@ class ReceptionOrchestratorTest {
         incomplete.incompleteReceipt = true;
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(new FakeSessions("unused"), new MemoryLinks()), conversations,
-                new MemoryFacts(), transcript, new MemoryTurns(), new CommercialPolicyService(),
+                new MemoryFacts(), transcript, new MemoryTurns(), TestTermsDocuments.service(),
                 new ReceptionTurnCoordinator(), Clock.fixed(NOW, ZoneOffset.UTC));
 
         ReceptionOrchestrator.ResumeReceipt receipt = orchestrator.returnToUrba(
@@ -1088,7 +1088,7 @@ class ReceptionOrchestratorTest {
         CapturingSessions sessions = new CapturingSessions();
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(sessions, new MemoryLinks()), conversations, new MemoryFacts(),
-                new MemoryTranscript(), new MemoryTurns(), new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                new MemoryTranscript(), new MemoryTurns(), TestTermsDocuments.service(), new ReceptionTurnCoordinator(),
                 java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC));
 
         orchestrator.process(new InboundConversationEvent(
@@ -1107,7 +1107,7 @@ class ReceptionOrchestratorTest {
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(new FakeSessions("{\"message\":\"ok\",\"nextAction\":\"AWAIT_CUSTOMER\"}"),
                         new MemoryLinks()), conversations, facts, new MemoryTranscript(), new MemoryTurns(),
-                new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                TestTermsDocuments.service(), new ReceptionTurnCoordinator(),
                 java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC));
 
         orchestrator.process(new InboundConversationEvent(
@@ -1128,7 +1128,7 @@ class ReceptionOrchestratorTest {
         FakeSessions sessions = new FakeSessions("{\"message\":\"ok\",\"nextAction\":\"AWAIT_CUSTOMER\"}");
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(sessions, new MemoryLinks()),
-                conversations, new MemoryFacts(), transcript, turns, new CommercialPolicyService(),
+                conversations, new MemoryFacts(), transcript, turns, TestTermsDocuments.service(),
                 new ReceptionTurnCoordinator(), java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC));
         InboundConversationEvent event = new InboundConversationEvent("duplicate-1", "poc:ana",
                 br.com.urbana.connect.domain.reception.model.ReceptionMessageType.TEXT, "oi", NOW);
@@ -1136,7 +1136,7 @@ class ReceptionOrchestratorTest {
         orchestrator.process(event);
         ReceptionOrchestrator restarted = new ReceptionOrchestrator(
                 new HermesSessionService(sessions, new MemoryLinks()), conversations, new MemoryFacts(),
-                transcript, turns, new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                transcript, turns, TestTermsDocuments.service(), new ReceptionTurnCoordinator(),
                 java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC));
         // Reuse the persisted transcript/turn stores; the process-local
         // coordinator is intentionally empty after the simulated restart.
@@ -1155,7 +1155,7 @@ class ReceptionOrchestratorTest {
         CapturingSessions sessions = new CapturingSessions();
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(sessions, new MemoryLinks()), conversations, new MemoryFacts(),
-                transcript, turns, new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                transcript, turns, TestTermsDocuments.service(), new ReceptionTurnCoordinator(),
                 java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC));
         InboundConversationEvent event = new InboundConversationEvent("batch-duplicate", "poc:ana",
                 br.com.urbana.connect.domain.reception.model.ReceptionMessageType.TEXT, "oi", NOW);
@@ -1184,7 +1184,7 @@ class ReceptionOrchestratorTest {
         CapturingSessions sessions = new CapturingSessions();
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(sessions, new MemoryLinks()), conversations, new MemoryFacts(),
-                transcript, turns, new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                transcript, turns, TestTermsDocuments.service(), new ReceptionTurnCoordinator(),
                 java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC));
 
         ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(new InboundConversationEvent(
@@ -1211,7 +1211,7 @@ class ReceptionOrchestratorTest {
                 "cliente pediu atendimento humano", NOW, NOW, 0);
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(new FakeSessions("unused"), new MemoryLinks()), conversations,
-                new MemoryFacts(), new MemoryTranscript(), new MemoryTurns(), new CommercialPolicyService(),
+                new MemoryFacts(), new MemoryTranscript(), new MemoryTurns(), TestTermsDocuments.service(),
                 new ReceptionTurnCoordinator(), java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC));
 
         ReceptionOrchestrator.TurnReceipt receipt = orchestrator.approvePaymentProof("poc:ana");
@@ -1231,7 +1231,7 @@ class ReceptionOrchestratorTest {
         FakeSessions sessions = new FakeSessions("{\"message\":\"private response\",\"nextAction\":\"AWAIT_CUSTOMER\"}");
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(sessions, new MemoryLinks()), conversations, new MemoryFacts(),
-                transcript, turns, new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                transcript, turns, TestTermsDocuments.service(), new ReceptionTurnCoordinator(),
                 java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC));
 
         orchestrator.process(new InboundConversationEvent("shared-event", "poc:ana",
@@ -1252,7 +1252,7 @@ class ReceptionOrchestratorTest {
         FakeSessions sessions = new FakeSessions("{\"message\":\"ok\",\"nextAction\":\"AWAIT_CUSTOMER\"}");
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(sessions, new MemoryLinks()), conversations, new MemoryFacts(),
-                transcript, turns, new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                transcript, turns, TestTermsDocuments.service(), new ReceptionTurnCoordinator(),
                 java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC));
 
         orchestrator.process(new InboundConversationEvent("e", "poc:ana",
@@ -1278,7 +1278,7 @@ class ReceptionOrchestratorTest {
                 "HANDOFF_REQUESTED", Map.of("reason", "sensitive"), NOW, NOW)));
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(new FakeSessions("unused"), new MemoryLinks()), conversations,
-                new MemoryFacts(), new MemoryTranscript(), new MemoryTurns(), new CommercialPolicyService(),
+                new MemoryFacts(), new MemoryTranscript(), new MemoryTurns(), TestTermsDocuments.service(),
                 new ReceptionTurnCoordinator(), null, invocations,
                 java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC), new ReceptionMetrics(), null,
                 new NonProspectPolicy());
@@ -1310,7 +1310,7 @@ class ReceptionOrchestratorTest {
                 .reconcile("HERMES_TIMEOUT_AFTER_DISPATCH", NOW.plusSeconds(2)));
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(new FakeSessions("unused"), new MemoryLinks()), conversations,
-                new MemoryFacts(), new MemoryTranscript(), turns, new CommercialPolicyService(),
+                new MemoryFacts(), new MemoryTranscript(), turns, TestTermsDocuments.service(),
                 new ReceptionTurnCoordinator(), null, java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC));
 
         Map<String, Object> projection = orchestrator.projection("poc:ana");
@@ -1332,7 +1332,7 @@ class ReceptionOrchestratorTest {
         Map<String, Object> emptyProjection = new ReceptionOrchestrator(
                 new HermesSessionService(new FakeSessions("unused"), new MemoryLinks()),
                 new MemoryConversation(), new MemoryFacts(), new MemoryTranscript(), new MemoryTurns(),
-                new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                TestTermsDocuments.service(), new ReceptionTurnCoordinator(),
                 java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC)).projection("poc:new");
         assertThat(emptyProjection).containsEntry("turn", null);
     }
@@ -1359,7 +1359,7 @@ class ReceptionOrchestratorTest {
         };
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(sessions, new MemoryLinks()), conversations, new MemoryFacts(),
-                transcript, turns, new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                transcript, turns, TestTermsDocuments.service(), new ReceptionTurnCoordinator(),
                 new ActiveTurnLeaseService(leaseGateway, Clock.fixed(NOW, ZoneOffset.UTC), Duration.ofSeconds(30)),
                 null, Clock.fixed(NOW, ZoneOffset.UTC), new ReceptionMetrics(), null, new NonProspectPolicy());
 
@@ -1389,7 +1389,7 @@ class ReceptionOrchestratorTest {
         ReceptionMetrics metrics = new ReceptionMetrics();
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(sessions, new MemoryLinks()), conversations, new MemoryFacts(),
-                transcript, turns, new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                transcript, turns, TestTermsDocuments.service(), new ReceptionTurnCoordinator(),
                 null, null, java.time.Clock.systemUTC(), metrics, null, new NonProspectPolicy(),
                 Duration.ofMillis(60));
         InboundConversationEvent event = new InboundConversationEvent(
@@ -1424,7 +1424,7 @@ class ReceptionOrchestratorTest {
         BlockingSessions sessions = new BlockingSessions();
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(sessions, new MemoryLinks()), conversations, new MemoryFacts(),
-                transcript, turns, new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                transcript, turns, TestTermsDocuments.service(), new ReceptionTurnCoordinator(),
                 null, null, java.time.Clock.systemUTC(), new ReceptionMetrics(), null,
                 new NonProspectPolicy(), Duration.ofMillis(60));
         InboundConversationEvent event = new InboundConversationEvent(
@@ -1465,7 +1465,7 @@ class ReceptionOrchestratorTest {
         };
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(sessions, new MemoryLinks()), conversations, new MemoryFacts(),
-                transcript, turns, new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                transcript, turns, TestTermsDocuments.service(), new ReceptionTurnCoordinator(),
                 java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC));
 
         ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(new InboundConversationEvent(
@@ -1499,7 +1499,7 @@ class ReceptionOrchestratorTest {
         };
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(sessions, new MemoryLinks()), conversations, new MemoryFacts(),
-                transcript, turns, new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                transcript, turns, TestTermsDocuments.service(), new ReceptionTurnCoordinator(),
                 java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC));
 
         ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(new InboundConversationEvent(
@@ -1524,7 +1524,7 @@ class ReceptionOrchestratorTest {
     })
     void acceptsAnExplicitInboundIndependentlyOfNoticeChoice(String text, String choice,
                                                             boolean choiceFirst, NoticePreferenceStatus expected) {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         MemoryConversation conversations = new MemoryConversation();
         ReceptionConversation presented = policy.presentTerms(
                 policy.selectService(ReceptionConversation.start("conversation-1", "poc:ana", NOW), "DECOR", NOW),
@@ -1545,7 +1545,7 @@ class ReceptionOrchestratorTest {
                 new HermesSessionService(new FakeSessions("Obrigada!"), new MemoryLinks()), conversations,
                 new MemoryFacts(), transcript, turns, policy, new ReceptionTurnCoordinator(),
                 Clock.fixed(NOW, ZoneOffset.UTC));
-        orchestrator.setTermsAcceptanceUseCase(new TermsAcceptanceUseCase(audits, conversations));
+        orchestrator.setTermsAcceptanceUseCase(new TermsAcceptanceUseCase(audits, conversations, policy.termsPolicy()));
 
         NoticePreferenceService notices = new NoticePreferenceService(new MemoryPreferences(), conversations);
         orchestrator.setNoticePreferenceService(notices);
@@ -1582,7 +1582,7 @@ class ReceptionOrchestratorTest {
     })
     void publishesTermsWithOneIndependentNoticeOffer(DomainToolName tool, String key, String agentOffer,
                                                     boolean alreadyOffered) {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         MemoryAudits audits = new MemoryAudits();
         MemoryInvocations invocations = new MemoryInvocations();
         DomainToolInvocation invocation = new DomainToolInvocation("invocation-1", "key-1", "any-turn", "session-1",
@@ -1600,7 +1600,7 @@ class ReceptionOrchestratorTest {
                 new HermesSessionService(new FakeSessions("Confira os termos: " + policy.termsUrl("DECOR") + " " + agentOffer),
                         new MemoryLinks()), conversations, new MemoryFacts(), transcript, new MemoryTurns(), policy,
                 new ReceptionTurnCoordinator(), null, invocations, Clock.fixed(NOW.plusSeconds(2), ZoneOffset.UTC));
-        orchestrator.setTermsAcceptanceUseCase(new TermsAcceptanceUseCase(audits, conversations));
+        orchestrator.setTermsAcceptanceUseCase(new TermsAcceptanceUseCase(audits, conversations, policy.termsPolicy()));
 
         MemoryPreferences preferences = new MemoryPreferences();
         var notices = new NoticePreferenceService(preferences, conversations);
@@ -1698,7 +1698,7 @@ class ReceptionOrchestratorTest {
 
     @Test
     void keepsTermsUnactivatedWhenInvocationIsMissingOrResourceIsNotVisible() {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         for (List<DomainToolInvocation> ledger : List.of(List.<DomainToolInvocation>of(), List.of(new DomainToolInvocation(
                 "invocation-failed", "key-failed", "any-turn", "session-1", "poc:ana",
                 DomainToolName.PREPARE_TERMS, "hash", DomainToolInvocationStatus.FAILED, "FAILED", Map.of(
@@ -1720,7 +1720,7 @@ class ReceptionOrchestratorTest {
                     new HermesSessionService(new FakeSessions(response), new MemoryLinks()), conversations,
                     new MemoryFacts(), transcript, new MemoryTurns(), policy, new ReceptionTurnCoordinator(), null,
                     invocations, Clock.fixed(NOW.plusSeconds(2), ZoneOffset.UTC));
-            orchestrator.setTermsAcceptanceUseCase(new TermsAcceptanceUseCase(audits, conversations));
+            orchestrator.setTermsAcceptanceUseCase(new TermsAcceptanceUseCase(audits, conversations, policy.termsPolicy()));
 
             orchestrator.process(new InboundConversationEvent("terms-noop-" + ledger.size(), "poc:ana",
                     ReceptionMessageType.TEXT, "termos", NOW.plusSeconds(2)));
@@ -1742,7 +1742,7 @@ class ReceptionOrchestratorTest {
                 NOW.plusSeconds(2)));
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(sessions, new MemoryLinks()), conversations, new MemoryFacts(), transcript,
-                turns, new CommercialPolicyService(), new ReceptionTurnCoordinator(), Clock.fixed(NOW, ZoneOffset.UTC));
+                turns, TestTermsDocuments.service(), new ReceptionTurnCoordinator(), Clock.fixed(NOW, ZoneOffset.UTC));
 
         ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(new InboundConversationEvent(
                 "old-event", "poc:ana", ReceptionMessageType.TEXT, "oi", NOW));
@@ -1767,7 +1767,7 @@ class ReceptionOrchestratorTest {
         CapturingSessions sessions = new CapturingSessions();
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(sessions, new MemoryLinks()), conversations, new MemoryFacts(),
-                transcript, new MemoryTurns(), new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                transcript, new MemoryTurns(), TestTermsDocuments.service(), new ReceptionTurnCoordinator(),
                 Clock.fixed(NOW, ZoneOffset.UTC));
         orchestrator.setNoticePreferenceService(new NoticePreferenceService(preferences, conversations));
 
@@ -1797,7 +1797,7 @@ class ReceptionOrchestratorTest {
         CapturingSessions sessions = new CapturingSessions();
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(sessions, new MemoryLinks()), conversations, new MemoryFacts(),
-                transcript, new MemoryTurns(), new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                transcript, new MemoryTurns(), TestTermsDocuments.service(), new ReceptionTurnCoordinator(),
                 Clock.fixed(NOW, ZoneOffset.UTC));
         orchestrator.setNoticePreferenceService(new NoticePreferenceService(preferences, conversations));
         orchestrator.setAiFundsGate(new AiFundsGate(new ExhaustedFundsState()));
@@ -1829,7 +1829,7 @@ class ReceptionOrchestratorTest {
         CapturingSessions sessions = new CapturingSessions();
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(sessions, new MemoryLinks()), conversations, new MemoryFacts(),
-                transcript, new MemoryTurns(), new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                transcript, new MemoryTurns(), TestTermsDocuments.service(), new ReceptionTurnCoordinator(),
                 Clock.fixed(NOW, ZoneOffset.UTC));
         orchestrator.setNoticePreferenceService(new NoticePreferenceService(preferences, conversations));
 
@@ -1861,7 +1861,7 @@ class ReceptionOrchestratorTest {
         properties.setBriefingBaseUrl("https://briefing.urbana.test");
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(sessions, new MemoryLinks()), conversations, new MemoryFacts(),
-                transcript, new MemoryTurns(), new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                transcript, new MemoryTurns(), TestTermsDocuments.service(), new ReceptionTurnCoordinator(),
                 Clock.fixed(NOW, ZoneOffset.UTC));
         BriefingLinkDeliveryService linkDelivery = new BriefingLinkDeliveryService(
                 conversations, charges, new EmptyJointCharges(), properties);
@@ -2580,7 +2580,7 @@ class ReceptionOrchestratorTest {
     void validatesBatchPresenceAndContactOwnershipBeforePersistingAnything() {
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(new FakeSessions("unused"), new MemoryLinks()), new MemoryConversation(),
-                new MemoryFacts(), new MemoryTranscript(), new MemoryTurns(), new CommercialPolicyService(),
+                new MemoryFacts(), new MemoryTranscript(), new MemoryTurns(), TestTermsDocuments.service(),
                 new ReceptionTurnCoordinator(), Clock.fixed(NOW, ZoneOffset.UTC));
         assertThatThrownBy(() -> orchestrator.processBatch(null)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> orchestrator.processBatch(List.of())).isInstanceOf(IllegalArgumentException.class);

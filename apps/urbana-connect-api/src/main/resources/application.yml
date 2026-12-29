@@ -81,6 +81,12 @@ handoff:
 # them requires an authorized sandbox account and environment-provided secrets;
 # never commit real credentials. Card data is entered only on the Asaas page.
 urbana:
+  # Definitive terms require explicit approval per service, resource and
+  # version. Empty by default: new acceptances and charges stay blocked until
+  # Yohanna/legal approve the four final documents. Never place local drafts or
+  # test fixtures here.
+  terms:
+    approved: []
   private-links:
     code-secret: ${PRIVATE_LINK_CODE_SECRET:}
   payments:

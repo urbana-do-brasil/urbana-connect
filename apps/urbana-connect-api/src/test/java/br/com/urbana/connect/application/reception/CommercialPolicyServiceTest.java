@@ -45,7 +45,7 @@ class CommercialPolicyServiceTest {
         for (String service : List.of("DECOR_INTERIORES", "DECOR_PINTURA", "DECOR_FACHADA", "DECOR_REFORMA")) {
             String url = policy.termsUrl(service);
             assertThat(TermsDocumentPolicy.isEditorialMinuta(url)).isTrue();
-            assertThat(TermsDocumentPolicy.isDefinitive(url)).isFalse();
+            assertThat(policy.isCurrentTerms(service, url, "2026-12-01")).isFalse();
             ReceptionConversation selected = policy.selectService(
                     ReceptionConversation.start("contact-1", NOW), service, NOW);
             assertThatThrownBy(() -> policy.presentTerms(selected, List.of(), NOW))
@@ -55,13 +55,38 @@ class CommercialPolicyServiceTest {
             assertThatThrownBy(() -> policy.acceptTerms(legacyPresented, "aceito os termos", NOW))
                     .isInstanceOf(TermsApprovalPendingException.class);
         }
-        assertThat(TermsDocumentPolicy.isDefinitive(new CommercialPolicyService().termsUrl("DECOR_PINTURA")))
-                .isTrue();
+
+        CommercialPolicyService operationalDefault = new CommercialPolicyService();
+        for (String service : List.of("DECOR_INTERIORES", "DECOR_PINTURA", "DECOR_FACHADA", "DECOR_REFORMA")) {
+            String url = operationalDefault.termsUrl(service);
+            assertThat(url).startsWith("https://fixtures.urbana.local/");
+            assertThat(operationalDefault.isCurrentTerms(service, url, "v1")).isFalse();
+            ReceptionConversation selected = operationalDefault.selectService(
+                    ReceptionConversation.start("contact-operational", NOW), service, NOW);
+            assertThatThrownBy(() -> operationalDefault.presentTerms(selected, List.of(), NOW))
+                    .isInstanceOf(TermsApprovalPendingException.class)
+                    .hasMessageContaining("not explicitly approved");
+        }
+    }
+
+    @Test
+    void explicitlyApprovedTestFixturesAllowPositivePresentationAndAcceptanceOnlyForTheTestPolicy() {
+        CommercialPolicyService policy = TestTermsDocuments.service();
+        for (String service : List.of("DECOR_INTERIORES", "DECOR_PINTURA", "DECOR_FACHADA", "DECOR_REFORMA")) {
+            ReceptionConversation selected = policy.selectService(
+                    ReceptionConversation.start("contact-approved", NOW), service, NOW);
+            ReceptionConversation presented = policy.presentTerms(selected, List.of(), NOW);
+            assertThat(presented.termsStatus()).isEqualTo(TermsStatus.PRESENTED);
+            ReceptionConversation accepted = policy.acceptTerms(presented, "aceito os termos", NOW.plusSeconds(1));
+            assertThat(accepted.termsStatus()).isEqualTo(TermsStatus.ACCEPTED);
+            assertThat(policy.isCurrentTerms(service, policy.termsUrl(service),
+                    TestTermsDocuments.FIXTURE_VERSION)).isTrue();
+        }
     }
 
     @Test
     void rejectsPreparedPaymentOutputWithoutQuantityAndProofCopyButAllowsTheRequiredGuidance() {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         ReceptionConversation prepared = new ReceptionConversation("conversation-1", "contact-1",
                 ReceptionMode.AI, CommercialStage.PAYMENT, "DECOR", TermsStatus.ACCEPTED,
                 PaymentStatus.PREPARED, null, NOW, NOW, 1);
@@ -76,7 +101,7 @@ class CommercialPolicyServiceTest {
 
     @Test
     void allowsTermsAndPaymentWithoutOptionalIcpAndKeepsHumanApprovalBeforeBriefing() {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         ReceptionConversation conversation = ReceptionConversation.start("contact-1", NOW);
 
         assertThat(policy.mandatoryIcpFields())
@@ -119,7 +144,7 @@ class CommercialPolicyServiceTest {
 
     @Test
     void reopensLegacyAcceptedConversationWithoutConsentEvidence() {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         ReceptionConversation legacy = policy.acceptTerms(policy.presentTerms(
                 policy.selectService(ReceptionConversation.start("contact-1", NOW), "DECOR", NOW),
                 List.of(), NOW), NOW);
@@ -133,7 +158,7 @@ class CommercialPolicyServiceTest {
 
     @Test
     void treatsRefusalAsAnsweredAndUsesOnlyTheLatestReusableIcpVersion() {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         CustomerFact preference = CustomerFact.confirmed(
                 "contact-1", "PRONOUN_PREFERENCE", CommercialPolicyService.PREFER_NOT_TO_ANSWER,
                 "m-preference", NOW);
@@ -158,7 +183,7 @@ class CommercialPolicyServiceTest {
 
     @Test
     void tentativeLatestVersionDoesNotFallBackToAnOlderConfirmedIcpValue() {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         CustomerFact oldOccupation = CustomerFact.confirmed(
                 "contact-1", "OCCUPATION", "ARQUITETA", "m-old", NOW.minusSeconds(30));
         CustomerFact tentativeLatestOccupation = CustomerFact.tentative(
@@ -170,7 +195,7 @@ class CommercialPolicyServiceTest {
 
     @Test
     void exposesExactlyTheFourRichCanonicalServicesWithoutLegacyDecorAlias() {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
 
         assertThat(policy.services())
                 .hasSize(4)
@@ -230,7 +255,7 @@ class CommercialPolicyServiceTest {
 
     @Test
     void appliesAreaRulesOnlyToInteriorsAndReformaAndRoutesExcessToArchitect() {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
 
         assertThat(policy.isAreaWithinCatalog("DECOR_INTERIORES", new BigDecimal("20"))).isTrue();
         assertThat(policy.isAreaWithinCatalog("DECOR_INTERIORES", new BigDecimal("20.01"))).isFalse();
@@ -247,7 +272,7 @@ class CommercialPolicyServiceTest {
 
     @Test
     void rejectsUnknownServiceAndDoesNotAllowModelToPublishBriefingBeforeApproval() {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         ReceptionConversation conversation = ReceptionConversation.start("contact-1", NOW);
         assertThatThrownBy(() -> policy.selectService(conversation, "UNKNOWN", NOW))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -267,7 +292,7 @@ class CommercialPolicyServiceTest {
 
     @Test
     void doesNotTreatNegativePaymentWordingAsConfirmation() {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         ReceptionConversation conversation = ReceptionConversation.start("contact-1", NOW);
         AgentOutput candidate = new AgentOutput(
                 "Nenhum pagamento foi realizado ou confirmado.", AgentNextAction.AWAIT_CUSTOMER);
@@ -277,7 +302,7 @@ class CommercialPolicyServiceTest {
 
     @Test
     void onlyAllowsWaitingForPaymentApprovalAfterProofWasReceived() {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         ReceptionConversation conversation = new ReceptionConversation("conversation-1", "contact-1",
                 ReceptionMode.AI, CommercialStage.PAYMENT, "DECOR", TermsStatus.ACCEPTED,
                 PaymentStatus.NOT_STARTED, null, NOW, NOW, 1);
@@ -291,7 +316,7 @@ class CommercialPolicyServiceTest {
 
     @Test
     void allowsExplainingThatBriefingComesAfterPaymentWithoutClaimingItsRelease() {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         ReceptionConversation conversation = ReceptionConversation.start("contact-1", NOW);
         AgentOutput explanation = new AgentOutput(
                 "O briefing faz parte do processo e será enviado após a confirmação do pagamento.",
@@ -302,7 +327,7 @@ class CommercialPolicyServiceTest {
 
     @Test
     void allowsRichServiceExplanationThatMentionsBriefingAndFutureDeliveryWithoutClaimingRelease() {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         ReceptionConversation conversation = ReceptionConversation.start("contact-1", NOW);
         AgentOutput explanation = new AgentOutput(
                 "A consultoria inclui briefing, análise de medidas, fotos e vídeos, reunião pelo Google Meet, "
@@ -314,7 +339,7 @@ class CommercialPolicyServiceTest {
 
     @Test
     void rejectsPrematurePaymentLinkAndBriefingReadyClaims() {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         ReceptionConversation conversation = ReceptionConversation.start("contact-1", NOW);
 
         AgentOutput paymentLink = new AgentOutput(
@@ -330,7 +355,7 @@ class CommercialPolicyServiceTest {
 
     @Test
     void doesNotTreatAnUnrelatedApprovalInTheServiceExplanationAsPaymentConfirmation() {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         ReceptionConversation conversation = ReceptionConversation.start("contact-1", NOW);
         AgentOutput explanation = new AgentOutput(
                 "O pagamento é antecipado e o prazo pode pausar enquanto houver pendência de feedback ou aprovação.",
@@ -341,7 +366,7 @@ class CommercialPolicyServiceTest {
 
     @Test
     void acceptsClearTermsIncludingBareAcceptanceOnlyWhenTheConversationAlreadyPresentedTerms() {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
 
         List.of(
                 new AcceptanceCase("Aceito claramente os termos apresentados e quero seguir com a contratação.", true),
@@ -374,7 +399,7 @@ class CommercialPolicyServiceTest {
 
     @Test
     void resolvesOnlyApprovedInteractiveServiceReplyIds() {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
 
         assertThat(policy.serviceTypeForInteractiveReply("service.decor")).isEqualTo("DECOR_INTERIORES");
         assertThat(policy.serviceTypeForInteractiveReply("service.decor_reforma")).isEqualTo("DECOR_REFORMA");
@@ -385,7 +410,7 @@ class CommercialPolicyServiceTest {
 
     @Test
     void replacesEveryAgentMessageAfterProofWithCanonicalHumanApprovalStatus() {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         List<CustomerFact> facts = List.of(
                 CustomerFact.confirmed("contact-1", "PRONOUN_PREFERENCE", "ELA_DELA", "m-1", NOW),
                 CustomerFact.confirmed("contact-1", "FIRST_TIME_HIRING", "YES", "m-2", NOW),
@@ -404,7 +429,7 @@ class CommercialPolicyServiceTest {
 
     @Test
     void allowsAStatementThatExplicitlySaysPaymentApprovalHasNotHappened() {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         ReceptionConversation conversation = new ReceptionConversation("conversation-1", "contact-1",
                 ReceptionMode.AI, CommercialStage.PAYMENT, "DECOR", TermsStatus.ACCEPTED,
                 PaymentStatus.PREPARED, null, NOW, NOW, 1);
@@ -417,7 +442,7 @@ class CommercialPolicyServiceTest {
 
     @Test
     void allowsPendingHumanApprovalWordingInThePaymentProofInstructions() {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         ReceptionConversation conversation = new ReceptionConversation("conversation-1", "contact-1",
                 ReceptionMode.AI, CommercialStage.PAYMENT, "DECOR", TermsStatus.ACCEPTED,
                 PaymentStatus.PREPARED, null, NOW, NOW, 1);
@@ -430,7 +455,7 @@ class CommercialPolicyServiceTest {
 
     @Test
     void allowsProofSubmissionForHumanApprovalInThePaymentPromptReturnedByHermes() {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         ReceptionConversation conversation = new ReceptionConversation("conversation-1", "contact-1",
                 ReceptionMode.AI, CommercialStage.PAYMENT, "DECOR", TermsStatus.ACCEPTED,
                 PaymentStatus.PREPARED, null, NOW, NOW, 1);
@@ -444,7 +469,7 @@ class CommercialPolicyServiceTest {
 
     @Test
     void rejectsHumanApprovalWaitReturnedByHermesBeforeProof() {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         ReceptionConversation conversation = new ReceptionConversation("conversation-1", "contact-1",
                 ReceptionMode.AI, CommercialStage.PAYMENT, "DECOR", TermsStatus.ACCEPTED,
                 PaymentStatus.PREPARED, null, NOW, NOW, 1);
@@ -460,7 +485,7 @@ class CommercialPolicyServiceTest {
 
     @Test
     void allowsTeamApprovalWordingReturnedByHermes() {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         ReceptionConversation conversation = new ReceptionConversation("conversation-1", "contact-1",
                 ReceptionMode.AI, CommercialStage.PAYMENT, "DECOR", TermsStatus.ACCEPTED,
                 PaymentStatus.PREPARED, null, NOW, NOW, 1);
@@ -474,7 +499,7 @@ class CommercialPolicyServiceTest {
 
     @Test
     void allowsApprovalDependsOnHumanWordingReturnedByHermes() {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         ReceptionConversation conversation = new ReceptionConversation("conversation-1", "contact-1",
                 ReceptionMode.AI, CommercialStage.PAYMENT, "DECOR", TermsStatus.ACCEPTED,
                 PaymentStatus.PREPARED, null, NOW, NOW, 1);
@@ -487,7 +512,7 @@ class CommercialPolicyServiceTest {
 
     @Test
     void keepsImageOrDocumentProofAtEvidenceReceivedUntilBackendApproval() {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         List<CustomerFact> facts = List.of(
                 CustomerFact.confirmed("contact-1", "PRONOUN_PREFERENCE", "ELA_DELA", "m-1", NOW),
                 CustomerFact.confirmed("contact-1", "FIRST_TIME_HIRING", "YES", "m-2", NOW),

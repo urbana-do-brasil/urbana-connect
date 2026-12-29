@@ -237,7 +237,7 @@ class ReceptionResponsePolicyTest {
 
     @Test
     void acceptsThePreparedPaymentPromptReturnedByHermes() {
-        CommercialPolicyService commercial = new CommercialPolicyService();
+        CommercialPolicyService commercial = TestTermsDocuments.service();
         List<CustomerFact> facts = List.of(
                 CustomerFact.confirmed("contact-1", "PRONOUN_PREFERENCE", "ELA_DELA", "pronoun", NOW),
                 CustomerFact.confirmed("contact-1", "FIRST_TIME_HIRING", "YES", "first", NOW),
@@ -260,7 +260,7 @@ class ReceptionResponsePolicyTest {
 
     @Test
     void providerConfirmationIsTheOnlyAcceptedPaymentPathWhileAProviderChargeIsPending() {
-        CommercialPolicyService commercial = new CommercialPolicyService();
+        CommercialPolicyService commercial = TestTermsDocuments.service();
         ReceptionConversation provider = commercial.selectService(conversation, "DECOR", NOW);
         provider = commercial.presentTerms(provider, List.of(), NOW);
         provider = commercial.acceptTerms(provider, NOW);

@@ -23,7 +23,7 @@ class TermsAcceptanceUseCaseTest {
         MemoryGateway gateway = new MemoryGateway();
         TermsConsentAudit presented = presented();
         gateway.savePresentationIfAbsent(presented);
-        TermsAcceptanceUseCase useCase = new TermsAcceptanceUseCase(gateway);
+        TermsAcceptanceUseCase useCase = new TermsAcceptanceUseCase(gateway, TestTermsDocuments.policy());
 
         TermsConsentAudit accepted = useCase.recordAcceptance("presentation-1", "event-accept-1", "message-accept-1",
                 "Aceito", 4, NOW.plusSeconds(1));
@@ -37,7 +37,7 @@ class TermsAcceptanceUseCaseTest {
 
     @Test
     void failsClosedWithoutPresentationEvidence() {
-        TermsAcceptanceUseCase useCase = new TermsAcceptanceUseCase(new MemoryGateway());
+        TermsAcceptanceUseCase useCase = new TermsAcceptanceUseCase(new MemoryGateway(), TestTermsDocuments.policy());
         assertThatThrownBy(() -> useCase.recordAcceptance("missing", "event", "message", "Aceito", 1, NOW))
                 .isInstanceOf(IllegalStateException.class);
     }
@@ -46,7 +46,7 @@ class TermsAcceptanceUseCaseTest {
     void rejectsAnAcceptanceTimestampBeforeTheDurablePresentation() {
         MemoryGateway gateway = new MemoryGateway();
         gateway.savePresentationIfAbsent(presented());
-        TermsAcceptanceUseCase useCase = new TermsAcceptanceUseCase(gateway);
+        TermsAcceptanceUseCase useCase = new TermsAcceptanceUseCase(gateway, TestTermsDocuments.policy());
         Instant beforePresentation = NOW.minusSeconds(1);
 
         assertThatThrownBy(() -> useCase.recordAcceptance("presentation-1", "event", "message", "Aceito",
@@ -67,9 +67,9 @@ class TermsAcceptanceUseCaseTest {
                 .activateTermsConsent("presentation-1", NOW.plusSeconds(4));
         conversations.value = current;
 
-        TermsAcceptanceUseCase useCase = new TermsAcceptanceUseCase(gateway, conversations);
+        TermsAcceptanceUseCase useCase = new TermsAcceptanceUseCase(gateway, conversations, TestTermsDocuments.policy());
         ReceptionConversation accepted = useCase.recordAcceptance(current, "event-accept-1", "message-accept-1",
-                "Aceito", NOW.plusSeconds(5), new CommercialPolicyService());
+                "Aceito", NOW.plusSeconds(5), TestTermsDocuments.service());
 
         assertThat(useCase.persistsConversation()).isTrue();
         assertThat(accepted.termsStatus()).isEqualTo(TermsStatus.ACCEPTED);
@@ -80,7 +80,7 @@ class TermsAcceptanceUseCaseTest {
 
     @Test
     void rejectsBlankAcceptanceBoundaryArgumentsAndInvalidVersions() {
-        TermsAcceptanceUseCase useCase = new TermsAcceptanceUseCase(new MemoryGateway());
+        TermsAcceptanceUseCase useCase = new TermsAcceptanceUseCase(new MemoryGateway(), TestTermsDocuments.policy());
 
         assertThatThrownBy(() -> useCase.recordAcceptance(null, "event", "message", "Aceito", 0, NOW))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("presentationId");
@@ -98,7 +98,7 @@ class TermsAcceptanceUseCaseTest {
 
     @Test
     void rejectsNonPresentedAuditsAsPresentationEvidence() {
-        TermsAcceptanceUseCase useCase = new TermsAcceptanceUseCase(new MemoryGateway());
+        TermsAcceptanceUseCase useCase = new TermsAcceptanceUseCase(new MemoryGateway(), TestTermsDocuments.policy());
         TermsConsentAudit accepted = presented().accept("message-accept", "event-accept", "Aceito",
                 NOW.plusSeconds(1), 4);
 
@@ -109,8 +109,8 @@ class TermsAcceptanceUseCaseTest {
 
     @Test
     void rejectsAcceptanceWhenConversationHasNoActivePresentationOrEvidence() {
-        TermsAcceptanceUseCase useCase = new TermsAcceptanceUseCase(new MemoryGateway());
-        CommercialPolicyService policy = new CommercialPolicyService();
+        TermsAcceptanceUseCase useCase = new TermsAcceptanceUseCase(new MemoryGateway(), TestTermsDocuments.policy());
+        CommercialPolicyService policy = TestTermsDocuments.service();
         ReceptionConversation selected = ReceptionConversation.start("conversation-1", "contact-1", NOW)
                 .selectService("DECOR_INTERIORES", NOW);
 
@@ -132,8 +132,8 @@ class TermsAcceptanceUseCaseTest {
     void rejectsEvidenceFromAnotherConversationUnitOrService() {
         MemoryGateway gateway = new MemoryGateway();
         gateway.savePresentationIfAbsent(presented());
-        TermsAcceptanceUseCase useCase = new TermsAcceptanceUseCase(gateway);
-        CommercialPolicyService policy = new CommercialPolicyService();
+        TermsAcceptanceUseCase useCase = new TermsAcceptanceUseCase(gateway, TestTermsDocuments.policy());
+        CommercialPolicyService policy = TestTermsDocuments.service();
         ReceptionConversation base = ReceptionConversation.start("conversation-1", "contact-1", NOW)
                 .bindContractingUnit("unit-1", "sala", "message-environment", NOW)
                 .selectService("DECOR_INTERIORES", NOW)
@@ -175,7 +175,7 @@ class TermsAcceptanceUseCaseTest {
     void requiresAcceptedEvidenceAndAllowsMatchingAcceptedAudit() {
         MemoryGateway gateway = new MemoryGateway();
         gateway.savePresentationIfAbsent(presented());
-        TermsAcceptanceUseCase useCase = new TermsAcceptanceUseCase(gateway);
+        TermsAcceptanceUseCase useCase = new TermsAcceptanceUseCase(gateway, TestTermsDocuments.policy());
         ReceptionConversation conversation = ReceptionConversation.start("conversation-1", "contact-1", NOW)
                 .bindContractingUnit("unit-1", "sala", "message-environment", NOW)
                 .selectService("DECOR_INTERIORES", NOW)
@@ -207,7 +207,7 @@ class TermsAcceptanceUseCaseTest {
                 resource, "2026-12-01", "invoke-1", "outbound-1", NOW, null, null, null, null,
                 NOW, TermsConsentStatus.PRESENTED, 3, null);
         MemoryGateway gateway = new MemoryGateway();
-        TermsAcceptanceUseCase useCase = new TermsAcceptanceUseCase(gateway);
+        TermsAcceptanceUseCase useCase = new TermsAcceptanceUseCase(gateway, TestTermsDocuments.policy());
 
         assertThatThrownBy(() -> useCase.recordPresentation(minuta))
                 .isInstanceOf(TermsApprovalPendingException.class)
@@ -227,7 +227,7 @@ class TermsAcceptanceUseCaseTest {
                 .presentTerms(NOW)
                 .activateTermsConsent("presentation-minuta", NOW);
         assertThatThrownBy(() -> useCase.recordAcceptance(conversation, "event", "message",
-                "Aceito", NOW.plusSeconds(1), new CommercialPolicyService()))
+                "Aceito", NOW.plusSeconds(1), TestTermsDocuments.service()))
                 .isInstanceOf(TermsApprovalPendingException.class);
 
         gateway.acceptIfPresented("presentation-minuta", "event", "message", "Aceito", 4,
@@ -247,8 +247,37 @@ class TermsAcceptanceUseCaseTest {
     }
 
     @Test
+    void rejectsExternalResourceWithoutExplicitApprovalAndExactVersion() {
+        String resource = TestTermsDocuments.fixtureResource("DECOR_INTERIORES");
+        MemoryGateway gateway = new MemoryGateway();
+        TermsAcceptanceUseCase failClosed = new TermsAcceptanceUseCase(gateway);
+        TermsConsentAudit external = new TermsConsentAudit("presentation-external", "conversation-1",
+                "contact-1", "turn-1", "unit-1", "sala", "message-environment", "DECOR_INTERIORES",
+                resource, "v1", "invoke-1", "outbound-1", NOW, null, null, null, null,
+                NOW, TermsConsentStatus.PRESENTED, 3, null);
+
+        assertThatThrownBy(() -> failClosed.recordPresentation(external))
+                .isInstanceOf(TermsApprovalPendingException.class)
+                .hasMessageContaining("not explicitly approved");
+        gateway.savePresentationIfAbsent(external);
+        assertThatThrownBy(() -> failClosed.recordAcceptance("presentation-external", "event",
+                "message", "Aceito", 4, NOW.plusSeconds(1)))
+                .isInstanceOf(TermsApprovalPendingException.class);
+
+        TermsAcceptanceUseCase approved = new TermsAcceptanceUseCase(gateway, TestTermsDocuments.policy());
+        TermsConsentAudit wrongVersion = new TermsConsentAudit("presentation-wrong-version", "conversation-1",
+                "contact-1", "turn-1", "unit-1", "sala", "message-environment", "DECOR_INTERIORES",
+                resource, "v2", "invoke-2", "outbound-2", NOW, null, null, null, null,
+                NOW, TermsConsentStatus.PRESENTED, 3, null);
+        assertThatThrownBy(() -> approved.recordPresentation(wrongVersion))
+                .isInstanceOf(TermsApprovalPendingException.class)
+                .hasMessageContaining("version");
+        assertThat(approved.recordPresentation(external).status()).isEqualTo(TermsConsentStatus.PRESENTED);
+    }
+
+    @Test
     void rejectsAcceptedEvidenceWhenTheConversationHasNoActivePresentationId() {
-        TermsAcceptanceUseCase useCase = new TermsAcceptanceUseCase(new MemoryGateway());
+        TermsAcceptanceUseCase useCase = new TermsAcceptanceUseCase(new MemoryGateway(), TestTermsDocuments.policy());
         ReceptionConversation conversation = ReceptionConversation.start("conversation-1", "contact-1", NOW);
 
         assertThatThrownBy(() -> useCase.requireAcceptedEvidence(conversation))
@@ -258,7 +287,7 @@ class TermsAcceptanceUseCaseTest {
 
     private static TermsConsentAudit presented() {
         return new TermsConsentAudit("presentation-1", "conversation-1", "contact-1", "turn-1", "unit-1",
-                "sala", "message-environment", "DECOR_INTERIORES", "terms-v1", "v1", "invoke-1",
+                "sala", "message-environment", "DECOR_INTERIORES", TestTermsDocuments.fixtureResource("DECOR_INTERIORES"), "v1", "invoke-1",
                 "outbound-1", NOW, null, null, null, null, NOW, TermsConsentStatus.PRESENTED, 3, null);
     }
 

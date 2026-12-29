@@ -50,7 +50,7 @@ class ReturningCustomerOrchestratorTest {
         when(links.findActiveByContactId("poc:ana")).thenReturn(Optional.empty());
         when(links.createIfAbsent(any(AgentSessionLink.class))).thenAnswer(invocation -> invocation.getArgument(0));
         CapturingSessions sessions = new CapturingSessions();
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
 
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(

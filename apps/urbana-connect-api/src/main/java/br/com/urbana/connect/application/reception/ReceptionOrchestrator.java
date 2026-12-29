@@ -1926,12 +1926,18 @@ public final class ReceptionOrchestrator {
         if (!TermsPresentationResources.disclosed(payload, conversation.selectedService(), outbound.text())) {
             return conversation;
         }
+        String version;
+        try {
+            version = termsAcceptance.requireApprovedVersion(conversation.selectedService(), resource);
+        } catch (TermsApprovalPendingException pending) {
+            return conversation;
+        }
         String presentationId = "terms:" + conversation.id() + ":" + conversation.contractingUnitId()
                 + ":" + invocation.get().id();
         TermsConsentAudit audit = new TermsConsentAudit(presentationId, conversation.id(), conversation.contactId(),
                 turn.id(), conversation.contractingUnitId(), conversation.environmentLabel(),
                 conversation.environmentSourceMessageId(), conversation.selectedService(), resource,
-                TermsPresentationResources.version(resource),
+                version,
                 invocation.get().id(), outbound.id(), outbound.createdAt(), null, null, null, null, outbound.createdAt(),
                 TermsConsentStatus.PRESENTED, conversation.version(), null);
         termsAcceptance.recordPresentation(audit);

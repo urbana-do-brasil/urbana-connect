@@ -111,6 +111,9 @@ class PocReceptionConfigurationTest {
         assertThat(context).hasSingleBean(PocReceptionWorker.class);
         assertThat(context).hasSingleBean(DomainToolService.class);
         assertThat(context).hasSingleBean(TermsAcceptanceUseCase.class);
+        assertThat(context).hasSingleBean(TermsDocumentPolicy.class);
+        assertThat(context.getBean(TermsDocumentPolicy.class).isDefinitive("DECOR_INTERIORES",
+                "https://fixtures.urbana.local/terms/decor-interiores", "v1")).isFalse();
         assertThat(context).hasSingleBean(
                 br.com.urbana.connect.domain.reception.port.out.TermsConsentAuditGateway.class);
         assertThat(context.getBean(DomainToolService.class)).isInstanceOf(StatefulDomainToolService.class);

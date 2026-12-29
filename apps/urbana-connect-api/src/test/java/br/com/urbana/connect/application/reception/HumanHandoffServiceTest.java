@@ -58,7 +58,7 @@ class HumanHandoffServiceTest {
         when(transcript.findByEventId(StatefulDomainToolService.handoffAckEventId(human)))
                 .thenReturn(Optional.of(mock(ReceptionMessage.class)));
         ReceptionOrchestrator service = new ReceptionOrchestrator(hermes, conversations,
-                mock(CustomerFactGateway.class), transcript, turns, new CommercialPolicyService(),
+                mock(CustomerFactGateway.class), transcript, turns, TestTermsDocuments.service(),
                 new ReceptionTurnCoordinator(), Clock.fixed(NOW, ZoneOffset.UTC));
         service.ensureHandoffConfirmation(human);
         assertThat(service.process(new InboundConversationEvent("early", "poc:ana", ReceptionMessageType.TEXT,
@@ -124,7 +124,7 @@ class HumanHandoffServiceTest {
         when(turns.save(any(ReceptionTurn.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(hermes, conversations, facts, transcript,
-                turns, new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                turns, TestTermsDocuments.service(), new ReceptionTurnCoordinator(),
                 Clock.fixed(NOW, ZoneOffset.UTC));
 
         ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(new InboundConversationEvent(
@@ -171,7 +171,7 @@ class HumanHandoffServiceTest {
         when(hermes.resolve("poc:ana")).thenReturn(new HermesSessionService.SessionResolution(
                 "session-1", false, false, AgentSessionLink.active("poc:ana", "session-1", NOW)));
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(hermes, conversations, facts, transcript,
-                turns, new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                turns, TestTermsDocuments.service(), new ReceptionTurnCoordinator(),
                 Clock.fixed(NOW, ZoneOffset.UTC));
         orchestrator.setHumanHandoffNotificationGateway(notifications);
 
@@ -194,7 +194,7 @@ class HumanHandoffServiceTest {
         ReceptionConversation ai = ReceptionConversation.start("conversation-1", "poc:ana", NOW);
         when(conversations.findByContactId("poc:ana")).thenReturn(Optional.of(ai));
         when(conversations.save(any(ReceptionConversation.class))).thenAnswer(invocation -> invocation.getArgument(0));
-        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(), conversations,
+        StatefulDomainToolService tools = new StatefulDomainToolService(TestTermsDocuments.service(), conversations,
                 facts, transcript);
         ActiveTurnLease lease = new ActiveTurnLease("session-1", "turn-1", "poc:ana", "event-1",
                 ActiveTurnLeaseStatus.RUNNING, NOW, NOW.plusSeconds(60), null, 0);
@@ -220,7 +220,7 @@ class HumanHandoffServiceTest {
         when(conversations.findByContactId("poc:ana")).thenReturn(Optional.of(ai));
         when(conversations.save(any(ReceptionConversation.class))).thenAnswer(call -> call.getArgument(0));
         InMemoryHandoffConfirmationGateway confirmations = new InMemoryHandoffConfirmationGateway();
-        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+        StatefulDomainToolService tools = new StatefulDomainToolService(TestTermsDocuments.service(),
                 conversations, facts, transcript);
         tools.setHandoffConfirmationGateway(confirmations);
         ActiveTurnLease lease = new ActiveTurnLease("session-1", "turn-1", "poc:ana", "event-1",
@@ -280,7 +280,7 @@ class HumanHandoffServiceTest {
                 "hash", DomainToolInvocationStatus.SUCCEEDED, "OK", NOW, NOW)));
 
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(hermes, conversations, facts, transcript,
-                turns, new CommercialPolicyService(), new ReceptionTurnCoordinator(), null, invocations,
+                turns, TestTermsDocuments.service(), new ReceptionTurnCoordinator(), null, invocations,
                 Clock.fixed(NOW, ZoneOffset.UTC));
         ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(new InboundConversationEvent(
                 "event-trigger", "poc:ana", ReceptionMessageType.TEXT, "quero uma pessoa", NOW));

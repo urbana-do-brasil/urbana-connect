@@ -8,6 +8,7 @@ import br.com.urbana.connect.application.payment.FiscalFormService;
 import br.com.urbana.connect.application.payment.FiscalDataService;
 import br.com.urbana.connect.application.payment.PixCheckoutService;
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
+import br.com.urbana.connect.application.reception.TestTermsDocuments;
 import br.com.urbana.connect.application.reception.TermsAcceptanceUseCase;
 import br.com.urbana.connect.domain.minorsconsent.model.MinorConsentRequest;
 import br.com.urbana.connect.domain.payment.model.FiscalAddress;
@@ -166,7 +167,7 @@ class StatefulDomainToolServiceFiscalTest {
             when(facts.findCurrentByContactId(eq(CONTACT_ID), any())).thenReturn(List.of());
             when(pixCheckout.enabled()).thenReturn(true);
             when(termsAcceptance.requireAcceptedEvidence(any())).thenReturn(mock(TermsConsentAudit.class));
-            tools = new StatefulDomainToolService(new CommercialPolicyService(), conversations, facts,
+            tools = new StatefulDomainToolService(TestTermsDocuments.service(), conversations, facts,
                     transcript);
             tools.setPixCheckoutService(pixCheckout);
             tools.setFiscalDataService(fiscalData);

@@ -107,7 +107,7 @@ class HandoffConfirmationTest {
                 "session-1", false, false, AgentSessionLink.active("poc:ana", "session-1", NOW)));
         InMemoryHandoffConfirmationGateway confirmations = new InMemoryHandoffConfirmationGateway();
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(hermes, conversations, facts, transcript,
-                turns, new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                turns, TestTermsDocuments.service(), new ReceptionTurnCoordinator(),
                 Clock.fixed(NOW, ZoneOffset.UTC));
         orchestrator.setHandoffConfirmationGateway(confirmations);
 
@@ -207,7 +207,7 @@ class HandoffConfirmationTest {
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 mock(HermesSessionService.class), conversations, mock(CustomerFactGateway.class),
                 mock(ReceptionTranscriptGateway.class), mock(ReceptionTurnGateway.class),
-                new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                TestTermsDocuments.service(), new ReceptionTurnCoordinator(),
                 Clock.fixed(NOW, ZoneOffset.UTC));
         orchestrator.setHandoffConfirmationGateway(confirmations);
         return orchestrator;

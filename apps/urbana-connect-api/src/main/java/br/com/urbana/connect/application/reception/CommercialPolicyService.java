@@ -47,24 +47,40 @@ public final class CommercialPolicyService {
     private static final List<String> ALLOWED_PAYMENT_METHODS = List.of("PIX", "CARD");
 
     private final Map<String, ServiceFixture> catalog;
+    private final TermsDocumentPolicy termsPolicy;
 
     public CommercialPolicyService() {
-        this("");
+        this(TermsDocumentPolicy.empty());
+    }
+
+    public CommercialPolicyService(TermsDocumentPolicy termsPolicy) {
+        this(ServiceCatalogItem.canonicalCatalog().stream()
+                .map(item -> ServiceFixture.from(item, ""))
+                .toList(), termsPolicy);
     }
 
     public CommercialPolicyService(String localTermsBaseUrl) {
+        this(localTermsBaseUrl, TermsDocumentPolicy.empty());
+    }
+
+    public CommercialPolicyService(String localTermsBaseUrl, TermsDocumentPolicy termsPolicy) {
         this(ServiceCatalogItem.canonicalCatalog().stream()
                 .map(item -> ServiceFixture.from(item, localTermsBaseUrl))
-                .toList());
+                .toList(), termsPolicy);
     }
 
     public CommercialPolicyService(Collection<ServiceFixture> catalog) {
+        this(catalog, TermsDocumentPolicy.empty());
+    }
+
+    public CommercialPolicyService(Collection<ServiceFixture> catalog, TermsDocumentPolicy termsPolicy) {
         if (catalog == null || catalog.isEmpty()) {
             throw new IllegalArgumentException("catalog must not be empty");
         }
         Map<String, ServiceFixture> values = new LinkedHashMap<>();
         catalog.forEach(item -> values.put(normalizeService(item.serviceType()), item));
         this.catalog = Collections.unmodifiableMap(new LinkedHashMap<>(values));
+        this.termsPolicy = Objects.requireNonNull(termsPolicy, "termsPolicy");
     }
 
     public List<String> mandatoryIcpFields() {
@@ -123,7 +139,7 @@ public final class CommercialPolicyService {
             throw new IllegalStateException("service must be selected before terms");
         }
         service(conversation.selectedService());
-        TermsDocumentPolicy.requireDefinitive(termsUrl(conversation.selectedService()));
+        termsPolicy.requireApprovedVersion(conversation.selectedService(), termsUrl(conversation.selectedService()));
         if (conversation.termsStatus() == br.com.urbana.connect.domain.reception.model.TermsStatus.ACCEPTED
                 && conversation.activeTermsConsentId() == null) {
             return conversation.reopenTermsForAudit(Objects.requireNonNull(now, "now"));
@@ -138,7 +154,7 @@ public final class CommercialPolicyService {
     public ReceptionConversation acceptTerms(ReceptionConversation conversation, Instant now) {
         requireConversation(conversation);
         if (conversation.selectedService() != null) {
-            TermsDocumentPolicy.requireDefinitive(termsUrl(conversation.selectedService()));
+            termsPolicy.requireApprovedVersion(conversation.selectedService(), termsUrl(conversation.selectedService()));
         }
         if (conversation.termsStatus() == br.com.urbana.connect.domain.reception.model.TermsStatus.ACCEPTED) {
             return conversation;
@@ -505,6 +521,19 @@ public final class CommercialPolicyService {
 
     public String termsUrl(String serviceType) {
         return service(serviceType).termsUrl();
+    }
+
+    public TermsDocumentPolicy termsPolicy() {
+        return termsPolicy;
+    }
+
+    public boolean isCurrentTerms(String serviceType, String resource, String version) {
+        try {
+            return termsUrl(serviceType).equals(resource)
+                    && termsPolicy.isDefinitive(serviceType, resource, version);
+        } catch (IllegalArgumentException unavailable) {
+            return false;
+        }
     }
 
     public String paymentUrl(String serviceType) {
