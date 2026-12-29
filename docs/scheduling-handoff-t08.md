@@ -74,11 +74,13 @@ status da agenda no chat usa essa mesma leitura durável, filtrada pelo contato,
 pela conversa, pelo pedido atual e pela unidade citada. O link só é recuperado
 para unidade com envio aceito pelo canal; unidade pendente ou bloqueada recebe
 o estado real e recuperação segura, sem confirmar entrega e sem expor o link de
-outra unidade ou de compra anterior. A mesma seleção pela revisão mais recente
-do handoff alimenta a resposta ao canal e a exibição no simulador. Perguntas
-gerais de prazo ou horário de atendimento continuam com o Hermes, e o modo
-humano permanece em silêncio ([detalhes em
-`notices-whatsapp-t09.md`](notices-whatsapp-t09.md)).
+outra unidade ou de compra anterior. Nomes compostos de ambiente exigem o nome
+completo; menção parcial ou ambígua não devolve link. Sem pedido no gateway, a
+unidade atual da conversa limita a leitura e o fallback legado só vale sem esse
+identificador. A mesma seleção pela revisão mais recente do handoff alimenta a
+resposta ao canal e a exibição no simulador. Perguntas gerais de prazo ou
+horário de atendimento continuam com o Hermes, e o modo humano permanece em
+silêncio ([detalhes em `notices-whatsapp-t09.md`](notices-whatsapp-t09.md)).
 
 ## Configuração
 

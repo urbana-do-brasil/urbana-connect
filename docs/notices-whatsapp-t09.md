@@ -169,8 +169,12 @@ PENDING -> CLAIMED -> SENDING -> SENT
   são interceptadas pela resposta determinística de agenda (#106 e #118).
 - A consulta de agenda usa o pedido atual da conversa e, quando o cliente cita
   uma unidade ou ambiente, responde somente por ela; uma unidade pendente ou
-  sem handoff não expõe o link de outra unidade nem de compra anterior. Consulta
-  genérica recebe o estado seguro das unidades do pedido atual. Canal e
+  sem handoff não expõe o link de outra unidade nem de compra anterior. Ambiente
+  composto exige o nome completo: menção parcial ou ambígua, como “da sala” com
+  “Sala de estar” e “Sala de jantar”, não retorna link. Sem pedido no gateway,
+  a consulta considera a unidade atual da conversa para não varrer o histórico;
+  o fallback legado pela conversa permanece apenas sem identificador de unidade.
+  Consulta genérica recebe o estado seguro das unidades do pedido atual. Canal e
   simulador usam a mesma seleção pela revisão mais recente do handoff. Em modo
   humano, a consulta de agenda permanece em silêncio e a consulta “status do
   atendimento” continua com a resposta única da #118.

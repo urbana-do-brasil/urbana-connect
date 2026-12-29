@@ -58,6 +58,55 @@ class SchedulingQueryResponderTest {
     }
 
     @Test
+    void multiWordEnvironmentRequiresFullQualifierAndAmbiguityNeverReturnsALink() {
+        String estar = "https://calendar.app.google/fixture-sala-estar";
+        String jantar = "https://calendar.app.google/fixture-sala-jantar";
+        var estarReady = view("unit-estar", "Sala de estar", "HANDOFF_READY", estar, NOW, null,
+                1, NOW.minusSeconds(120));
+        var jantarPending = view("unit-jantar", "Sala de jantar", "QUEUED", jantar, null,
+                "RECIPIENT_UNAVAILABLE", 1, NOW.minusSeconds(60));
+
+        var jantarResponse = SchedulingQueryResponder.respond(
+                List.of(estarReady, jantarPending), "Me envie o link da agenda da sala de jantar");
+        assertThat(jantarResponse.channelMessage())
+                .contains("Decor Interiores (Sala de jantar)", "ainda não foi enviado", "número")
+                .doesNotContain("Sala de estar", estar, jantar, "já foi encaminhado");
+        assertThat(jantarResponse.storedMessage())
+                .doesNotContain("Sala de estar", estar, jantar, "https://");
+        assertThat(SchedulingQueryResponder.confirmedLinks(
+                List.of(estarReady, jantarPending),
+                "Me envie o link da agenda da sala de jantar")).isEmpty();
+
+        var estarResponse = SchedulingQueryResponder.respond(
+                List.of(estarReady, jantarPending), "Me envie o link da agenda da sala de estar");
+        assertThat(estarResponse.channelMessage())
+                .contains("Decor Interiores (Sala de estar)", estar, "já foi encaminhado")
+                .doesNotContain("Sala de jantar", jantar);
+        assertThat(SchedulingQueryResponder.confirmedLinks(
+                List.of(estarReady, jantarPending),
+                "Me envie o link da agenda da sala de estar"))
+                .containsExactly(new SchedulingQueryResponder.ConfirmedLink(
+                        "Decor Interiores (Sala de estar)", estar));
+
+        var missingJantar = SchedulingQueryResponder.respond(
+                List.of(estarReady), "Me envie o link da agenda da sala de jantar");
+        assertThat(missingJantar.channelMessage())
+                .contains("Ainda não há link da agenda confirmado")
+                .doesNotContain("Sala de estar", estar, jantar, "já foi encaminhado");
+        assertThat(SchedulingQueryResponder.confirmedLinks(
+                List.of(estarReady), "Me envie o link da agenda da sala de jantar")).isEmpty();
+
+        var ambiguousSala = SchedulingQueryResponder.respond(
+                List.of(estarReady, jantarPending), "Me envie o link da agenda da sala");
+        assertThat(ambiguousSala.channelMessage())
+                .contains("Ainda não há link da agenda confirmado")
+                .doesNotContain("Sala de estar", "Sala de jantar", estar, jantar, "já foi encaminhado");
+        assertThat(SchedulingQueryResponder.confirmedLinks(
+                List.of(estarReady, jantarPending),
+                "Me envie o link da agenda da sala")).isEmpty();
+    }
+
+    @Test
     void namedUnitWithoutAHandoffNeverFallsBackToAnotherUnitsLink() {
         List<SchedulingHandoffService.SchedulingHandoffView> handoffs = List.of(
                 view("unit-sala", "Sala", "HANDOFF_READY", BOOKING, NOW, null));

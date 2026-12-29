@@ -1195,21 +1195,30 @@ public final class ReceptionOrchestrator {
         }
         List<SchedulingHandoffService.SchedulingHandoffView> views =
                 schedulingHandoffs.handoffsFor(contactId, conversation.id());
-        if (views == null || views.isEmpty() || contractingOrders == null) {
+        if (views == null || views.isEmpty()) {
             return views == null ? List.of() : views;
         }
-        Optional<br.com.urbana.connect.domain.reception.model.ContractingOrder> currentOrder =
-                contractingOrders.findByConversationId(conversation.id());
-        if (currentOrder == null || currentOrder.isEmpty()) {
-            return views;
+        if (contractingOrders != null) {
+            Optional<br.com.urbana.connect.domain.reception.model.ContractingOrder> currentOrder =
+                    contractingOrders.findByConversationId(conversation.id());
+            if (currentOrder != null && currentOrder.isPresent()) {
+                var currentUnits = currentOrder.orElseThrow().items().stream()
+                        .map(item -> item.contractingUnitId())
+                        .collect(java.util.stream.Collectors.toSet());
+                return views.stream()
+                        .filter(Objects::nonNull)
+                        .filter(view -> currentUnits.contains(view.contractingUnitId()))
+                        .toList();
+            }
         }
-        var currentUnits = currentOrder.orElseThrow().items().stream()
-                .map(item -> item.contractingUnitId())
-                .collect(java.util.stream.Collectors.toSet());
-        return views.stream()
-                .filter(Objects::nonNull)
-                .filter(view -> currentUnits.contains(view.contractingUnitId()))
-                .toList();
+        String currentUnitId = conversation.contractingUnitId();
+        if (currentUnitId != null && !currentUnitId.isBlank()) {
+            return views.stream()
+                    .filter(Objects::nonNull)
+                    .filter(view -> currentUnitId.equals(view.contractingUnitId()))
+                    .toList();
+        }
+        return views;
     }
 
     private TurnReceipt runTurn(List<InboundConversationEvent> events, ReceptionConversation initial,

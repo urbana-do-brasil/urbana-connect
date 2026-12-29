@@ -106,13 +106,16 @@ public final class SchedulingQueryResponder {
                 .filter(view -> matchesEnvironment(view, query))
                 .toList();
         if (!byEnvironment.isEmpty()) {
-            return byEnvironment;
+            return byEnvironment.size() == 1 ? byEnvironment : List.of();
+        }
+        if (referencesPartialEnvironment(latest, query)) {
+            return List.of();
         }
         List<SchedulingHandoffService.SchedulingHandoffView> byService = latest.stream()
                 .filter(view -> matchesService(view, query))
                 .toList();
         if (!byService.isEmpty()) {
-            return byService;
+            return byService.size() == 1 ? byService : List.of();
         }
         return mentionsSpecificUnit(query) ? List.of() : latest;
     }
@@ -142,8 +145,27 @@ public final class SchedulingQueryResponder {
         if (containsPhrase(query, environment)) {
             return true;
         }
-        for (String token : environment.split(" ")) {
-            if (isDistinctiveToken(token) && containsToken(query, token)) {
+        List<String> tokens = distinctiveTokens(environment);
+        return !tokens.isEmpty() && tokens.stream().allMatch(token -> containsToken(query, token));
+    }
+
+    /**
+     * A query that names only part of a multi-word environment ("da sala" or
+     * "sala de jantar" when only "sala de estar" exists) is ambiguous or names
+     * another unit; it must not fall through to a sibling unit by a shared
+     * word.
+     */
+    private static boolean referencesPartialEnvironment(
+            List<SchedulingHandoffService.SchedulingHandoffView> handoffs, String query) {
+        for (SchedulingHandoffService.SchedulingHandoffView view : handoffs) {
+            List<String> tokens = distinctiveTokens(
+                    SchedulingQueryDetector.normalize(view.environmentName()));
+            if (tokens.size() <= 1) {
+                continue;
+            }
+            boolean mentionsPart = tokens.stream().anyMatch(token -> containsToken(query, token));
+            boolean mentionsAll = tokens.stream().allMatch(token -> containsToken(query, token));
+            if (mentionsPart && !mentionsAll) {
                 return true;
             }
         }
@@ -165,17 +187,20 @@ public final class SchedulingQueryResponder {
             if (!withoutDecor.isEmpty() && containsPhrase(query, withoutDecor)) {
                 return true;
             }
-            for (String token : service.split(" ")) {
-                if (!"decor".equals(token) && isDistinctiveToken(token) && containsToken(query, token)) {
-                    return true;
-                }
+            List<String> tokens = distinctiveTokens(service).stream()
+                    .filter(token -> !"decor".equals(token))
+                    .toList();
+            if (!tokens.isEmpty() && tokens.stream().allMatch(token -> containsToken(query, token))) {
+                return true;
             }
         }
         return false;
     }
 
-    private static boolean isDistinctiveToken(String token) {
-        return token.length() >= 3 && !STOP_WORDS.contains(token);
+    private static List<String> distinctiveTokens(String normalized) {
+        return java.util.Arrays.stream(normalized.split(" "))
+                .filter(token -> token.length() >= 3 && !STOP_WORDS.contains(token))
+                .toList();
     }
 
     private static boolean containsPhrase(String query, String phrase) {
