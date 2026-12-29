@@ -1631,7 +1631,7 @@ class ReceptionOrchestratorTest {
 
     @Test
     void presentsOneNoticeOfferForJointOrderAndAppliesChoiceToBothUnits() {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         String termsUrl = policy.termsUrl("DECOR_PINTURA");
         MemoryAudits audits = new MemoryAudits();
         MemoryInvocations invocations = new MemoryInvocations();
@@ -1657,7 +1657,8 @@ class ReceptionOrchestratorTest {
                         new MemoryLinks()), conversations, new MemoryFacts(), transcript,
                 new MemoryTurns(), policy, new ReceptionTurnCoordinator(), null, invocations,
                 Clock.fixed(NOW.plusSeconds(5), ZoneOffset.UTC));
-        orchestrator.setTermsAcceptanceUseCase(new TermsAcceptanceUseCase(audits, conversations));
+        orchestrator.setTermsAcceptanceUseCase(new TermsAcceptanceUseCase(
+                audits, conversations, policy.termsPolicy()));
         MemoryPreferences preferences = new MemoryPreferences();
         NoticePreferenceService notices = new NoticePreferenceService(preferences, conversations, orders);
         orchestrator.setNoticePreferenceService(notices);

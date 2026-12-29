@@ -25,6 +25,7 @@ import br.com.urbana.connect.domain.payment.model.AsaasPixCharge;
 import br.com.urbana.connect.domain.payment.model.FiscalPersonType;
 import br.com.urbana.connect.domain.payment.model.FiscalReviewRequiredException;
 import br.com.urbana.connect.domain.payment.model.JointCharge;
+import br.com.urbana.connect.domain.payment.model.PaymentCharge;
 import br.com.urbana.connect.domain.payment.model.PaymentChargeStatus;
 import br.com.urbana.connect.domain.payment.model.PixChargeRequest;
 import br.com.urbana.connect.domain.payment.port.out.AsaasPaymentGateway;
@@ -151,7 +152,6 @@ class RecurringPurchaseRegressionIntegrationTest {
         }
         clock.set(NOW);
         fakeAsaas.reset();
-        policy = new CommercialPolicyService();
         properties = new PaymentProperties();
         properties.getAsaas().setEnabled(true);
         properties.getAsaas().setTransport("fake");
@@ -162,14 +162,21 @@ class RecurringPurchaseRegressionIntegrationTest {
         facts = new MemoryFacts();
         noticePreferences = new MemoryNoticePreferences();
         notices = new NoticePreferenceService(noticePreferences, conversationGateway, orderGateway);
-        TermsAcceptanceUseCase acceptance = new TermsAcceptanceUseCase(auditGateway, conversationGateway);
+        locatorVault = new MemoryLocatorVault();
+        installPolicy(TestTermsDocuments.service());
+        conversationGateway.save(ReceptionConversation.start(CONVERSATION, CONTACT, clock.instant()));
+    }
+
+    private void installPolicy(CommercialPolicyService selectedPolicy) {
+        policy = selectedPolicy;
+        TermsAcceptanceUseCase acceptance = new TermsAcceptanceUseCase(
+                auditGateway, conversationGateway, policy.termsPolicy());
         PixCheckoutService pix = new PixCheckoutService(properties, conversationGateway, acceptance,
                 policy, unitCharges, noticeGateway, fakeAsaas, clock);
         JointChargeService joint = new JointChargeService(properties, conversationGateway, auditGateway,
                 policy, jointCharges, fakeAsaas, clock);
         fiscalData = new FiscalDataService(fiscalProfileGateway, fakeAsaas, conversationGateway, clock);
         fiscalData.setContractingOrders(orderGateway);
-        locatorVault = new MemoryLocatorVault();
         pix.setContractingOrders(orderGateway);
         pix.setJointCharges(jointCharges);
         pix.setFiscalDataService(fiscalData);
@@ -193,7 +200,6 @@ class RecurringPurchaseRegressionIntegrationTest {
         tools.setTermsAcceptanceUseCase(acceptance);
         tools.setPixCheckoutService(pix);
         tools.setFiscalDataService(fiscalData);
-        conversationGateway.save(ReceptionConversation.start(CONVERSATION, CONTACT, clock.instant()));
     }
 
     @Test
@@ -201,7 +207,7 @@ class RecurringPurchaseRegressionIntegrationTest {
         fakeAsaas.ambiguous = true;
         addItem("msg-sala-revisao", "Quero Decor Interiores para a sala.", "Decor Interiores", "sala");
         prepareAndAcceptFirstItem("terms-sala-revisao",
-                "https://fixtures.urbana.local/terms/decor-interiores");
+                TestTermsDocuments.fixtureResource("DECOR_INTERIORES"));
         advance();
         orders.get(CONTACT);
         FiscalDataInput fiscalInput = new FiscalDataInput(FiscalPersonType.INDIVIDUAL,
@@ -241,7 +247,7 @@ class RecurringPurchaseRegressionIntegrationTest {
         assertThat(secondOrder.id()).isNotEqualTo(firstOrder.id());
         assertThat(orderGateway.findById(firstOrder.id()).orElseThrow()).isEqualTo(firstOrder);
         prepareAndAcceptFirstItem("terms-quarto-nova-compra",
-                "https://fixtures.urbana.local/terms/decor-pintura");
+                TestTermsDocuments.fixtureResource("DECOR_PINTURA"));
         advance();
         orders.get(CONTACT);
         var reused = fiscalData.submit(CONTACT, fiscalInput);
@@ -267,11 +273,105 @@ class RecurringPurchaseRegressionIntegrationTest {
     }
 
     @Test
+    void newPurchaseUnderNewApprovedTermsRejectsOldVersionAndResumesPaidBriefing() {
+        addItem("msg-sala-v1", "Quero Decor Interiores para a sala.", "Decor Interiores", "sala");
+        prepareAndAcceptFirstItem("terms-sala-v1", TestTermsDocuments.fixtureResource("DECOR_INTERIORES"));
+        submitFiscalData();
+        Map<String, Object> firstPrepared = prepareOrderPayment();
+        String firstChargeId = firstPrepared.get("chargeId").toString();
+        String firstProviderId = firstPrepared.get("providerChargeId").toString();
+        String firstBriefingUrl = briefingUrl(firstPrepared, 0);
+        assertThat(webhook.process(pixPaid("evt-terms-v1-paid", firstProviderId, firstChargeId,
+                new BigDecimal("400.00")), "hash-terms-v1").name()).isEqualTo("RELEASED");
+        ContractingOrder paidOrderBefore = orderGateway.findByConversationId(CONVERSATION).orElseThrow();
+        String paidUnit = paidOrderBefore.items().getFirst().contractingUnitId();
+        TermsConsentAudit oldAudit = auditGateway.findByPresentationId("terms-sala-v1").orElseThrow();
+        PaymentCharge oldCharge = unitCharges.findById(firstChargeId).orElseThrow();
+        String oldToken = firstBriefingUrl.substring(firstBriefingUrl.lastIndexOf('/') + 1);
+        assertThat(oldAudit.status()).isEqualTo(TermsConsentStatus.ACCEPTED);
+        assertThat(oldAudit.termsVersion()).isEqualTo(TestTermsDocuments.FIXTURE_VERSION);
+        assertThat(oldCharge.status()).isEqualTo(PaymentChargeStatus.RELEASED);
+        assertThat(briefingPageService.access(oldToken).released()).isTrue();
+        assertThat(fakeAsaas.requests).hasSize(1);
+
+        TermsDocumentPolicy version2Terms = TermsDocumentPolicy.of(
+                List.of("DECOR_INTERIORES", "DECOR_PINTURA", "DECOR_FACHADA", "DECOR_REFORMA").stream()
+                        .map(service -> new TermsDocumentPolicy.ApprovedDocument(
+                                service, TestTermsDocuments.fixtureResource(service), "v2"))
+                        .toList());
+        installPolicy(new CommercialPolicyService(version2Terms));
+        advance();
+
+        assertThat(getOpenOrder()).containsEntry("status", "PAID")
+                .containsEntry("nextAction", "OFFER_NEW_CONTRACT");
+        assertThat(orderGateway.findById(paidOrderBefore.id())).contains(paidOrderBefore);
+        assertThat(auditGateway.findByPresentationId("terms-sala-v1")).contains(oldAudit);
+        assertThat(unitCharges.findById(firstChargeId)).contains(oldCharge);
+        assertThat(briefingPageService.access(oldToken).released()).isTrue();
+
+        addItem("msg-varanda-v2", "Quero contratar Decor Interiores para a varanda.",
+                "Decor Interiores", "varanda", "NEW_CONTRACT", "ITEM_ADDED");
+        ContractingOrder newOrder = orderGateway.findByConversationId(CONVERSATION).orElseThrow();
+        assertThat(newOrder.id()).isNotEqualTo(paidOrderBefore.id());
+        assertThat(newOrder.items()).singleElement()
+                .extracting(item -> item.accepted()).isEqualTo(false);
+        advance();
+        Map<String, Object> presented = execute(DomainToolName.PREPARE_ORDER_PAYMENT,
+                "pay-varanda-v2", Map.of("method", "PIX"));
+        assertThat(presented).containsEntry("status", "ACCEPTANCE_REQUIRED");
+        assertThat(presented.get("termsUrl")).isEqualTo(TestTermsDocuments.fixtureResource("DECOR_INTERIORES"));
+        assertThat(fakeAsaas.requests).hasSize(1);
+
+        acceptCurrentTerms("terms-varanda-stale-v1", "v1");
+        advance();
+        Map<String, Object> stale = execute(DomainToolName.PREPARE_ORDER_PAYMENT,
+                "pay-varanda-stale", Map.of("method", "PIX"));
+        assertThat(stale).containsEntry("status", "ACCEPTANCE_REQUIRED");
+        assertThat(fakeAsaas.requests).hasSize(1);
+        assertThat(orderGateway.findByConversationId(CONVERSATION).orElseThrow().items())
+                .allSatisfy(item -> assertThat(item.accepted()).isFalse());
+
+        acceptCurrentTerms("terms-varanda-v2", "v2");
+        advance();
+        Map<String, Object> secondPrepared = prepareOrderPayment();
+        assertThat(secondPrepared.get("mode")).isEqualTo("SINGLE_UNIT");
+        assertThat(secondPrepared.get("chargeId")).isNotEqualTo(firstChargeId);
+        assertThat(secondPrepared.get("providerChargeId")).isNotEqualTo(firstProviderId);
+        assertThat(fakeAsaas.requests).hasSize(2);
+        assertThat(orderGateway.findById(paidOrderBefore.id())).contains(paidOrderBefore);
+        assertThat(auditGateway.findByPresentationId("terms-sala-v1")).contains(oldAudit);
+        assertThat(unitCharges.findById(firstChargeId)).contains(oldCharge);
+        assertThat(briefingPageService.access(oldToken).released()).isTrue();
+
+        BriefingLinkDeliveryService reissue = new BriefingLinkDeliveryService(
+                conversationGateway, unitCharges, jointCharges, properties);
+        reissue.setBriefingRetentionGateway(retentionGateway);
+        reissue.setBriefingLocatorVault(locatorVault);
+        reissue.setContractingOrders(orderGateway);
+        var resumed = reissue.reissueRequestedLink(CONTACT,
+                "Pode reenviar o link da ficha da sala?", clock.instant().plusSeconds(2));
+        assertThat(resumed.outcome())
+                .isEqualTo(BriefingLinkDeliveryService.ReissueResult.Outcome.REISSUED);
+        assertThat(resumed.environmentLabel()).isEqualTo("sala");
+        assertThat(resumed.unitId()).isEqualTo(paidUnit);
+        String resumedLink = resumed.linkOptional().orElseThrow();
+        BriefingPageService.BriefingAccess resumedAccess = briefingPageService.access(
+                resumedLink.substring(resumedLink.lastIndexOf('/') + 1));
+        assertThat(resumedAccess.found()).isTrue();
+        assertThat(resumedAccess.released()).isTrue();
+        assertThat(resumedAccess.contractingUnitId()).isEqualTo(paidUnit);
+        assertThat(resumedAccess.serviceType()).isEqualTo("DECOR_INTERIORES");
+        assertThat(orderGateway.findById(paidOrderBefore.id())).contains(paidOrderBefore);
+        assertThat(auditGateway.findByPresentationId("terms-sala-v1")).contains(oldAudit);
+        assertThat(unitCharges.findById(firstChargeId)).contains(oldCharge);
+    }
+
+    @Test
     void paidJointOrderIsReportedPaidAndNewPurchasePreservesEverythingOwn() {
         addItem("msg-sala", "Quero Decor Interiores para a sala.", "Decor Interiores", "sala");
         addItem("msg-quarto", "Quero Decor Pintura para o quarto.", "Decor Pintura", "quarto");
-        prepareAndAcceptFirstItem("terms-sala", "https://fixtures.urbana.local/terms/decor-interiores", 1);
-        prepareAndAcceptFirstItem("terms-quarto", "https://fixtures.urbana.local/terms/decor-pintura", 2);
+        prepareAndAcceptFirstItem("terms-sala", TestTermsDocuments.fixtureResource("DECOR_INTERIORES"), 1);
+        prepareAndAcceptFirstItem("terms-quarto", TestTermsDocuments.fixtureResource("DECOR_PINTURA"), 2);
         submitFiscalData();
         Map<String, Object> prepared = prepareOrderPayment();
         String firstChargeId = prepared.get("chargeId").toString();
@@ -325,7 +425,7 @@ class RecurringPurchaseRegressionIntegrationTest {
                 .containsEntry("nextAction", "REQUEST_TERMS_ACCEPTANCE");
         assertThat(openConsult.get("summary").toString()).contains("varanda").doesNotContain("sala", "quarto");
 
-        prepareAndAcceptFirstItem("terms-varanda", "https://fixtures.urbana.local/terms/decor-interiores");
+        prepareAndAcceptFirstItem("terms-varanda", TestTermsDocuments.fixtureResource("DECOR_INTERIORES"));
         submitFiscalData();
         Map<String, Object> secondPrepared = prepareOrderPayment();
         String secondChargeId = secondPrepared.get("chargeId").toString();
@@ -543,9 +643,9 @@ class RecurringPurchaseRegressionIntegrationTest {
         addItem("msg-sala-pintura", "Quero Decor Pintura para a sala.",
                 "Decor Pintura", "sala");
         prepareAndAcceptFirstItem("terms-sala-interiores",
-                "https://fixtures.urbana.local/terms/decor-interiores", 1);
+                TestTermsDocuments.fixtureResource("DECOR_INTERIORES"), 1);
         prepareAndAcceptFirstItem("terms-sala-pintura",
-                "https://fixtures.urbana.local/terms/decor-pintura", 2);
+                TestTermsDocuments.fixtureResource("DECOR_PINTURA"), 2);
         submitFiscalData();
         Map<String, Object> prepared = prepareOrderPayment();
         assertThat(prepared.get("mode")).isEqualTo("JOINT");
@@ -630,7 +730,7 @@ class RecurringPurchaseRegressionIntegrationTest {
     @Test
     void paidSimpleOrderPendingRecurringPurchaseQueriesPendingAndDoesNotDuplicateCharge() {
         addItem("msg-sala", "Quero Decor Interiores para a sala.", "Decor Interiores", "sala");
-        prepareAndAcceptFirstItem("terms-sala", "https://fixtures.urbana.local/terms/decor-interiores");
+        prepareAndAcceptFirstItem("terms-sala", TestTermsDocuments.fixtureResource("DECOR_INTERIORES"));
         submitFiscalData();
         Map<String, Object> firstPrepared = prepareOrderPayment();
         String firstChargeId = firstPrepared.get("chargeId").toString();
@@ -644,7 +744,7 @@ class RecurringPurchaseRegressionIntegrationTest {
 
         addItem("msg-quarto", "Quero Decor Pintura para o quarto.", "Decor Pintura", "quarto",
                 "NEW_CONTRACT", "ITEM_ADDED");
-        prepareAndAcceptFirstItem("terms-quarto", "https://fixtures.urbana.local/terms/decor-pintura");
+        prepareAndAcceptFirstItem("terms-quarto", TestTermsDocuments.fixtureResource("DECOR_PINTURA"));
         submitFiscalData();
         Map<String, Object> secondPrepared = prepareOrderPayment();
         String secondProviderId = secondPrepared.get("providerChargeId").toString();
@@ -681,8 +781,8 @@ class RecurringPurchaseRegressionIntegrationTest {
     void pendingJointOrderRepeatedEventDoesNotReleaseOrDuplicateAndBlocksAnotherOpenOrder() {
         addItem("msg-sala", "Quero Decor Interiores para a sala.", "Decor Interiores", "sala");
         addItem("msg-quarto", "Quero Decor Pintura para o quarto.", "Decor Pintura", "quarto");
-        prepareAndAcceptFirstItem("terms-sala", "https://fixtures.urbana.local/terms/decor-interiores", 1);
-        prepareAndAcceptFirstItem("terms-quarto", "https://fixtures.urbana.local/terms/decor-pintura", 2);
+        prepareAndAcceptFirstItem("terms-sala", TestTermsDocuments.fixtureResource("DECOR_INTERIORES"), 1);
+        prepareAndAcceptFirstItem("terms-quarto", TestTermsDocuments.fixtureResource("DECOR_PINTURA"), 2);
         submitFiscalData();
         Map<String, Object> prepared = prepareOrderPayment();
         String chargeId = prepared.get("chargeId").toString();
@@ -760,6 +860,10 @@ class RecurringPurchaseRegressionIntegrationTest {
     }
 
     private void acceptCurrentTerms(String presentationId) {
+        acceptCurrentTerms(presentationId, TestTermsDocuments.FIXTURE_VERSION);
+    }
+
+    private void acceptCurrentTerms(String presentationId, String version) {
         ReceptionConversation conversation = conversationGateway.findByContactId(CONTACT).orElseThrow();
         assertThat(conversation.termsStatus()).isEqualTo(TermsStatus.PRESENTED);
         Instant presentedAt = clock.instant().minusSeconds(1);
@@ -767,7 +871,7 @@ class RecurringPurchaseRegressionIntegrationTest {
         TermsConsentAudit presentation = new TermsConsentAudit(presentationId, conversation.id(),
                 CONTACT, "turn-" + presentationId, conversation.contractingUnitId(),
                 conversation.environmentLabel(), conversation.environmentSourceMessageId(),
-                conversation.selectedService(), resource, "v1", "invoke-" + presentationId,
+                conversation.selectedService(), resource, version, "invoke-" + presentationId,
                 "outbound-" + presentationId, presentedAt, null, null, null, null, presentedAt,
                 TermsConsentStatus.PRESENTED, conversation.version(), null);
         auditGateway.savePresentationIfAbsent(presentation);
