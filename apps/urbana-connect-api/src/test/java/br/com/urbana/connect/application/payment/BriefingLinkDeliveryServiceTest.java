@@ -419,6 +419,26 @@ class BriefingLinkDeliveryServiceTest {
     }
 
     @Test
+    void numberedSalaRequestDoesNotFallBackToSala1Briefing() {
+        ReceptionConversation sala1 = ReceptionConversation.start("conversation-1", CONTACT, NOW)
+                .bindContractingUnit(UNIT, "Sala 1", "environment-message", NOW);
+        MemoryCharges charges = new MemoryCharges();
+        charges.current = releasedCharge("old-hash");
+        var service = service(new MemoryConversations(sala1), charges,
+                new MemoryJointCharges(), BASE, new MemoryRetentions());
+
+        var result = service.reissueRequestedLink(CONTACT,
+                "Pode reenviar o link do briefing da Sala 2?", NOW.plusSeconds(30));
+
+        assertThat(result.outcome())
+                .isEqualTo(BriefingLinkDeliveryService.ReissueResult.Outcome.UNKNOWN_UNIT);
+        assertThat(result.linkOptional()).isEmpty();
+        assertThat(result.environmentLabel()).isNull();
+        assertThat(charges.saves).isEmpty();
+        assertThat(charges.current.briefingTokenHash()).isEqualTo("old-hash");
+    }
+
+    @Test
     void twoSalasWithDifferentServicesAreDisambiguatedByEnvironmentAndService() {
         MemoryCharges charges = new MemoryCharges();
         charges.current = pendingNewPurchaseCharge();

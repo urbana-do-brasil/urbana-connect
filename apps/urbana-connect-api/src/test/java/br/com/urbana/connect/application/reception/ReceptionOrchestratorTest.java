@@ -2346,6 +2346,84 @@ class ReceptionOrchestratorTest {
     }
 
     @Test
+    void numberedSalaQueryWhenOnlySala1HasLinkDoesNotReturnSala1Link() {
+        String sala1 = "https://calendar.app.google/fixture-booking-sala-1";
+        MemoryConversation conversations = new MemoryConversation();
+        conversations.value = ReceptionConversation.start("conversation-1", "poc:ana", NOW)
+                .bindContractingUnit("unit-sala-1", "Sala 1", "message-environment", NOW)
+                .selectService("DECOR_INTERIORES", NOW);
+        MemoryTranscript transcript = new MemoryTranscript();
+        CapturingSessions sessions = new CapturingSessions("unused");
+        PrivateLinkDelivery privateLinks = mock(PrivateLinkDelivery.class);
+        ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
+                new HermesSessionService(sessions, new MemoryLinks()), conversations, new MemoryFacts(),
+                transcript, new MemoryTurns(), new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                Clock.fixed(NOW, ZoneOffset.UTC));
+        orchestrator.setSchedulingHandoffLookup((contactId, conversationId) -> List.of(
+                handoffView("unit-sala-1", "Sala 1", "HANDOFF_READY", sala1, null, 1,
+                        NOW.minusSeconds(120), NOW.minusSeconds(90))));
+        ContractingOrderGateway orders = mock(ContractingOrderGateway.class);
+        when(orders.findByConversationId("conversation-1")).thenReturn(Optional.of(
+                currentOrder("unit-sala-1", "Sala 1", "unit-sala-2", "Sala 2")));
+        orchestrator.setContractingOrderGateway(orders);
+        orchestrator.setPrivateLinkDelivery(privateLinks);
+
+        ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(new InboundConversationEvent(
+                "sala-2-only-sala-1", "poc:ana", ReceptionMessageType.TEXT,
+                "Me envie o link da agenda da Sala 2", NOW.plusSeconds(5)));
+
+        assertThat(receipt.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.COMPLETED);
+        assertThat(receipt.output().message())
+                .contains("Ainda não há link da agenda confirmado")
+                .doesNotContain(sala1, "Decor Interiores (Sala 1)", "já foi encaminhado");
+        assertThat(sessions.chatCalls).isZero();
+        verifyNoInteractions(privateLinks);
+        assertThat(transcript.messages).filteredOn(outbound ->
+                outbound.direction() == ReceptionMessageDirection.OUTBOUND)
+                .singleElement().satisfies(outbound -> assertThat(outbound.text())
+                        .doesNotContain(sala1, "https://", "Decor Interiores (Sala 1)"));
+    }
+
+    @Test
+    void numberedSalaBriefingRequestWhenOnlySala1IsReleasedDoesNotReturnSala1Link() {
+        MemoryConversation conversations = new MemoryConversation();
+        conversations.value = ReceptionConversation.start("conversation-1", "poc:ana", NOW)
+                .bindContractingUnit("unit-1", "Sala 1", "message-environment", NOW)
+                .selectService("DECOR_INTERIORES", NOW);
+        MemoryTranscript transcript = new MemoryTranscript();
+        CapturingSessions sessions = new CapturingSessions("unused");
+        MemoryCharges charges = new MemoryCharges();
+        charges.current = releasedCharge();
+        String hashBefore = charges.current.briefingTokenHash();
+        PaymentProperties properties = new PaymentProperties();
+        properties.setBriefingBaseUrl("https://briefing.urbana.test");
+        ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
+                new HermesSessionService(sessions, new MemoryLinks()), conversations, new MemoryFacts(),
+                transcript, new MemoryTurns(), new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                Clock.fixed(NOW, ZoneOffset.UTC));
+        BriefingLinkDeliveryService linkDelivery = new BriefingLinkDeliveryService(
+                conversations, charges, new EmptyJointCharges(), properties);
+        BriefingRetentionGateway retentions = mock(BriefingRetentionGateway.class);
+        when(retentions.findByContractingUnitId(anyString())).thenReturn(Optional.empty());
+        linkDelivery.setBriefingRetentionGateway(retentions);
+        orchestrator.setBriefingLinkDeliveryService(linkDelivery);
+        PrivateLinkDelivery privateLinks = mock(PrivateLinkDelivery.class);
+        orchestrator.setPrivateLinkDelivery(privateLinks);
+
+        ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(new InboundConversationEvent(
+                "briefing-sala-2-only-sala-1", "poc:ana", ReceptionMessageType.TEXT,
+                "Pode reenviar o link do briefing da Sala 2?", NOW.plusSeconds(5)));
+
+        assertThat(receipt.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.COMPLETED);
+        assertThat(receipt.output().message())
+                .contains("Não encontrei uma ficha do ambiente (briefing)", "Sala 1")
+                .doesNotContain("https://", "briefing/");
+        assertThat(sessions.chatCalls).isZero();
+        verifyNoInteractions(privateLinks);
+        assertThat(charges.current.briefingTokenHash()).isEqualTo(hashBefore);
+    }
+
+    @Test
     void salaAndSalaDeJantarCoexistingKeepExactQueryGenericAndSimulatorSeparation() {
         String sala = "https://calendar.app.google/fixture-booking-sala";
         String jantar = "https://calendar.app.google/fixture-booking-sala-jantar";
