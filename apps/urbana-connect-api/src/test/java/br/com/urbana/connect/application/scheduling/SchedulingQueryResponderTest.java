@@ -130,6 +130,65 @@ class SchedulingQueryResponderTest {
     }
 
     @Test
+    void numberedEnvironmentsPreserveNumericTokensAndNeverShareLinks() {
+        String sala1Link = "https://calendar.app.google/fixture-sala-primeira";
+        String sala2Link = "https://calendar.app.google/fixture-sala-segunda";
+        String sala10Link = "https://calendar.app.google/fixture-sala-decima";
+        var sala1 = view("unit-sala-1", "Sala 1", "HANDOFF_READY", sala1Link, NOW, null);
+        var sala2 = view("unit-sala-2", "Sala 2", "HANDOFF_READY", sala2Link, NOW, null);
+        var sala10 = view("unit-sala-10", "Sala 10", "HANDOFF_READY", sala10Link, NOW, null);
+
+        var missingSala2 = SchedulingQueryResponder.respond(
+                List.of(sala1), "Me envie o link da agenda da Sala 2");
+        assertThat(missingSala2.channelMessage())
+                .contains("Ainda não há link da agenda confirmado")
+                .doesNotContain("Decor Interiores (Sala 1)", sala1Link, "já foi encaminhado");
+        assertThat(SchedulingQueryResponder.confirmedLinks(
+                List.of(sala1), "Me envie o link da agenda da Sala 2")).isEmpty();
+
+        var exactSala2 = SchedulingQueryResponder.respond(
+                List.of(sala1, sala2), "Me envie o link da agenda da Sala 2");
+        assertThat(exactSala2.channelMessage())
+                .contains("Decor Interiores (Sala 2)", sala2Link, "já foi encaminhado")
+                .doesNotContain("Decor Interiores (Sala 1)", sala1Link);
+        assertThat(SchedulingQueryResponder.confirmedLinks(
+                List.of(sala1, sala2), "Me envie o link da agenda da Sala 2"))
+                .containsExactly(new SchedulingQueryResponder.ConfirmedLink(
+                        "Decor Interiores (Sala 2)", sala2Link));
+
+        var missingSala10 = SchedulingQueryResponder.respond(
+                List.of(sala1), "Me envie o link da agenda da Sala 10");
+        assertThat(missingSala10.channelMessage())
+                .contains("Ainda não há link da agenda confirmado")
+                .doesNotContain("Decor Interiores (Sala 1)", sala1Link, "já foi encaminhado");
+        assertThat(SchedulingQueryResponder.confirmedLinks(
+                List.of(sala1), "Me envie o link da agenda da Sala 10")).isEmpty();
+
+        var exactSala10 = SchedulingQueryResponder.respond(
+                List.of(sala1, sala10), "Me envie o link da agenda da Sala 10");
+        assertThat(exactSala10.channelMessage())
+                .contains("Decor Interiores (Sala 10)", sala10Link, "já foi encaminhado")
+                .doesNotContain("Decor Interiores (Sala 1)", sala1Link);
+        assertThat(SchedulingQueryResponder.confirmedLinks(
+                List.of(sala1, sala10), "Me envie o link da agenda da Sala 10"))
+                .containsExactly(new SchedulingQueryResponder.ConfirmedLink(
+                        "Decor Interiores (Sala 10)", sala10Link));
+
+        var generic = SchedulingQueryResponder.respond(
+                List.of(sala1, sala2), "Pode reenviar o link da agenda?");
+        assertThat(generic.channelMessage())
+                .contains("Decor Interiores (Sala 1)", sala1Link)
+                .contains("Decor Interiores (Sala 2)", sala2Link);
+        assertThat(SchedulingQueryResponder.confirmedLinks(
+                List.of(sala1, sala2), "Pode reenviar o link da agenda?"))
+                .containsExactly(
+                        new SchedulingQueryResponder.ConfirmedLink(
+                                "Decor Interiores (Sala 1)", sala1Link),
+                        new SchedulingQueryResponder.ConfirmedLink(
+                                "Decor Interiores (Sala 2)", sala2Link));
+    }
+
+    @Test
     void namedUnitWithoutAHandoffNeverFallsBackToAnotherUnitsLink() {
         List<SchedulingHandoffService.SchedulingHandoffView> handoffs = List.of(
                 view("unit-sala", "Sala", "HANDOFF_READY", BOOKING, NOW, null));

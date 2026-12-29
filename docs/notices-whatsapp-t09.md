@@ -173,7 +173,9 @@ PENDING -> CLAIMED -> SENDING -> SENT
   composto exige o nome completo e nome curto não responde por ambiente
   composto: “Sala” não cobre “Sala de jantar”, e menção parcial ou ambígua, como
   “da sala” com “Sala de estar” e “Sala de jantar”, não retorna link; cortesia
-  no fim do pedido não altera o nome exato. Sem pedido no gateway,
+  no fim do pedido não altera o nome exato. Ambientes numerados preservam os
+  números na comparação: “Sala 1”, “Sala 2” e “Sala 10” são unidades distintas
+  e nunca caem no link umas das outras. Sem pedido no gateway,
   a consulta considera a unidade atual da conversa para não varrer o histórico;
   o fallback legado pela conversa permanece apenas sem identificador de unidade.
   Consulta genérica recebe o estado seguro das unidades do pedido atual. Canal e

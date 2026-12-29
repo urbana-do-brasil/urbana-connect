@@ -192,7 +192,7 @@ public final class SchedulingQueryResponder {
             raw.removeLast();
         }
         return raw.stream()
-                .filter(token -> token.length() >= 3 && !STOP_WORDS.contains(token))
+                .filter(SchedulingQueryResponder::isDistinctiveToken)
                 .toList();
     }
 
@@ -212,8 +212,15 @@ public final class SchedulingQueryResponder {
         if (left.equals(right)) {
             return true;
         }
+        if (!isAlphabetic(left) || !isAlphabetic(right)) {
+            return false;
+        }
         return left.equals(right + "s") || right.equals(left + "s")
                 || left.equals(right + "es") || right.equals(left + "es");
+    }
+
+    private static boolean isAlphabetic(String token) {
+        return !token.isEmpty() && token.chars().allMatch(Character::isLetter);
     }
 
     private static boolean matchesService(
@@ -243,8 +250,19 @@ public final class SchedulingQueryResponder {
 
     private static List<String> distinctiveTokens(String normalized) {
         return java.util.Arrays.stream(normalized.split(" "))
-                .filter(token -> token.length() >= 3 && !STOP_WORDS.contains(token))
+                .filter(SchedulingQueryResponder::isDistinctiveToken)
                 .toList();
+    }
+
+    /**
+     * Numeric tokens identify numbered environments ("Sala 1" vs "Sala 2" vs
+     * "Sala 10") and must survive normalization even when only one digit long.
+     */
+    private static boolean isDistinctiveToken(String token) {
+        if (STOP_WORDS.contains(token)) {
+            return false;
+        }
+        return token.length() >= 3 || token.chars().anyMatch(Character::isDigit);
     }
 
     private static boolean containsPhrase(String query, String phrase) {

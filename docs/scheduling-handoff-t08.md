@@ -76,7 +76,9 @@ para unidade com envio aceito pelo canal; unidade pendente ou bloqueada recebe
 o estado real e recuperação segura, sem confirmar entrega e sem expor o link de
 outra unidade ou de compra anterior. Nomes compostos de ambiente exigem o nome
 completo e nome curto não responde por ambiente composto; menção parcial ou
-ambígua não devolve link, e cortesia no fim do pedido preserva o nome exato. Sem pedido no gateway, a
+ambígua não devolve link, e cortesia no fim do pedido preserva o nome exato.
+Ambientes numerados distinguem “Sala 1”, “Sala 2” e “Sala 10” sem casamento por
+prefixo. Sem pedido no gateway, a
 unidade atual da conversa limita a leitura e o fallback legado só vale sem esse
 identificador. A mesma seleção pela revisão mais recente do handoff alimenta a
 resposta ao canal e a exibição no simulador. Perguntas gerais de prazo ou
