@@ -118,7 +118,9 @@ class FiscalDataCheckoutIntegrationTest {
         seedAcceptedConversation("ana", "terms-ana", "unit-ana", "sala", "DECOR_INTERIORES",
                 NOW.minusSeconds(20), NOW.minusSeconds(10));
         asaas.ambiguous = true;
-        submitFiscal("ana", "52998224725", "Ana Souza").andExpect(status().is5xxServerError());
+        submitFiscal("ana", "52998224725", "Ana Souza")
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("FISCAL_REVIEW_REQUIRED"));
         var profile = fiscalProfiles.pendingReviews().getFirst();
         assertThat(profile.asaasCustomerId()).isNull();
         String path = "/internal/finance/fiscal-reviews";
@@ -153,7 +155,8 @@ class FiscalDataCheckoutIntegrationTest {
                 NOW.minusSeconds(20), NOW.minusSeconds(10));
         asaas.ambiguous = true;
         submitFiscalWithPhone("ana", "52998224725", "Ana Souza", "(11) 99999-8888")
-                .andExpect(status().is5xxServerError());
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("FISCAL_REVIEW_REQUIRED"));
         var profile = fiscalProfiles.pendingReviews().getFirst();
         long profilesBefore = mongoTemplate.getCollection("payment_fiscal_profiles").countDocuments();
 
