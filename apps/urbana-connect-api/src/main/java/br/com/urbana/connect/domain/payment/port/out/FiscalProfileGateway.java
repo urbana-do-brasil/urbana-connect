@@ -22,6 +22,13 @@ public interface FiscalProfileGateway {
     /** True only when finance explicitly chose and released the bound customer. */
     boolean reviewedByFinance(String id);
 
+    /**
+     * Reads the finance-reviewed profile and its chosen customer binding from
+     * the same durable snapshot so a stale caller can be rejected before any
+     * provider call when the binding changed meanwhile.
+     */
+    Optional<FiscalProfile> findReviewedByFinance(String id);
+
     java.util.List<FiscalProfile> pendingReviews();
 
     /**

@@ -142,16 +142,23 @@ public class FiscalDataService implements PaymentReadinessGate {
             throw new FiscalReviewRequiredException("awaiting finance");
         }
         String phone = resolvePhone(profile);
+        var reviewed = profiles.findReviewedByFinance(profile.id());
+        if (reviewed.isPresent()) {
+            FiscalProfile current = reviewed.get();
+            String reviewedCustomerId = current.asaasCustomerId();
+            if (reviewedCustomerId == null || reviewedCustomerId.isBlank()
+                    || !reviewedCustomerId.equals(profile.asaasCustomerId())) {
+                throw new FiscalReviewRequiredException("customer binding changed, retry");
+            }
+            // Finance explicitly chose this customer. Keep that durable decision
+            // and reconcile only this provider id, without repeating the lookup.
+            if (phone != null) {
+                asaas.reconcileCustomerPhone(reviewedCustomerId, phone);
+            }
+            return current;
+        }
         String boundCustomerId = profile.asaasCustomerId();
         boolean bound = boundCustomerId != null && !boundCustomerId.isBlank();
-        if (bound && profiles.reviewedByFinance(profile.id())) {
-            // Finance explicitly chose this customer. Keep that decision and
-            // reconcile only this provider id, without repeating the lookup.
-            if (phone != null) {
-                asaas.reconcileCustomerPhone(boundCustomerId, phone);
-            }
-            return profile;
-        }
         if (bound && phone == null) {
             return profile;
         }

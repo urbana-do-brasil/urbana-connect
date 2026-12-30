@@ -15,6 +15,8 @@ public interface SpringDataFiscalProfileRepository extends MongoRepository<Fisca
 
     boolean existsByIdAndReviewedAtNotNull(String id);
 
+    Optional<FiscalProfileDocument> findByIdAndReviewedAtNotNull(String id);
+
     List<FiscalProfileDocument> findByReviewPendingTrueOrderByCreatedAtAsc();
 
     @Query("{'_id': ?0, 'asaasCustomerId': null}")

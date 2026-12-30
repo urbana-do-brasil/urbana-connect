@@ -307,6 +307,7 @@ class FiscalDataServiceTest {
         private final Map<String, FiscalProfile> store = new LinkedHashMap<>();
         private final java.util.Set<String> pending = new java.util.HashSet<>();
         private final java.util.Set<String> reviewed = new java.util.HashSet<>();
+        private Runnable beforePendingCheck = () -> { };
 
         @Override
         public void flagReview(String id) {
@@ -327,12 +328,20 @@ class FiscalDataServiceTest {
 
         @Override
         public boolean pendingReview(String id) {
+            Runnable hook = beforePendingCheck;
+            beforePendingCheck = () -> { };
+            hook.run();
             return pending.contains(id);
         }
 
         @Override
         public boolean reviewedByFinance(String id) {
             return reviewed.contains(id);
+        }
+
+        @Override
+        public Optional<FiscalProfile> findReviewedByFinance(String id) {
+            return reviewed.contains(id) ? Optional.ofNullable(findById(id)) : Optional.empty();
         }
 
         @Override
@@ -612,6 +621,33 @@ class FiscalDataServiceTest {
         verify(asaas).reconcileBoundCustomer(eq("cus_1"), any());
         verify(asaas, never()).ensureCustomer(any());
         verify(asaas, never()).reconcileCustomerPhone(any(), any());
+        verify(asaas, never()).createPixCharge(any());
+        verify(asaas, never()).createCardCheckout(any());
+    }
+
+    @Test
+    void rejectsAReviewedBindingChangedAfterTheChargeReadTheProfile() {
+        when(asaas.ensureCustomer(any())).thenReturn(new AsaasCustomer("cus_old", "Ana Souza",
+                "52998224725"));
+        service.submit(CONTACT_ID, inputWithPhone("(11) 99999-8888"));
+        var stale = profiles.findByConversationId("conversation-1").orElseThrow();
+        assertThat(stale.asaasCustomerId()).isEqualTo("cus_old");
+        org.mockito.Mockito.clearInvocations(asaas);
+        profiles.beforePendingCheck = () -> {
+            assertThat(profiles.reopenReview(stale.id(), "cus_old", NOW.plusSeconds(1))).isTrue();
+            assertThat(profiles.bindCustomer(stale.withAsaasCustomer("cus_chosen", NOW.plusSeconds(2)),
+                    true)).isTrue();
+        };
+        ReceptionConversation conversation = acceptedConversationWithTerms(TermsStatus.ACCEPTED);
+
+        assertThatThrownBy(() -> service.resolveAsaasCustomerId(conversation, NOW.plusSeconds(3)))
+                .isInstanceOf(FiscalReviewRequiredException.class)
+                .hasMessageContaining("changed");
+        assertThat(profiles.findByConversationId("conversation-1").orElseThrow().asaasCustomerId())
+                .isEqualTo("cus_chosen");
+        verify(asaas, never()).reconcileCustomerPhone(any(), any());
+        verify(asaas, never()).reconcileBoundCustomer(any(), any());
+        verify(asaas, never()).ensureCustomer(any());
         verify(asaas, never()).createPixCharge(any());
         verify(asaas, never()).createCardCheckout(any());
     }

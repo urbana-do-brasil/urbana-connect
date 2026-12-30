@@ -49,6 +49,11 @@ public final class MongoFiscalProfileGateway implements FiscalProfileGateway {
     }
 
     @Override
+    public Optional<FiscalProfile> findReviewedByFinance(String id) {
+        return repository.findByIdAndReviewedAtNotNull(id).map(this::toDomain);
+    }
+
+    @Override
     public java.util.List<FiscalProfile> pendingReviews() {
         return repository.findByReviewPendingTrueOrderByCreatedAtAsc().stream().map(this::toDomain).toList();
     }
