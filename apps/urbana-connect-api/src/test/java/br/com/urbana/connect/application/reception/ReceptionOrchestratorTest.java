@@ -393,6 +393,75 @@ class ReceptionOrchestratorTest {
     }
 
     @Test
+    void ambiguousReplacementChatTransfersRealLeaseAndLeavesNoRetainedLeaseAfterReconciliation() {
+        MemoryConversation conversations = new MemoryConversation();
+        MemoryTranscript transcript = new MemoryTranscript();
+        MemoryTurns turns = new MemoryTurns();
+        MemoryLinks links = new MemoryLinks();
+        links.value = AgentSessionLink.active("poc:ana", "lost-session", NOW);
+        MemoryLeaseGateway leaseGateway = new MemoryLeaseGateway();
+        ActiveTurnLeaseService leases = new ActiveTurnLeaseService(leaseGateway,
+                Clock.fixed(NOW, ZoneOffset.UTC), Duration.ofSeconds(30));
+        FakeSessions sessions = new FakeSessions("unused") {
+            int replacementSnapshots;
+
+            @Override public String createSession(String contactId) {
+                createdSessions++;
+                return "replacement-session";
+            }
+
+            @Override public HermesChatResult chat(String sessionId, HermesChatRequest request) {
+                chatCalls++;
+                if ("lost-session".equals(sessionId)) {
+                    throw HermesSessionsException.fromStatus(404, "session missing");
+                }
+                throw HermesSessionsException.ambiguous("timeout after replacement dispatch");
+            }
+
+            @Override public HermesHistorySnapshot historySnapshot(String sessionId) {
+                if ("lost-session".equals(sessionId)) {
+                    return new HermesHistorySnapshot("old-before", List.of(
+                            new HermesHistoryMessage("user", "histórico antigo")));
+                }
+                if (replacementSnapshots++ == 0) {
+                    return new HermesHistorySnapshot("replacement-before", List.of());
+                }
+                return new HermesHistorySnapshot("replacement-after", List.of(
+                        new HermesHistoryMessage("user", "Quero pintar a sala"),
+                        new HermesHistoryMessage("assistant",
+                                "{\"message\":\"resposta recuperada\",\"nextAction\":\"AWAIT_CUSTOMER\"}")));
+            }
+        };
+        ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
+                new HermesSessionService(sessions, links), conversations, new MemoryFacts(),
+                transcript, turns, new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                leases, null, Clock.fixed(NOW, ZoneOffset.UTC));
+
+        ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(firstEvent());
+
+        assertThat(receipt.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.RECONCILING);
+        ReceptionTurn pending = turns.values.values().stream().findFirst().orElseThrow();
+        assertThat(pending.hermesSessionId()).isEqualTo("replacement-session");
+        assertThat(leaseGateway.current("lost-session")).isNull();
+        assertThat(leaseGateway.current("replacement-session")).isNotNull();
+        assertThat(leaseGateway.current("replacement-session").turnId()).isEqualTo(pending.id());
+        assertThat(leaseGateway.current("replacement-session").status())
+                .isEqualTo(ActiveTurnLeaseStatus.RECONCILING);
+
+        ReceptionTurnReconciliationService reconciliation = new ReceptionTurnReconciliationService(
+                new HermesSessionService(sessions, links), conversations, transcript, turns,
+                Clock.fixed(NOW.plusSeconds(5), ZoneOffset.UTC), leases);
+
+        assertThat(reconciliation.reconcile(pending.id())).hasValueSatisfying(text ->
+                assertThat(text).contains("resposta recuperada"));
+        assertThat(leaseGateway.findBlocking("lost-session", NOW.plusSeconds(6))).isEmpty();
+        assertThat(leaseGateway.findBlocking("replacement-session", NOW.plusSeconds(6))).isEmpty();
+        assertThat(leaseGateway.current("lost-session")).isNull();
+        assertThat(leaseGateway.current("replacement-session").status())
+                .isEqualTo(ActiveTurnLeaseStatus.REVOKED);
+    }
+
+    @Test
     void humanTakeoverDuringLostSessionRecoveryDoesNotDispatchReplacementChat() {
         MemoryConversation conversations = new MemoryConversation();
         MemoryTranscript transcript = new MemoryTranscript();
@@ -3624,6 +3693,27 @@ class ReceptionOrchestratorTest {
             ActiveTurnLease next = value.revoke(at);
             values.put(sessionId, next);
             return next;
+        }
+
+        @Override
+        public synchronized ActiveTurnLease transfer(String fromSessionId, String toSessionId,
+                                                     String turnId, Instant at) {
+            ActiveTurnLease value = values.get(fromSessionId);
+            if (value == null || !value.turnId().equals(turnId)
+                    || (value.status() != ActiveTurnLeaseStatus.RUNNING
+                    && value.status() != ActiveTurnLeaseStatus.RECONCILING)) {
+                throw new IllegalArgumentException("lease is not active or turn binding mismatch");
+            }
+            ActiveTurnLease target = values.get(toSessionId);
+            if (target != null && target.status() != ActiveTurnLeaseStatus.REVOKED) {
+                throw new IllegalArgumentException("target session already has a lease");
+            }
+            ActiveTurnLease moved = new ActiveTurnLease(toSessionId, value.turnId(), value.contactId(),
+                    value.sourceMessageId(), value.status(), value.acquiredAt(), value.expiresAt(),
+                    value.revokedAt(), value.version() + 1, value.claimToken(), value.sourceMessageIds());
+            values.remove(fromSessionId);
+            values.put(toSessionId, moved);
+            return moved;
         }
 
         @Override

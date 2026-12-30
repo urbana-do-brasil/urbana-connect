@@ -427,6 +427,18 @@ class DomainToolInvocationUseCaseTest {
         }
 
         @Override
+        public ActiveTurnLease transfer(String fromSessionId, String toSessionId, String turnId, Instant now) {
+            if (lease == null || !lease.hermesSessionId().equals(fromSessionId)
+                    || !lease.turnId().equals(turnId)) {
+                throw new IllegalArgumentException("lease binding mismatch");
+            }
+            lease = new ActiveTurnLease(toSessionId, lease.turnId(), lease.contactId(),
+                    lease.sourceMessageId(), lease.status(), lease.acquiredAt(), lease.expiresAt(),
+                    lease.revokedAt(), lease.version() + 1, lease.claimToken(), lease.sourceMessageIds());
+            return lease;
+        }
+
+        @Override
         public ActiveTurnLease expire(String sessionId, String turnId, Instant now) {
             lease = lease.expire(now);
             return lease;

@@ -104,6 +104,77 @@ public class MongoActiveTurnLeaseGateway implements ActiveTurnLeaseGateway {
     }
 
     @Override
+    public ActiveTurnLease transfer(String fromSessionId, String toSessionId, String turnId, Instant now) {
+        require(fromSessionId, "fromSessionId");
+        require(toSessionId, "toSessionId");
+        require(turnId, "turnId");
+        if (fromSessionId.equals(toSessionId)) {
+            throw new IllegalArgumentException("lease transfer requires a different session");
+        }
+        if (template == null) {
+            ActiveTurnLeaseDocument current = repository.findById(fromSessionId)
+                    .orElseThrow(() -> new IllegalArgumentException("lease is not active or turn binding mismatch"));
+            ActiveTurnLease lease = toDomain(current);
+            if (!lease.turnId().equals(turnId)
+                    || (lease.status() != ActiveTurnLeaseStatus.RUNNING
+                    && lease.status() != ActiveTurnLeaseStatus.RECONCILING)) {
+                throw new IllegalArgumentException("lease is not active or turn binding mismatch");
+            }
+            repository.findById(toSessionId).ifPresent(target -> {
+                if (target.getStatus() != ActiveTurnLeaseStatus.REVOKED) {
+                    throw new IllegalArgumentException("target session already has a lease");
+                }
+                repository.deleteById(toSessionId);
+            });
+            ActiveTurnLease moved = movedLease(lease, toSessionId);
+            try {
+                repository.save(toDocument(moved));
+            } catch (DuplicateKeyException occupied) {
+                throw new IllegalArgumentException("target session already has a lease", occupied);
+            }
+            repository.deleteById(fromSessionId);
+            return moved;
+        }
+        ActiveTurnLeaseDocument source = template.findOne(new Query(new Criteria().andOperator(
+                Criteria.where("_id").is(fromSessionId),
+                Criteria.where("turnId").is(turnId),
+                Criteria.where("status").in(ActiveTurnLeaseStatus.RUNNING, ActiveTurnLeaseStatus.RECONCILING))),
+                ActiveTurnLeaseDocument.class);
+        if (source == null) {
+            throw new IllegalArgumentException("lease is not active or turn binding mismatch");
+        }
+        ActiveTurnLease lease = toDomain(source);
+        template.remove(new Query(new Criteria().andOperator(
+                Criteria.where("_id").is(toSessionId),
+                Criteria.where("status").is(ActiveTurnLeaseStatus.REVOKED))), ActiveTurnLeaseDocument.class);
+        ActiveTurnLeaseDocument target = toDocument(movedLease(lease, toSessionId));
+        try {
+            template.insert(target);
+        } catch (DuplicateKeyException occupied) {
+            throw new IllegalArgumentException("target session already has a lease", occupied);
+        }
+        long removed = template.remove(new Query(new Criteria().andOperator(
+                Criteria.where("_id").is(fromSessionId),
+                Criteria.where("turnId").is(turnId),
+                Criteria.where("claimToken").is(lease.claimToken()),
+                Criteria.where("version").is(lease.version()))), ActiveTurnLeaseDocument.class).getDeletedCount();
+        if (removed != 1) {
+            template.remove(new Query(new Criteria().andOperator(
+                    Criteria.where("_id").is(toSessionId),
+                    Criteria.where("turnId").is(turnId),
+                    Criteria.where("claimToken").is(lease.claimToken()))), ActiveTurnLeaseDocument.class);
+            throw new IllegalArgumentException("lease changed during transfer");
+        }
+        return toDomain(target);
+    }
+
+    private static ActiveTurnLease movedLease(ActiveTurnLease lease, String sessionId) {
+        return new ActiveTurnLease(sessionId, lease.turnId(), lease.contactId(), lease.sourceMessageId(),
+                lease.status(), lease.acquiredAt(), lease.expiresAt(), lease.revokedAt(),
+                lease.version() + 1, lease.claimToken(), lease.sourceMessageIds());
+    }
+
+    @Override
     public ActiveTurnLease revoke(String sessionId, String turnId, Instant now) {
         return revoke(sessionId, turnId, null, now);
     }

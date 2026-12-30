@@ -8,6 +8,7 @@ import br.com.urbana.connect.infrastructure.hermes.HttpHermesSessionsGateway;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 /** Resolves the persistent Hermes session without rebuilding normal history. */
 public class HermesSessionService {
@@ -57,6 +58,12 @@ public class HermesSessionService {
      */
     public HermesSessionsGateway.HermesChatResult chat(String contactId, HermesSessionsGateway.HermesChatRequest request,
                                                        BooleanSupplier recoveryDispatchAllowed) {
+        return chat(contactId, request, recoveryDispatchAllowed, null);
+    }
+
+    public HermesSessionsGateway.HermesChatResult chat(String contactId, HermesSessionsGateway.HermesChatRequest request,
+                                                       BooleanSupplier recoveryDispatchAllowed,
+                                                       Consumer<String> onSessionReplacement) {
         SessionResolution resolution = resolve(contactId);
         try {
             HermesSessionsGateway.HermesChatResult result = sessions.chat(resolution.sessionId(), request);
@@ -65,7 +72,8 @@ public class HermesSessionService {
             if (exception.status() != 404) {
                 throw exception;
             }
-            return recoverLostSession(contactId, resolution.link(), request, recoveryDispatchAllowed);
+            return recoverLostSession(contactId, resolution.link(), request,
+                    recoveryDispatchAllowed, onSessionReplacement);
         }
     }
 
@@ -93,7 +101,8 @@ public class HermesSessionService {
 
     private HermesSessionsGateway.HermesChatResult recoverLostSession(String contactId, AgentSessionLink previous,
                                                                         HermesSessionsGateway.HermesChatRequest request,
-                                                                        BooleanSupplier recoveryDispatchAllowed) {
+                                                                        BooleanSupplier recoveryDispatchAllowed,
+                                                                        Consumer<String> onSessionReplacement) {
         if (recoveryDispatchAllowed != null && !recoveryDispatchAllowed.getAsBoolean()) {
             throw new SessionRecoveryException("session recovery blocked before replacement", null);
         }
@@ -105,6 +114,13 @@ public class HermesSessionService {
         }
         if (recoveryDispatchAllowed != null && !recoveryDispatchAllowed.getAsBoolean()) {
             throw new SessionRecoveryException("session recovery blocked before dispatch", null);
+        }
+        if (onSessionReplacement != null) {
+            try {
+                onSessionReplacement.accept(replacement.sessionId());
+            } catch (RuntimeException failure) {
+                throw new SessionRecoveryException("session recovery lease transfer failed", failure);
+            }
         }
         String checkpoint = captureHistoryCheckpoint(replacement.sessionId());
         if (recoveryDispatchAllowed != null && !recoveryDispatchAllowed.getAsBoolean()) {

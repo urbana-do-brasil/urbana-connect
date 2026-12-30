@@ -1538,7 +1538,12 @@ public final class ReceptionOrchestrator {
         try {
             return hermes.chat(contactId, request, () ->
                     paidInferenceAllowed() && conversations.findByContactId(contactId)
-                            .map(conversation -> !conversation.isHuman()).orElse(false));
+                            .map(conversation -> !conversation.isHuman()).orElse(false),
+                    sessionId -> {
+                        if (leases != null) {
+                            leases.transferCurrent(sessionId);
+                        }
+                    });
         } finally {
             chatFinished.set(true);
             if (!delayedRecorded.get()
