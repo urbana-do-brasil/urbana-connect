@@ -72,6 +72,35 @@ class HermesSessionServiceTest {
     }
 
     @Test
+    void blocksReplacementDispatchWhenPermissionIsRevokedDuringHistoryRead() {
+        FakeSessions sessions = new FakeSessions();
+        FakeLinks links = new FakeLinks();
+        HermesSessionService service = new HermesSessionService(sessions, links, fixedClock());
+        service.resolve("contact-1");
+        sessions.throwNotFoundOnce = true;
+        sessions.nextResult = result("s-2", "s-2", "nao deveria enviar");
+        java.util.concurrent.atomic.AtomicBoolean allowed = new java.util.concurrent.atomic.AtomicBoolean(true);
+        HermesSessionsGateway gateway = new HermesSessionsGateway() {
+            @Override public String createSession(String contactId) { return sessions.createSession(contactId); }
+            @Override public HermesChatResult chat(String sessionId, HermesChatRequest request) {
+                return sessions.chat(sessionId, request);
+            }
+            @Override public List<HermesHistoryMessage> history(String sessionId) { return List.of(); }
+            @Override public HermesHistorySnapshot historySnapshot(String sessionId) {
+                allowed.set(false);
+                return new HermesHistorySnapshot("cursor", List.of());
+            }
+        };
+        HermesSessionService recovering = new HermesSessionService(gateway, links, fixedClock());
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> recovering.chat("contact-1",
+                new HermesSessionsGateway.HermesChatRequest("retomar"), allowed::get))
+                .isInstanceOf(HermesSessionService.SessionRecoveryException.class)
+                .hasMessageContaining("before dispatch");
+        assertThat(sessions.chatCalls).isEqualTo(1);
+    }
+
+    @Test
     void usesTheConcurrentWinningLinkWhenTouchLosesTheRotationRace() {
         FakeSessions sessions = new FakeSessions();
         FakeLinks links = new FakeLinks();
@@ -111,6 +140,7 @@ class HermesSessionServiceTest {
         private final List<String> createdContacts = new ArrayList<>();
         private HermesChatResult nextResult;
         private boolean throwNotFoundOnce;
+        private int chatCalls;
 
         @Override
         public String createSession(String contactId) {
@@ -121,6 +151,7 @@ class HermesSessionServiceTest {
 
         @Override
         public HermesChatResult chat(String sessionId, HermesChatRequest request) {
+            chatCalls++;
             if (throwNotFoundOnce) {
                 throwNotFoundOnce = false;
                 throw HttpHermesSessionsGateway.HermesSessionsException.fromStatus(404, "missing");

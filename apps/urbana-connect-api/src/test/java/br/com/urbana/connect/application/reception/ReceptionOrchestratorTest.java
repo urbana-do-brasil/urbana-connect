@@ -431,6 +431,101 @@ class ReceptionOrchestratorTest {
     }
 
     @Test
+    void humanTakeoverDuringRecoveryHistoryReadDoesNotDispatchReplacementChat() {
+        MemoryConversation conversations = new MemoryConversation();
+        MemoryTranscript transcript = new MemoryTranscript();
+        MemoryTurns turns = new MemoryTurns();
+        MemoryLinks links = new MemoryLinks();
+        links.value = AgentSessionLink.active("poc:ana", "lost-session", NOW);
+        FakeSessions sessions = new FakeSessions("{\"message\":\"resposta\",\"nextAction\":\"AWAIT_CUSTOMER\"}") {
+            @Override public String createSession(String contactId) {
+                createdSessions++;
+                return "replacement-session";
+            }
+
+            @Override public HermesChatResult chat(String sessionId, HermesChatRequest request) {
+                chatCalls++;
+                if ("lost-session".equals(sessionId)) {
+                    throw HermesSessionsException.fromStatus(404, "session missing");
+                }
+                return new HermesChatResult("replacement-session", "replacement-session",
+                        response, AgentUsage.empty(), Map.of());
+            }
+
+            @Override public HermesHistorySnapshot historySnapshot(String sessionId) {
+                if ("replacement-session".equals(sessionId)) {
+                    conversations.value = conversations.value.requestHumanHandoff("arquiteta assumiu", NOW);
+                }
+                return new HermesHistorySnapshot("checkpoint-" + sessionId, List.of());
+            }
+        };
+        ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
+                new HermesSessionService(sessions, links), conversations, new MemoryFacts(),
+                transcript, turns, new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC));
+
+        ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(firstEvent());
+
+        assertThat(receipt.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.BLOCKED_BY_HUMAN);
+        assertThat(receipt.output()).isNull();
+        assertThat(sessions.chatCalls).isOne();
+        assertThat(transcript.messages).extracting(ReceptionMessage::direction)
+                .containsExactly(ReceptionMessageDirection.INBOUND);
+        assertThat(turns.values.values()).singleElement().satisfies(turn ->
+                assertThat(turn.status()).isEqualTo(ReceptionTurnStatus.BLOCKED_BY_HUMAN));
+    }
+
+    @Test
+    void fundsPauseDuringRecoveryHistoryReadDoesNotDispatchReplacementChat() {
+        MemoryConversation conversations = new MemoryConversation();
+        MemoryTranscript transcript = new MemoryTranscript();
+        MemoryTurns turns = new MemoryTurns();
+        MemoryLinks links = new MemoryLinks();
+        links.value = AgentSessionLink.active("poc:ana", "lost-session", NOW);
+        MutableFundsState fundsState = new MutableFundsState();
+        FakeSessions sessions = new FakeSessions("{\"message\":\"resposta\",\"nextAction\":\"AWAIT_CUSTOMER\"}") {
+            @Override public String createSession(String contactId) {
+                createdSessions++;
+                return "replacement-session";
+            }
+
+            @Override public HermesChatResult chat(String sessionId, HermesChatRequest request) {
+                chatCalls++;
+                if ("lost-session".equals(sessionId)) {
+                    throw HermesSessionsException.fromStatus(404, "session missing");
+                }
+                return new HermesChatResult("replacement-session", "replacement-session",
+                        response, AgentUsage.empty(), Map.of());
+            }
+
+            @Override public HermesHistorySnapshot historySnapshot(String sessionId) {
+                if ("replacement-session".equals(sessionId)) {
+                    fundsState.exhausted = true;
+                }
+                return new HermesHistorySnapshot("checkpoint-" + sessionId, List.of());
+            }
+        };
+        ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
+                new HermesSessionService(sessions, links), conversations, new MemoryFacts(),
+                transcript, turns, new CommercialPolicyService(), new ReceptionTurnCoordinator(),
+                java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC));
+        orchestrator.setAiFundsGate(new AiFundsGate(fundsState));
+
+        ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(firstEvent());
+
+        assertThat(receipt.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.BLOCKED_BY_HUMAN);
+        assertThat(receipt.output()).isNull();
+        assertThat(sessions.chatCalls).isOne();
+        assertThat(conversations.value.mode()).isEqualTo(ReceptionMode.HUMAN);
+        assertThat(conversations.value.handoffReason())
+                .isEqualTo(br.com.urbana.connect.application.funds.AiFundsHandoff.REASON);
+        assertThat(transcript.messages).extracting(ReceptionMessage::direction)
+                .containsExactly(ReceptionMessageDirection.INBOUND);
+        assertThat(turns.values.values()).singleElement().satisfies(turn ->
+                assertThat(turn.status()).isEqualTo(ReceptionTurnStatus.BLOCKED_BY_HUMAN));
+    }
+
+    @Test
     void preDispatchFailureAfterLostSessionRecoveryGuidesWithoutLeakingHermesText() {
         MemoryConversation conversations = new MemoryConversation();
         MemoryTranscript transcript = new MemoryTranscript();
@@ -3363,6 +3458,25 @@ class ReceptionOrchestratorTest {
             }
             values.put(id, decision);
             return Optional.of(decision);
+        }
+    }
+
+    private static final class MutableFundsState implements AiFundsStateGateway {
+        boolean exhausted;
+
+        @Override
+        public Optional<AiFundsState> find() {
+            java.math.BigDecimal remaining = exhausted
+                    ? java.math.BigDecimal.ZERO : new java.math.BigDecimal("10.00");
+            return Optional.of(new AiFundsState(AiFundsState.SINGLETON_ID, 1L,
+                    remaining, new java.math.BigDecimal("10.00"), java.math.BigDecimal.ZERO,
+                    "2026-11", java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO,
+                    false, exhausted, NOW, 1L));
+        }
+
+        @Override
+        public AiFundsState save(AiFundsState state) {
+            return state;
         }
     }
 

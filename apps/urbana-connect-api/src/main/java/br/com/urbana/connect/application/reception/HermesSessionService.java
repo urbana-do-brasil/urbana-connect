@@ -107,6 +107,9 @@ public class HermesSessionService {
             throw new SessionRecoveryException("session recovery blocked before dispatch", null);
         }
         String checkpoint = captureHistoryCheckpoint(replacement.sessionId());
+        if (recoveryDispatchAllowed != null && !recoveryDispatchAllowed.getAsBoolean()) {
+            throw new SessionRecoveryException("session recovery blocked before dispatch", null);
+        }
         HermesSessionsGateway.HermesChatResult result;
         try {
             result = sessions.chat(replacement.sessionId(), request);
