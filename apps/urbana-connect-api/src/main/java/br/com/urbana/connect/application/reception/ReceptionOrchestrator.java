@@ -1463,10 +1463,10 @@ public final class ReceptionOrchestrator {
         if (noticePreferences != null) {
             if (noticeOfferForTurn(canonical, ledger, customerMessage)) {
                 customerMessage = NoticePreferenceService.withOffer(customerMessage);
-            } else if (termsDisclosedThisTurn(ledger, customerMessage)
-                    && NoticePreferenceService.containsOffer(customerMessage)) {
+            } else if (termsDisclosedThisTurn(ledger, customerMessage)) {
                 // A repeated terms turn after the order was already offered
-                // must not ask the notice question again.
+                // must not ask the notice question again, even when the model
+                // wrote only a bare question without the reply commands.
                 customerMessage = NoticePreferenceService.withoutOffer(customerMessage);
             }
         }

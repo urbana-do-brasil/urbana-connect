@@ -602,6 +602,51 @@ class ReceptionTurnReconciliationTest {
     }
 
     @Test
+    void reconciliationRemovesBareNoticeQuestionForExistingPreferenceAndPreservesTermsLink() {
+        MemoryTurns turns = new MemoryTurns();
+        ReceptionTurn turn = ReceptionTurn.queued("turn-bare-offer", "corr-bare-offer", "poc:ana",
+                        "session-1", List.of("message-bare-offer"), NOW, "cursor-1|1")
+                .start(NOW).reconcile("HERMES_TIMEOUT_AFTER_DISPATCH", NOW.plusSeconds(1));
+        turns.save(turn);
+        MemoryConversation conversations = new MemoryConversation();
+        conversations.value = termsConversation();
+        MemoryTranscript transcript = new MemoryTranscript();
+        transcript.messages.add(inbound("message-bare-offer", "conversation-1",
+                "Quero ver os termos", NOW));
+        CommercialPolicyService policy = TestTermsDocuments.service();
+        String termsUrl = policy.termsUrl("DECOR_INTERIORES");
+        MemoryAudits audits = new MemoryAudits();
+        MemoryInvocations invocations = new MemoryInvocations(new DomainToolInvocation("invocation-bare-offer",
+                "key-bare-offer", "turn-bare-offer", "session-1", "poc:ana", DomainToolName.PREPARE_TERMS,
+                "hash", DomainToolInvocationStatus.SUCCEEDED, "OK", Map.of("url", termsUrl),
+                NOW, NOW.plusSeconds(1)));
+        MemoryPreferences preferences = new MemoryPreferences();
+        NoticePreference prior = NoticePreference.offered("poc:ana", "unit-1", "conversation-1",
+                        "prior-presentation", "prior-offer-message", NOW.plusSeconds(1))
+                .decide(NoticePreferenceStatus.GRANTED, "choice-message", "choice-event",
+                        "AVISOS SIM", NOW.plusSeconds(2));
+        preferences.put(prior);
+        ReceptionTurnReconciliationService service = new ReceptionTurnReconciliationService(
+                new HermesSessionService(sessionsWithResponse("Leia os termos em " + termsUrl
+                        + " e responda Aceito. Quer receber avisos opcionais?"), new EmptyLinks()),
+                conversations, transcript, turns, Clock.fixed(NOW.plusSeconds(2), ZoneOffset.UTC),
+                new ReceptionTurnReconciliationService.Dependencies(null, policy,
+                        new TermsAcceptanceUseCase(audits, conversations, policy.termsPolicy()), invocations,
+                        new NoticePreferenceService(preferences, conversations)));
+
+        Optional<String> reconciled = service.reconcile("turn-bare-offer");
+
+        assertThat(reconciled).hasValueSatisfying(message -> assertThat(message)
+                .contains(termsUrl, "responda Aceito")
+                .doesNotContain("Quer receber avisos opcionais", "Quer avisos", "AVISOS SIM", "AVISOS NÃO"));
+        assertThat(preferences.offerCalls).isZero();
+        assertThat(preferences.find("poc:ana", "unit-1")).contains(prior);
+        assertThat(conversations.value.activeTermsConsentId()).isNotBlank();
+        assertThat(audits.values).hasSize(1);
+        assertThat(service.reconcile("turn-bare-offer")).isEmpty();
+    }
+
+    @Test
     void reconciliationPreservesFacadeQuoteLinkAndAcceptanceWhileAppendingSingleOffer() {
         MemoryTurns turns = new MemoryTurns();
         ReceptionTurn turn = ReceptionTurn.queued("turn-facade-offer", "corr-facade-offer", "poc:ana",

@@ -178,8 +178,10 @@ public final class ReceptionTurnReconciliationService {
         if (noticePreferences != null) {
             if (noticeOfferForTurn(conversation, terms, customerMessage)) {
                 customerMessage = NoticePreferenceService.withOffer(customerMessage);
-            } else if (termsDisclosedThisTurn(terms, customerMessage)
-                    && NoticePreferenceService.containsOffer(customerMessage)) {
+            } else if (termsDisclosedThisTurn(terms, customerMessage)) {
+                // A repeated terms turn must not leave a bare notice question
+                // written without the reply commands; keep the stricter check
+                // above only for recording an actually delivered offer.
                 customerMessage = NoticePreferenceService.withoutOffer(customerMessage);
             }
         }

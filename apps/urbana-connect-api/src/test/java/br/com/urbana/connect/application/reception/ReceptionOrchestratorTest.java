@@ -1795,6 +1795,48 @@ class ReceptionOrchestratorTest {
     }
 
     @Test
+    void repeatedTermsTurnRemovesBareNoticeQuestionWithExistingPreferenceAndPreservesTermsLink() {
+        CommercialPolicyService policy = TestTermsDocuments.service();
+        String termsUrl = policy.termsUrl("DECOR");
+        MemoryAudits audits = new MemoryAudits();
+        MemoryInvocations invocations = new MemoryInvocations();
+        invocations.values.add(new DomainToolInvocation("invocation-bare-offer", "key-bare-offer",
+                "any-turn", "session-1", "poc:ana", DomainToolName.PREPARE_TERMS, "hash",
+                DomainToolInvocationStatus.SUCCEEDED, "OK", Map.of("url", termsUrl),
+                NOW, NOW.plusSeconds(1)));
+        MemoryConversation conversations = new MemoryConversation();
+        conversations.value = ReceptionConversation.start("conversation-1", "poc:ana", NOW)
+                .bindContractingUnit("unit-1", "sala", "environment-event", NOW)
+                .selectService("DECOR_INTERIORES", NOW)
+                .presentTerms(NOW.plusSeconds(1));
+        MemoryTranscript transcript = new MemoryTranscript();
+        ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
+                new HermesSessionService(new FakeSessions("Leia os termos em " + termsUrl
+                        + " e responda Aceito. Quer receber avisos opcionais?"), new MemoryLinks()),
+                conversations, new MemoryFacts(), transcript, new MemoryTurns(), policy,
+                new ReceptionTurnCoordinator(), null, invocations,
+                Clock.fixed(NOW.plusSeconds(2), ZoneOffset.UTC));
+        orchestrator.setTermsAcceptanceUseCase(
+                new TermsAcceptanceUseCase(audits, conversations, policy.termsPolicy()));
+        MemoryPreferences preferences = new MemoryPreferences();
+        orchestrator.setNoticePreferenceService(new NoticePreferenceService(preferences, conversations));
+        preferences.granted("poc:ana", "unit-1");
+        NoticePreference before = preferences.find("poc:ana", "unit-1").orElseThrow();
+
+        ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(new InboundConversationEvent(
+                "terms-bare-offer", "poc:ana", ReceptionMessageType.TEXT,
+                "Quero ver os termos", NOW.plusSeconds(2)));
+
+        assertThat(receipt.status()).isEqualTo(ReceptionOrchestrator.TurnStatus.COMPLETED);
+        assertThat(receipt.output().message())
+                .contains(termsUrl, "responda Aceito")
+                .doesNotContain("Quer receber avisos opcionais", "Quer avisos", "AVISOS SIM", "AVISOS NÃO");
+        assertThat(preferences.find("poc:ana", "unit-1")).contains(before);
+        assertThat(conversations.value.activeTermsConsentId()).isNotBlank();
+        assertThat(audits.values).hasSize(1);
+    }
+
+    @Test
     void presentsOneNoticeOfferForJointOrderAndAppliesChoiceToBothUnits() {
         CommercialPolicyService policy = TestTermsDocuments.service();
         String termsUrl = policy.termsUrl("DECOR_PINTURA");
