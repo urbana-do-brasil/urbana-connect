@@ -69,10 +69,14 @@ O fluxo validado localmente usa o ingresso sintético da API:
 encaminha o texto ao Hermes Sessions API, persiste a resposta literal e a
 projeta para o `poc-chat`.
 
-O endpoint `/api/webhook` continua sendo o ingresso legado de WhatsApp da
-aplicação e não é a prova da integração WhatsApp → Hermes. Esse caminho ainda
-usa o fluxo conversacional legado/Gemini e sua migração para Hermes é um
-próximo ticket, fora desta etapa local.
+O endpoint `/api/webhook` usa o fluxo conversacional legado/Gemini por padrão.
+Com `HERMES_CHANNEL_ENABLED=true` (e `HERMES_POC_ENABLED=false`), ele passa a
+usar o adaptador Hermes para o canal oficial do WhatsApp sem ligar o simulador,
+suas rotas, filas ou dados fictícios; a revisão fiscal acompanha o canal quando
+o Asaas está ativo. Os modos, a segurança e a reversão estão em
+[docs/hermes-channel.md](docs/hermes-channel.md). O ingresso sintético
+`/api/poc/conversations/{contactAlias}/messages` continua existindo somente
+com `HERMES_POC_ENABLED=true`.
 
 ## Pré-requisitos de Desenvolvimento
 

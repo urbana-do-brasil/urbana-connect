@@ -61,6 +61,13 @@ whatsapp:
     # when blank, signed-required webhook requests are rejected before parsing.
     app-secret: ${WHATSAPP_APP_SECRET:}
 
+# Real WhatsApp reception through Hermes without the local simulator, its
+# routes, workers or fake fixtures. Default off; HERMES_POC_ENABLED keeps the
+# legacy simulator mode and never turns the simulator on by itself.
+hermes:
+  channel:
+    enabled: ${HERMES_CHANNEL_ENABLED:false}
+
 # Dedicated local targets may acknowledge ingress without activating outbound processing.
 webhook:
   inbox:

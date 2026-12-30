@@ -39,4 +39,11 @@ class OperatorPanelConfigurationTest {
         runner.withPropertyValues("operator.panel.enabled=true", "hermes.poc.enabled=true")
                 .run(context -> assertThat(context).hasSingleBean(OperatorPanelService.class));
     }
+
+    @Test
+    void doesNotWireTheLegacyPanelFromTheChannelAlone() {
+        runner.withPropertyValues("operator.panel.enabled=true", "hermes.channel.enabled=true",
+                        "hermes.poc.enabled=false", "operator.identity.enabled=false")
+                .run(context -> assertThat(context).doesNotHaveBean(OperatorPanelService.class));
+    }
 }

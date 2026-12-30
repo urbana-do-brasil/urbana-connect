@@ -4,7 +4,7 @@ Quando o Asaas exige revisão, o perfil fiscal do pedido fica pendente. O financ
 
 ## Operação
 
-Habilitar Hermes POC e Asaas. Provisionar URBANA_FINANCE_TOKEN apenas na API e entregar a credencial exclusiva ao financeiro por cofre. Valor vazio bloqueia o acesso. Não reutilizar credenciais do painel ou da POC. Manter o caminho interno fora do ingresso público e usar canal protegido. O painel atual não possui permissão financeira.
+Habilitar a recepção Hermes (canal oficial com `HERMES_CHANNEL_ENABLED=true` sem simulador, ou o modo POC existente) e o Asaas (`ASAAS_ENABLED=true`). A revisão fiscal depende da recepção e do Asaas, nunca do simulador isoladamente; em homologação compartilhada use o canal oficial com `HERMES_POC_ENABLED=false`, conforme [hermes-channel.md](../hermes-channel.md). Provisionar URBANA_FINANCE_TOKEN apenas na API e entregar a credencial exclusiva ao financeiro por cofre. Valor vazio bloqueia o acesso com 403. Não reutilizar credenciais do painel ou da POC. Manter o caminho interno fora do ingresso público e usar canal protegido. O painel atual não possui permissão financeira.
 
 Com Authorization Bearer, usar a base /internal/finance/fiscal-reviews.
 

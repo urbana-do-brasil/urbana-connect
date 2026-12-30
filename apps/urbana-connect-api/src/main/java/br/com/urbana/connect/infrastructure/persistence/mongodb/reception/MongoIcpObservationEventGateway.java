@@ -1,14 +1,15 @@
 package br.com.urbana.connect.infrastructure.persistence.mongodb.reception;
 
+import br.com.urbana.connect.application.config.HermesReception;
 import br.com.urbana.connect.domain.reception.model.IcpObservationEvent;
 import br.com.urbana.connect.domain.reception.port.out.IcpObservationEventGateway;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Component;
 
 /** Mongo-backed sink for internal ICP observations, separate from the transcript. */
 @Component
-@ConditionalOnProperty(name = "hermes.poc.enabled", havingValue = "true")
+@ConditionalOnExpression(HermesReception.ENABLED)
 public final class MongoIcpObservationEventGateway implements IcpObservationEventGateway {
     private final SpringDataIcpObservationEventRepository repository;
 

@@ -1,5 +1,6 @@
 package br.com.urbana.connect.application.operator;
 
+import br.com.urbana.connect.application.config.HermesReception;
 import br.com.urbana.connect.application.operator.identity.OperatorIdentity;
 import br.com.urbana.connect.domain.reception.port.out.HumanAttendanceGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
@@ -10,6 +11,7 @@ import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.MongoH
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.MongoReceptionTranscriptGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataHumanAttendanceRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataReceptionMessageRepository;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -34,7 +36,7 @@ public class OperatorReadConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(name = "hermes.poc.enabled", havingValue = "false", matchIfMissing = true)
+    @ConditionalOnExpression(HermesReception.DISABLED)
     public ReceptionTranscriptGateway receptionTranscriptGateway(SpringDataReceptionMessageRepository repository) {
         return new MongoReceptionTranscriptGateway(repository);
     }

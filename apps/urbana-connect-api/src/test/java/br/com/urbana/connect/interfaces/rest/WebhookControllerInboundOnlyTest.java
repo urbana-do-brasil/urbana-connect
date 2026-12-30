@@ -24,6 +24,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest(value = WebhookController.class, properties = {
         "hermes.poc.enabled=false",
+        "hermes.channel.enabled=false",
         "webhook.inbox.worker.enabled=true"
 })
 @Import(SecurityConfig.class)

@@ -1,5 +1,6 @@
 package br.com.urbana.connect.infrastructure.hermes;
 
+import br.com.urbana.connect.application.config.HermesReception;
 import br.com.urbana.connect.domain.reception.port.out.HermesResumeGateway;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -16,7 +17,7 @@ import java.util.Map;
 
 /** HTTP adapter for the versioned PEE-103 internal resume endpoints. */
 @Component
-@ConditionalOnExpression("${hermes.poc.enabled:false} || ${operator.identity.enabled:false}")
+@ConditionalOnExpression(HermesReception.ENABLED + " || ${operator.identity.enabled:false}")
 public final class HttpHermesResumeGateway implements HermesResumeGateway {
     private final RestClient client;
     private final String baseUrl;

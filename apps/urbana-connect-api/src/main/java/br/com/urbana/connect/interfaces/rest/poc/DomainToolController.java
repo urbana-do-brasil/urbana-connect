@@ -1,13 +1,14 @@
 package br.com.urbana.connect.interfaces.rest.poc;
 
+import br.com.urbana.connect.application.config.HermesReception;
 import br.com.urbana.connect.application.reception.tools.DomainToolInvocationUseCase;
 import br.com.urbana.connect.domain.reception.model.DomainToolName;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.validation.Valid;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -24,7 +25,7 @@ import java.util.regex.Pattern;
 
 @RestController
 @RequestMapping("/internal/poc/domain-tools")
-@ConditionalOnProperty(name = "hermes.poc.enabled", havingValue = "true")
+@ConditionalOnExpression(HermesReception.ENABLED)
 public class DomainToolController {
     private static final Set<String> FORBIDDEN_MODEL_IDENTIFIERS = Set.of(
             "contactId", "turnId", "idempotencyKey", "phoneNumber");
