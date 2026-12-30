@@ -1,5 +1,6 @@
 package br.com.urbana.connect.application.reception;
 
+import br.com.urbana.connect.application.config.HermesReception;
 import br.com.urbana.connect.application.security.ExclusiveOperation;
 import br.com.urbana.connect.application.operator.NotifyingHumanHandoffGateway;
 import br.com.urbana.connect.application.operator.OperatorEmailGateway;
@@ -48,6 +49,7 @@ import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.Spring
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataReceptionMessageRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataReceptionTurnRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataPocPendingEventRepository;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -66,7 +68,7 @@ import java.time.Duration;
 /** Hermes reception wiring shared by the local simulator and the WhatsApp POC route. */
 @Configuration
 @EnableScheduling
-@ConditionalOnProperty(name = "hermes.poc.enabled", havingValue = "true")
+@ConditionalOnExpression(HermesReception.ENABLED)
 public class PocReceptionConfiguration {
 
     @Bean
@@ -198,6 +200,7 @@ public class PocReceptionConfiguration {
     }
 
     @Bean
+    @ConditionalOnProperty(name = "hermes.poc.enabled", havingValue = "true")
     public PocPendingEventGateway pocPendingEventGateway(SpringDataPocPendingEventRepository repository,
                                                          MongoTemplate template) {
         return new MongoPocPendingEventGateway(repository, template);
@@ -220,11 +223,13 @@ public class PocReceptionConfiguration {
     }
 
     @Bean
+    @ConditionalOnProperty(name = "hermes.poc.enabled", havingValue = "true")
     public MessageBatcher messageBatcher() {
         return new MessageBatcher();
     }
 
     @Bean
+    @ConditionalOnProperty(name = "hermes.poc.enabled", havingValue = "true")
     public MediaNormalizationService mediaNormalizationService() {
         return new MediaNormalizationService();
     }
@@ -301,6 +306,7 @@ public class PocReceptionConfiguration {
     }
 
     @Bean(initMethod = "recover", destroyMethod = "close")
+    @ConditionalOnProperty(name = "hermes.poc.enabled", havingValue = "true")
     public PocReceptionWorker pocReceptionWorker(ReceptionOrchestrator orchestrator,
                                                  PocPendingEventGateway pendingEvents,
             ReceptionTurnReconciliationService reconciliation,
@@ -311,6 +317,7 @@ public class PocReceptionConfiguration {
     }
 
     @Bean
+    @ConditionalOnProperty(name = "hermes.poc.enabled", havingValue = "true")
     public PocReceptionIngress pocReceptionIngress(ReceptionOrchestrator orchestrator,
                                                    MessageBatcher batcher,
                                                    MediaNormalizationService mediaNormalizationService,
@@ -321,6 +328,7 @@ public class PocReceptionConfiguration {
     }
 
     @Bean
+    @ConditionalOnProperty(name = "hermes.poc.enabled", havingValue = "true")
     public PocReceptionBatchFlushScheduler pocReceptionBatchFlushScheduler(PocReceptionIngress ingress,
                                                                             PocReceptionWorker worker) {
         return new PocReceptionBatchFlushScheduler(ingress, worker, Clock.systemUTC());

@@ -1,5 +1,6 @@
 package br.com.urbana.connect.application.briefing;
 
+import br.com.urbana.connect.application.config.HermesReception;
 import br.com.urbana.connect.domain.minorsconsent.port.out.MinorConsentDisposalGateway;
 import br.com.urbana.connect.application.security.ExclusiveOperation;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.minorsconsent.MongoMinorConsentDisposalGateway;
@@ -27,6 +28,7 @@ import br.com.urbana.connect.infrastructure.persistence.mongodb.briefing.SpringD
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.MongoChannelAddressGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataChannelAddressRepository;
 import br.com.urbana.connect.interfaces.rest.MetaWebhookSignatureFilter;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
@@ -99,7 +101,7 @@ public class BriefingConfiguration {
      * the conditional keeps exactly one gateway in either mode.
      */
     @Bean
-    @ConditionalOnProperty(name = "hermes.poc.enabled", havingValue = "false", matchIfMissing = true)
+    @ConditionalOnExpression(HermesReception.DISABLED)
     public ChannelAddressGateway briefingChannelAddressGateway(
             SpringDataChannelAddressRepository repository) {
         return new MongoChannelAddressGateway(repository);

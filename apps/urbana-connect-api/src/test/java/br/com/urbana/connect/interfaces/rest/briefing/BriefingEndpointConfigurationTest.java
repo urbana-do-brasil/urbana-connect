@@ -16,6 +16,7 @@ import static org.mockito.Mockito.mock;
 class BriefingEndpointConfigurationTest {
     private static final String ASAAS = "urbana.payments.asaas.enabled=true";
     private static final String HERMES_POC = "hermes.poc.enabled=true";
+    private static final String HERMES_CHANNEL = "hermes.channel.enabled=true";
     private static final String FIXTURES = "urbana.briefing.poc-fixtures-enabled=true";
 
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
@@ -42,12 +43,15 @@ class BriefingEndpointConfigurationTest {
         return Stream.of(
                 new Scenario("all flags unset", false),
                 new Scenario("only Hermes POC", false, HERMES_POC),
+                new Scenario("only Hermes channel", false, HERMES_CHANNEL),
+                new Scenario("Hermes channel and fixtures without simulator", false, HERMES_CHANNEL, FIXTURES),
                 new Scenario("only fixtures", false, FIXTURES),
                 new Scenario("Hermes POC and fixtures with payments off", true, HERMES_POC, FIXTURES),
                 new Scenario("only Asaas", true, ASAAS),
                 new Scenario("Asaas and Hermes POC", true, ASAAS, HERMES_POC),
+                new Scenario("Asaas and Hermes channel", true, ASAAS, HERMES_CHANNEL),
                 new Scenario("Asaas and fixtures", true, ASAAS, FIXTURES),
-                new Scenario("all flags on", true, ASAAS, HERMES_POC, FIXTURES));
+                new Scenario("all flags on", true, ASAAS, HERMES_POC, HERMES_CHANNEL, FIXTURES));
     }
 
     private record Scenario(String name, boolean enabled, String... properties) {

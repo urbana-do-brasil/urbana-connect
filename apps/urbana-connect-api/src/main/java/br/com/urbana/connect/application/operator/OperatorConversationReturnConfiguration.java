@@ -1,5 +1,6 @@
 package br.com.urbana.connect.application.operator;
 
+import br.com.urbana.connect.application.config.HermesReception;
 import br.com.urbana.connect.application.funds.AiFundsGate;
 import br.com.urbana.connect.application.reception.HermesSessionService;
 import br.com.urbana.connect.domain.conversation.port.out.WhatsAppMessageGateway;
@@ -78,7 +79,7 @@ public class OperatorConversationReturnConfiguration {
      * the POC adapter, without enabling its simulator routes or workers.
      */
     @Configuration(proxyBeanMethods = false)
-    @ConditionalOnExpression("${operator.identity.enabled:false} && !${hermes.poc.enabled:false}")
+    @ConditionalOnExpression("${operator.identity.enabled:false} && " + HermesReception.DISABLED)
     static class IdentityHermesWiring {
         @Bean
         public AgentSessionLinkGateway operatorHermesSessionLinkGateway(

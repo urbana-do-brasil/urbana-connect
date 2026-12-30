@@ -1,5 +1,6 @@
 package br.com.urbana.connect.interfaces.rest;
 
+import br.com.urbana.connect.application.config.HermesReception;
 import br.com.urbana.connect.application.briefing.BriefingInboundVerifier;
 import br.com.urbana.connect.application.conversation.ConversationFlowService;
 import br.com.urbana.connect.application.conversation.InboundWhatsAppMessage;
@@ -40,7 +41,7 @@ public class WebhookController {
             ObjectProvider<HermesWebhookMessageHandler> hermesWebhookMessageHandler,
             ObjectProvider<WebhookInbox> webhookInbox,
             ObjectProvider<BriefingInboundVerifier> briefingInboundVerifier,
-            @Value("${hermes.poc.enabled:false}") boolean hermesProfileActive,
+            @Value("#{" + HermesReception.ENABLED + "}") boolean hermesProfileActive,
             @Value("${webhook.inbox.worker.enabled:false}") boolean inboundOnlyEnabled) {
         this.verifyToken = verifyToken;
         this.briefingInboundVerifier = briefingInboundVerifier.getIfAvailable();

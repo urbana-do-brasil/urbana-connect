@@ -1,10 +1,11 @@
 package br.com.urbana.connect.interfaces.rest.payment;
 
+import br.com.urbana.connect.application.config.HermesReception;
 import br.com.urbana.connect.application.payment.FiscalReviewService;
 import br.com.urbana.connect.domain.payment.model.FiscalDataTooEarlyException;
 import br.com.urbana.connect.domain.payment.model.PaymentProviderUnavailableException;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -24,7 +25,7 @@ import java.security.MessageDigest;
 
 @RestController
 @RequestMapping("/internal/finance/fiscal-reviews")
-@ConditionalOnProperty(name = {"hermes.poc.enabled", "urbana.payments.asaas.enabled"}, havingValue = "true")
+@ConditionalOnExpression(HermesReception.FISCAL)
 public class FiscalReviewController {
     private final FiscalReviewService service;
     private final String token;
@@ -36,21 +37,24 @@ public class FiscalReviewController {
     }
 
     private void authorize(String authorization) {
-        if (token.isBlank() || !MessageDigest.isEqual(("Bearer " + token).getBytes(StandardCharsets.UTF_8),
-                authorization.getBytes(StandardCharsets.UTF_8))) {
+        if (token.isBlank() || authorization == null
+                || !MessageDigest.isEqual(("Bearer " + token).getBytes(StandardCharsets.UTF_8),
+                        authorization.getBytes(StandardCharsets.UTF_8))) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN);
         }
     }
 
     @GetMapping
-    public ResponseEntity<?> pending(@RequestHeader(HttpHeaders.AUTHORIZATION) String authorization) {
+    public ResponseEntity<?> pending(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
         authorize(authorization);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.pending());
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<?> candidates(@RequestHeader(HttpHeaders.AUTHORIZATION) String authorization,
-                                        @PathVariable String id) {
+    public ResponseEntity<?> candidates(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @PathVariable String id) {
         authorize(authorization);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.candidates(id));
     }
@@ -58,8 +62,9 @@ public class FiscalReviewController {
     public record Selection(String customerId) {}
 
     @PostMapping("/{id}")
-    public ResponseEntity<?> release(@RequestHeader(HttpHeaders.AUTHORIZATION) String authorization,
-                                     @PathVariable String id, @RequestBody Selection selection) {
+    public ResponseEntity<?> release(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @PathVariable String id, @RequestBody Selection selection) {
         authorize(authorization);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(
                 java.util.Map.of("notification", service.release(id, selection.customerId())));
