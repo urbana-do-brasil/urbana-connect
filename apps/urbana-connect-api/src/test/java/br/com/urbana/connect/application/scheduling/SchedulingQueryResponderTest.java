@@ -13,6 +13,58 @@ class SchedulingQueryResponderTest {
     private static final String OTHER_BOOKING = "https://calendar.app.google/fixture-quarto-booking";
 
     @Test
+    void greetingBeforeGenericRequestKeepsAllConfirmedUnits() {
+        var units = List.of(view("one", "Sala 1", "HANDOFF_READY", BOOKING, NOW, null),
+                view("two", "Sala 2", "HANDOFF_READY", OTHER_BOOKING, NOW, null));
+        for (String query : List.of("Bom dia, pode mandar o link da agenda?",
+                "Boa tarde! Pode enviar o link da agenda?", "Olá, tudo bem? Link da agenda?")) {
+            assertThat(SchedulingQueryResponder.respond(units, query).channelMessage())
+                    .as(query).contains(BOOKING, OTHER_BOOKING);
+            assertThat(SchedulingQueryResponder.confirmedLinks(units, query))
+                    .extracting(SchedulingQueryResponder.ConfirmedLink::bookingUrl)
+                    .containsExactlyInAnyOrder(BOOKING, OTHER_BOOKING);
+        }
+    }
+
+    @Test
+    void greetingNeverErasesUnknownNamesOrConflicts() {
+        var units = List.of(view("one", "Sala", "HANDOFF_READY", BOOKING, NOW, null));
+        for (String query : List.of("Bom dia, link da agenda da Sala A?",
+                "Oi, tudo bem? Me manda o link da agenda da Sala 1?",
+                "Bom dia Varanda, link da agenda?", "Link da agenda da Sala Bom Dia?",
+                "Oi, Sala A, link da agenda da Sala?", "Sala A link da agenda?", "Sala O link da agenda?",
+                "Link da agenda da Sala Oi?")) {
+            assertThat(SchedulingQueryResponder.confirmedLinks(units, query)).as(query).isEmpty();
+            assertThat(SchedulingQueryResponder.respond(units, query).channelMessage())
+                    .as(query).isEqualTo(SchedulingQueryResponder.NO_HANDOFF_MESSAGE);
+        }
+    }
+
+    @Test
+    void letterIdentifiersRequireTheCompleteEnvironmentInBothOutputs() {
+        for (String name : List.of("Sala A", "Sala E", "Sala O", "Sala B", "Sala de jantar A")) {
+            var base = view("base", name.substring(0, name.length() - 2), "HANDOFF_READY", BOOKING, NOW, null);
+            var units = List.of(base, view("letter", name, "HANDOFF_READY", OTHER_BOOKING, NOW, null));
+            String query = "Me envie o link da agenda da " + name + ", por favor";
+            assertThat(SchedulingQueryResponder.confirmedLinks(List.of(base), query)).as(name).isEmpty();
+            assertThat(SchedulingQueryResponder.respond(List.of(base), query).channelMessage())
+                    .isEqualTo(SchedulingQueryResponder.NO_HANDOFF_MESSAGE);
+            assertThat(SchedulingQueryResponder.confirmedLinks(units, query))
+                    .extracting(SchedulingQueryResponder.ConfirmedLink::bookingUrl).containsExactly(OTHER_BOOKING);
+            assertThat(SchedulingQueryResponder.respond(units, query).channelMessage())
+                    .contains(OTHER_BOOKING).doesNotContain(BOOKING);
+            String exact = "Link da agenda da " + base.environmentName();
+            assertThat(SchedulingQueryResponder.confirmedLinks(units, exact))
+                    .extracting(SchedulingQueryResponder.ConfirmedLink::bookingUrl).containsExactly(BOOKING);
+            for (String conflict : List.of("Sala B, " + query + " da Sala A", query + " ou Sala C")) {
+                assertThat(SchedulingQueryResponder.confirmedLinks(units, conflict)).isEmpty();
+                assertThat(SchedulingQueryResponder.respond(units, conflict).channelMessage())
+                        .isEqualTo(SchedulingQueryResponder.NO_HANDOFF_MESSAGE);
+            }
+        }
+    }
+
+    @Test
     void wholeQueryRejectsUnknownTargetsAndConflictsEvenWithKnownService() {
         var units = List.of(view("one", "Sala 1", "HANDOFF_READY", BOOKING, NOW, null),
                 view("two", "Sala 2", "HANDOFF_READY", OTHER_BOOKING, NOW, null));

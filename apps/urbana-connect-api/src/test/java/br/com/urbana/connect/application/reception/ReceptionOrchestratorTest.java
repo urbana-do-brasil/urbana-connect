@@ -2554,6 +2554,64 @@ class ReceptionOrchestratorTest {
         verifyNoMoreInteractions(scenario.privateLinks());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"Oi, tudo bem? Me manda o link da agenda da Sala 1?",
+            "Bom dia, pode mandar o link da agenda da Sala 1?"})
+    void greetingSelectsOnlyTheRequestedLink(String query) {
+        String first = "https://calendar.app.google/fixture-booking-sala-3";
+        String second = "https://calendar.app.google/fixture-booking-sala-1";
+        SalaScenario scenario = numberedSalaScenario("unit-sala-3", "Sala 3",
+                "unit-sala-1", "Sala 1", List.of(
+                        handoffView("unit-sala-3", "Sala 3", "HANDOFF_READY", first, null, 1,
+                                NOW.minusSeconds(120), NOW.minusSeconds(90)),
+                        handoffView("unit-sala-1", "Sala 1", "HANDOFF_READY", second, null, 1,
+                                NOW.minusSeconds(90), NOW.minusSeconds(60))));
+        var receipt = scenario.orchestrator().process(new InboundConversationEvent(
+                "leading-ready", "poc:ana", ReceptionMessageType.TEXT,
+                query, NOW.plusSeconds(5)));
+        assertThat(receipt.output().message()).contains(second).doesNotContain(first);
+        verify(scenario.privateLinks()).showSchedulingInSimulator(
+                scenario.conversation(), "Decor Interiores (Sala 1)", second);
+        verifyNoMoreInteractions(scenario.privateLinks());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Me envie o link da agenda da Sala A", "Para a Sala A, envie o link da agenda"})
+    void letteredEnvironmentMissingNeverReturnsSiblingLink(String query) {
+        String link = "https://calendar.app.google/fixture-booking-sala-1";
+        SalaScenario scenario = numberedSalaScenario("unit-sala-1", "Sala",
+                "unit-sala-2", "Sala A", List.of(
+                        handoffView("unit-sala-1", "Sala", "HANDOFF_READY", link, null, 1,
+                                NOW.minusSeconds(120), NOW.minusSeconds(90))));
+        var receipt = scenario.orchestrator().process(new InboundConversationEvent(
+                "leading-missing", "poc:ana", ReceptionMessageType.TEXT,
+                query, NOW.plusSeconds(5)));
+        assertThat(receipt.output().message()).contains("Ainda não há link da agenda confirmado")
+                .doesNotContain(link);
+        assertThat(scenario.sessions().chatCalls).isZero();
+        verifyNoInteractions(scenario.privateLinks());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Me envie o link da agenda da Sala A", "Para a Sala A, envie o link da agenda"})
+    void letteredEnvironmentSelectsOnlyTheRequestedLink(String query) {
+        String first = "https://calendar.app.google/fixture-booking-sala-1";
+        String second = "https://calendar.app.google/fixture-booking-sala-2";
+        SalaScenario scenario = numberedSalaScenario("unit-sala-1", "Sala",
+                "unit-sala-2", "Sala A", List.of(
+                        handoffView("unit-sala-1", "Sala", "HANDOFF_READY", first, null, 1,
+                                NOW.minusSeconds(120), NOW.minusSeconds(90)),
+                        handoffView("unit-sala-2", "Sala A", "HANDOFF_READY", second, null, 1,
+                                NOW.minusSeconds(90), NOW.minusSeconds(60))));
+        var receipt = scenario.orchestrator().process(new InboundConversationEvent(
+                "leading-ready", "poc:ana", ReceptionMessageType.TEXT,
+                query, NOW.plusSeconds(5)));
+        assertThat(receipt.output().message()).contains(second).doesNotContain(first);
+        verify(scenario.privateLinks()).showSchedulingInSimulator(
+                scenario.conversation(), "Decor Interiores (Sala A)", second);
+        verifyNoMoreInteractions(scenario.privateLinks());
+    }
+
     @Test
     void numberedSalaOnlySala1AvailableDoesNotReturnSala1Link() {
         String sala1 = "https://calendar.app.google/fixture-booking-sala-1";

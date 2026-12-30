@@ -23,6 +23,8 @@ public final class SchedulingQueryResponder {
             "A escolha de horário fica disponível depois da confirmação do pagamento e da aprovação da ficha. "
                     + "Ainda não há link da agenda confirmado para esta contratação.";
 
+    private static final Set<String> GREETINGS = Set.of(
+            "oi", "ola", "bom dia", "boa tarde", "boa noite", "tudo bem", "tudo bom");
     private static final Set<String> CONNECTORS = Set.of(
             "de", "da", "do", "das", "dos", "e", "ou", "a", "o", "as", "os", "para", "pra",
             "pro", "com", "sem", "em", "no", "na", "nos", "nas", "um", "uma", "sobre");
@@ -34,7 +36,7 @@ public final class SchedulingQueryResponder {
             "por", "favor", "gentileza", "obrigado", "obrigada", "agradeco", "please", "rapido",
             "logo", "se", "possivel", "puder", "pode", "poderia", "consegue", "envie", "mande",
             "me", "mim", "eu", "quero", "queria", "gostaria", "preciso", "saber", "ja", "foi",
-            "nao", "ainda", "ai", "oi", "ola", "envio", "reenvio", "reenvia", "encaminhe");
+            "nao", "ainda", "ai", "envio", "reenvio", "reenvia", "encaminhe");
 
     private SchedulingQueryResponder() {
     }
@@ -100,15 +102,12 @@ public final class SchedulingQueryResponder {
         }
         // Only a request made entirely of known generic words can list every unit.
         // Keep qualifiers from the entire message, including unknown or conflicting ones.
-        List<String> target = labelTokens(query).stream()
-                .filter(token -> !SchedulingQueryDetector.isSchedulingWord(token))
-                .filter(token -> !REQUEST_WORDS.contains(token))
-                .toList();
+        List<String> target = targetTokens(queryText);
         if (target.isEmpty()) {
             return latest;
         }
         var environments = latest.stream()
-                .filter(view -> sameTokens(labelTokens(view.environmentName()), target))
+                .filter(view -> labelTokens(view.environmentName()).equals(target))
                 .toList();
         if (!environments.isEmpty()) {
             return environments.size() == 1 ? environments : List.of();
@@ -136,9 +135,46 @@ public final class SchedulingQueryResponder {
     }
 
     private static List<String> labelTokens(String text) {
-        return java.util.Arrays.stream(SchedulingQueryDetector.normalize(text).split(" "))
-                .filter(token -> !token.isEmpty() && !CONNECTORS.contains(token))
-                .toList();
+        String normalized = SchedulingQueryDetector.normalize(text);
+        return normalized.isEmpty() ? List.of() : List.of(normalized.split(" "));
+    }
+
+    private static List<String> targetTokens(String text) {
+        List<String> target = new ArrayList<>();
+        boolean opening = true;
+        for (String clause : text.split("[,;:.!?\\n]+")) {
+            String normalized = SchedulingQueryDetector.normalize(clause);
+            if (normalized.isEmpty() || (opening && GREETINGS.contains(normalized))) {
+                continue;
+            }
+            opening = false;
+            List<String> words = List.of(normalized.split(" "));
+            int start = -1;
+            int end = 0;
+            for (int i = 0; i < words.size(); i++) {
+                String word = words.get(i);
+                // A trailing letter belongs to the name ("Sala A"), except for
+                // an article introducing the request itself ("Sala 2 o link").
+                boolean article = word.equals("o") && i > 0 && words.get(i - 1).chars().allMatch(Character::isDigit)
+                        && i + 1 < words.size()
+                        && words.get(i + 1).equals("link");
+                boolean identifier = word.length() == 1 && !article && i > 0
+                        && (i == end || words.get(i - 1).equals("da") || words.get(i - 1).equals("do"));
+                if (!identifier && (CONNECTORS.contains(word) || REQUEST_WORDS.contains(word)
+                        || SchedulingQueryDetector.isSchedulingWord(word))) {
+                    continue;
+                }
+                if (start < 0) {
+                    start = i;
+                }
+                end = i + 1;
+            }
+            if (start >= 0) {
+                // Preserve every interior word, including connectors in compound names.
+                target.addAll(words.subList(start, end));
+            }
+        }
+        return target;
     }
 
     private static boolean matchesService(String service, List<String> target) {
