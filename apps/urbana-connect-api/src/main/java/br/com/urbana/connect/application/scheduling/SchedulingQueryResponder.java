@@ -102,8 +102,7 @@ public final class SchedulingQueryResponder {
         if (latest.isEmpty()) {
             return List.of();
         }
-        String query = SchedulingQueryDetector.normalize(queryText);
-        if (query.isEmpty()) {
+        if (queryText == null || queryText.isBlank()) {
             return latest;
         }
         // Only a request made entirely of known generic words can list every unit.

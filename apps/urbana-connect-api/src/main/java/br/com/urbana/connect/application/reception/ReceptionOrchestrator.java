@@ -1201,7 +1201,7 @@ public final class ReceptionOrchestrator {
         if (contractingOrders != null) {
             Optional<br.com.urbana.connect.domain.reception.model.ContractingOrder> currentOrder =
                     contractingOrders.findByConversationId(conversation.id());
-            if (currentOrder != null && currentOrder.isPresent()) {
+            if (currentOrder.isPresent()) {
                 var currentUnits = currentOrder.orElseThrow().items().stream()
                         .map(item -> item.contractingUnitId())
                         .collect(java.util.stream.Collectors.toSet());

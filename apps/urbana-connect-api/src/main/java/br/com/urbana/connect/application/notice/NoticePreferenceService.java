@@ -276,12 +276,9 @@ public final class NoticePreferenceService {
     }
 
     private static void appendWithoutOfferSentence(StringBuilder kept, String sentence) {
-        if (!mentionsOffer(sentence)) {
-            kept.append(sentence);
-            return;
-        }
         String trimmed = sentence.strip();
-        if (trimmed.isEmpty()) {
+        if (!mentionsOffer(trimmed)) {
+            kept.append(sentence);
             return;
         }
         String terminator = "";
