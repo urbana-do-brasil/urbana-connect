@@ -310,6 +310,58 @@ class SchedulingQueryResponderTest {
     }
 
     @Test
+    void compoundEnvironmentWithRequestWordIsNeverTruncatedToQuarto() {
+        var quarto = view("unit-quarto", "Quarto", "HANDOFF_READY", BOOKING, NOW, null);
+
+        for (String query : List.of("Me envie o link da agenda do Quarto de serviço",
+                "Me envie o link da agenda do Quarto Novo")) {
+            var response = SchedulingQueryResponder.respond(List.of(quarto), query);
+            assertThat(response.channelMessage()).as(query)
+                    .isEqualTo(SchedulingQueryResponder.NO_HANDOFF_MESSAGE)
+                    .doesNotContain(BOOKING, "Decor Interiores (Quarto)");
+            assertThat(SchedulingQueryResponder.confirmedLinks(List.of(quarto), query))
+                    .as(query).isEmpty();
+        }
+
+        String servicoLink = "https://calendar.app.google/fixture-quarto-servico";
+        String novoLink = "https://calendar.app.google/fixture-quarto-novo";
+        var servico = view("unit-servico", "Quarto de serviço", "HANDOFF_READY",
+                servicoLink, NOW, null);
+        var novo = view("unit-novo", "Quarto Novo", "HANDOFF_READY", novoLink, NOW, null);
+        List<SchedulingHandoffService.SchedulingHandoffView> units = List.of(quarto, servico, novo);
+
+        var exactQuarto = SchedulingQueryResponder.respond(units,
+                "Me envie o link da agenda do Quarto");
+        assertThat(exactQuarto.channelMessage())
+                .contains("Decor Interiores (Quarto)", BOOKING)
+                .doesNotContain(servicoLink, novoLink, "Quarto de serviço", "Quarto Novo");
+        assertThat(SchedulingQueryResponder.confirmedLinks(units,
+                "Me envie o link da agenda do Quarto"))
+                .containsExactly(new SchedulingQueryResponder.ConfirmedLink(
+                        "Decor Interiores (Quarto)", BOOKING));
+
+        var exactServico = SchedulingQueryResponder.respond(units,
+                "Me envie o link da agenda do Quarto de serviço");
+        assertThat(exactServico.channelMessage())
+                .contains("Decor Interiores (Quarto de serviço)", servicoLink)
+                .doesNotContain(BOOKING, novoLink, "Decor Interiores (Quarto)");
+        assertThat(SchedulingQueryResponder.confirmedLinks(units,
+                "Me envie o link da agenda do Quarto de serviço"))
+                .containsExactly(new SchedulingQueryResponder.ConfirmedLink(
+                        "Decor Interiores (Quarto de serviço)", servicoLink));
+
+        var exactNovo = SchedulingQueryResponder.respond(units,
+                "Me envie o link da agenda do Quarto Novo");
+        assertThat(exactNovo.channelMessage())
+                .contains("Decor Interiores (Quarto Novo)", novoLink)
+                .doesNotContain(BOOKING, servicoLink, "Decor Interiores (Quarto)");
+        assertThat(SchedulingQueryResponder.confirmedLinks(units,
+                "Me envie o link da agenda do Quarto Novo"))
+                .containsExactly(new SchedulingQueryResponder.ConfirmedLink(
+                        "Decor Interiores (Quarto Novo)", novoLink));
+    }
+
+    @Test
     void namedUnitWithoutAHandoffNeverFallsBackToAnotherUnitsLink() {
         List<SchedulingHandoffService.SchedulingHandoffView> handoffs = List.of(
                 view("unit-sala", "Sala", "HANDOFF_READY", BOOKING, NOW, null));

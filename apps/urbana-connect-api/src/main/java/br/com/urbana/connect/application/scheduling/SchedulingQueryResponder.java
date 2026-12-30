@@ -25,6 +25,12 @@ public final class SchedulingQueryResponder {
 
     private static final Set<String> GREETINGS = Set.of(
             "oi", "ola", "bom dia", "boa tarde", "boa noite", "tudo bem", "tudo bom");
+    private static final Set<String> TRAILING_REQUEST_WORDS = Set.of(
+            "por", "favor", "gentileza", "obrigado", "obrigada", "agradeco", "please", "rapido", "logo",
+            "se", "possivel", "puder", "agora", "hoje", "aqui",
+            "pode", "poderia", "consegue", "envie", "mande", "reenvie", "reenviar", "enviar", "mandar",
+            "me", "mim", "eu", "quero", "queria", "gostaria", "preciso", "saber",
+            "link", "url", "agenda", "agendamento", "agendar");
     private static final Set<String> CONNECTORS = Set.of(
             "de", "da", "do", "das", "dos", "e", "ou", "a", "o", "as", "os", "para", "pra",
             "pro", "com", "sem", "em", "no", "na", "nos", "nas", "um", "uma", "sobre");
@@ -149,33 +155,103 @@ public final class SchedulingQueryResponder {
             }
             opening = false;
             List<String> words = List.of(normalized.split(" "));
-            int start = -1;
-            int end = 0;
-            for (int i = 0; i < words.size(); i++) {
-                String word = words.get(i);
-                // A trailing letter belongs to the name ("Sala A"), except for
-                // an article introducing the request itself ("Sala 2 o link").
-                boolean article = word.equals("o") && i > 0 && words.get(i - 1).chars().allMatch(Character::isDigit)
-                        && i + 1 < words.size()
-                        && words.get(i + 1).equals("link");
-                boolean identifier = word.length() == 1 && !article && i > 0
-                        && (i == end || words.get(i - 1).equals("da") || words.get(i - 1).equals("do"));
-                if (!identifier && (CONNECTORS.contains(word) || REQUEST_WORDS.contains(word)
-                        || SchedulingQueryDetector.isSchedulingWord(word))) {
-                    continue;
-                }
-                if (start < 0) {
-                    start = i;
-                }
-                end = i + 1;
-            }
-            if (start >= 0) {
-                // Preserve every interior word, including connectors in compound names.
-                target.addAll(words.subList(start, end));
+            AgendaMarker marker = agendaMarker(words);
+            if (marker != null) {
+                addPhrase(target, words, 0, marker.start());
+                addTrailingPhrase(target, words, marker.end(), words.size());
+            } else {
+                addPhrase(target, words, 0, words.size());
             }
         }
         return target;
     }
+
+    /**
+     * Keeps the complete target phrase after the agenda marker (including
+     * interior connectors and words that also appear in request sentences,
+     * such as "serviço" or "novo"). Only bounded trailing courtesy/request
+     * text is removed; unknown words remain so they can reject the match.
+     */
+    private static void addTrailingPhrase(List<String> target, List<String> words, int from, int to) {
+        int start = from;
+        while (start < to && CONNECTORS.contains(words.get(start))) {
+            start++;
+        }
+        int end = trimTrailing(words, start, to);
+        if (start < end && !allGenericRequestTokens(words.subList(start, end))) {
+            target.addAll(words.subList(start, end));
+        }
+    }
+
+    private static void addPhrase(List<String> target, List<String> words, int from, int to) {
+        int start = from;
+        while (start < to && isGenericRequestToken(words.get(start))) {
+            start++;
+        }
+        int end = trimTrailing(words, start, to);
+        if (start < end) {
+            target.addAll(words.subList(start, end));
+        }
+    }
+
+    private static int trimTrailing(List<String> words, int start, int to) {
+        int end = to;
+        while (end > start) {
+            String word = words.get(end - 1);
+            if (TRAILING_REQUEST_WORDS.contains(word)) {
+                end--;
+                continue;
+            }
+            if (CONNECTORS.contains(word) && !isLabelIdentifier(words, end - 1)) {
+                end--;
+                continue;
+            }
+            break;
+        }
+        return end;
+    }
+
+    private static boolean isLabelIdentifier(List<String> words, int index) {
+        String word = words.get(index);
+        if (word.length() != 1 || index == 0) {
+            return false;
+        }
+        boolean article = word.equals("o") && words.get(index - 1).chars().allMatch(Character::isDigit)
+                && index + 1 < words.size()
+                && (words.get(index + 1).equals("link") || words.get(index + 1).equals("url"));
+        return !article;
+    }
+
+    private static boolean isGenericRequestToken(String word) {
+        return CONNECTORS.contains(word) || REQUEST_WORDS.contains(word)
+                || SchedulingQueryDetector.isSchedulingWord(word);
+    }
+
+    private static boolean allGenericRequestTokens(List<String> words) {
+        return words.stream().allMatch(SchedulingQueryResponder::isGenericRequestToken);
+    }
+
+    private static AgendaMarker agendaMarker(List<String> words) {
+        for (int index = 0; index < words.size(); index++) {
+            String word = words.get(index);
+            if (!word.equals("link") && !word.equals("url")) {
+                continue;
+            }
+            int subject = index + 1;
+            if (subject < words.size() && (CONNECTORS.contains(words.get(subject))
+                    || words.get(subject).equals("para") || words.get(subject).equals("pra")
+                    || words.get(subject).equals("pro"))) {
+                subject++;
+            }
+            if (subject < words.size() && (words.get(subject).equals("agenda")
+                    || words.get(subject).equals("agendamento") || words.get(subject).equals("agendar"))) {
+                return new AgendaMarker(index, subject + 1);
+            }
+        }
+        return null;
+    }
+
+    private record AgendaMarker(int start, int end) { }
 
     private static boolean matchesService(String service, List<String> target) {
         List<String> name = labelTokens(service);
