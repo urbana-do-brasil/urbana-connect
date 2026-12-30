@@ -381,8 +381,7 @@ class StatefulDomainToolServiceTest {
                 .containsExactly("NÃO INFORMADO", "NÃO INFORMADO", "NÃO INFORMADO");
         assertThat(facts.values).extracting(CustomerFact::confidence)
                 .containsOnly(FactConfidence.CONFIRMED);
-        @SuppressWarnings("unchecked")
-        List<String> missing = (List<String>) tools.execute(DomainToolName.GET_CUSTOMER_PROFILE,
+        List<?> missing = (List<?>) tools.execute(DomainToolName.GET_CUSTOMER_PROFILE,
                 "contact-1", Map.of(), context("message-occupation-unknown")).get("missingIcpFields");
         assertThat(missing).isEmpty();
     }
@@ -411,8 +410,7 @@ class StatefulDomainToolServiceTest {
                             org.assertj.core.groups.Tuple.tuple("PRONOUN_PREFERENCE", "NÃO INFORMADO", FactConfidence.CONFIRMED),
                             org.assertj.core.groups.Tuple.tuple("FIRST_TIME_HIRING", "NÃO INFORMADO", FactConfidence.CONFIRMED),
                             org.assertj.core.groups.Tuple.tuple("OCCUPATION", "NÃO INFORMADO", FactConfidence.CONFIRMED));
-            @SuppressWarnings("unchecked")
-            List<String> missing = (List<String>) tools.execute(DomainToolName.GET_CUSTOMER_PROFILE,
+            List<?> missing = (List<?>) tools.execute(DomainToolName.GET_CUSTOMER_PROFILE,
                     "contact-1", Map.of(), context("message-skip")).get("missingIcpFields");
             assertThat(missing).isEmpty();
         }

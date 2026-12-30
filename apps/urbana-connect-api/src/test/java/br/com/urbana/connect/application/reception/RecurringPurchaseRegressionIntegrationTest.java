@@ -946,9 +946,14 @@ class RecurringPurchaseRegressionIntegrationTest {
                         "RECEIVED", reference, false));
     }
 
-    @SuppressWarnings("unchecked")
     private String briefingUrl(Map<String, Object> prepared, int index) {
-        List<Map<String, Object>> items = (List<Map<String, Object>>) prepared.get("items");
-        return items.get(index).get("briefingUrl").toString();
+        assertThat(prepared.get("items")).isInstanceOf(List.class);
+        List<?> items = (List<?>) prepared.get("items");
+        assertThat(items).hasSizeGreaterThan(index);
+        Object item = items.get(index);
+        assertThat(item).isInstanceOf(Map.class);
+        Map<?, ?> itemMap = (Map<?, ?>) item;
+        assertThat(itemMap.get("briefingUrl")).isNotNull();
+        return itemMap.get("briefingUrl").toString();
     }
 }
