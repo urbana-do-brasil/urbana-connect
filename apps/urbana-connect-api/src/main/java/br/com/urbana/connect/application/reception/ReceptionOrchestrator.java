@@ -1536,14 +1536,15 @@ public final class ReceptionOrchestrator {
                 },
                 thresholdNanos, TimeUnit.NANOSECONDS);
         try {
+            if (leases == null) {
+                return hermes.chat(contactId, request, () ->
+                        paidInferenceAllowed() && conversations.findByContactId(contactId)
+                                .map(conversation -> !conversation.isHuman()).orElse(false));
+            }
             return hermes.chat(contactId, request, () ->
                     paidInferenceAllowed() && conversations.findByContactId(contactId)
                             .map(conversation -> !conversation.isHuman()).orElse(false),
-                    sessionId -> {
-                        if (leases != null) {
-                            leases.transferCurrent(sessionId);
-                        }
-                    });
+                    leases::transferCurrent);
         } finally {
             chatFinished.set(true);
             if (!delayedRecorded.get()
