@@ -433,10 +433,10 @@ public final class BriefingLinkDeliveryService {
             return RequestSelection.generic();
         }
         List<UnitBriefing> byEnvironment = catalog.stream()
-                .filter(unit -> containsPhrase(text, normalize(unit.environmentLabel())))
+                .filter(unit -> containsCompleteLabel(text, normalize(unit.environmentLabel())))
                 .toList();
         List<UnitBriefing> byService = catalog.stream()
-                .filter(unit -> containsPhrase(text, normalize(unit.serviceName())))
+                .filter(unit -> containsCompleteLabel(text, normalize(unit.serviceName())))
                 .toList();
         List<UnitBriefing> matches;
         if (!byEnvironment.isEmpty() && !byService.isEmpty()) {
@@ -469,7 +469,7 @@ public final class BriefingLinkDeliveryService {
             return false;
         }
         for (String token : remaining.trim().split("\\s+")) {
-            if (token.isBlank() || token.chars().allMatch(Character::isDigit)) {
+            if (token.isBlank()) {
                 continue;
             }
             if (!GENERIC_REQUEST_WORDS.contains(token)) {
@@ -513,12 +513,43 @@ public final class BriefingLinkDeliveryService {
         return List.copyOf(labels);
     }
 
-    private static boolean containsPhrase(String text, String phrase) {
+    /**
+     * Matches the complete label phrase, never a prefix: a short label such
+     * as "Sala" must not match "Sala 2" or "Sala A". The next word may be a
+     * connector inside a longer compound label, which the unknown-token check
+     * then rejects when it is not part of the matched label.
+     */
+    private static boolean containsCompleteLabel(String text, String phrase) {
         if (text.isEmpty() || phrase.isEmpty()) {
             return false;
         }
-        return Pattern.compile("(?<![a-z0-9])" + Pattern.quote(phrase) + "(?![a-z0-9])")
-                .matcher(text).find();
+        List<String> textTokens = List.of(text.split(" "));
+        List<String> labelTokens = List.of(phrase.split(" "));
+        if (labelTokens.size() > textTokens.size()) {
+            return false;
+        }
+        for (int start = 0; start <= textTokens.size() - labelTokens.size(); start++) {
+            boolean matches = true;
+            for (int offset = 0; offset < labelTokens.size(); offset++) {
+                if (!textTokens.get(start + offset).equals(labelTokens.get(offset))) {
+                    matches = false;
+                    break;
+                }
+            }
+            if (!matches) {
+                continue;
+            }
+            int next = start + labelTokens.size();
+            if (next < textTokens.size() && suffixIdentifier(textTokens.get(next))) {
+                continue;
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private static boolean suffixIdentifier(String token) {
+        return token.length() == 1 || token.chars().allMatch(Character::isDigit);
     }
 
     private static String normalize(String value) {

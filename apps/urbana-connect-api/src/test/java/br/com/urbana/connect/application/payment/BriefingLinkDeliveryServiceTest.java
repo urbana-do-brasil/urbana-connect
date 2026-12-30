@@ -439,6 +439,78 @@ class BriefingLinkDeliveryServiceTest {
     }
 
     @Test
+    void briefingReissueRejectsNumberedAndLetteredSuffixesMissingFromShortEnvironment() {
+        MemoryCharges charges = new MemoryCharges();
+        charges.current = releasedCharge("old-hash");
+        var service = service(new MemoryConversations(conversation()), charges,
+                new MemoryJointCharges(), BASE, new MemoryRetentions());
+
+        for (String query : List.of("Pode reenviar o link do briefing da Sala 2?",
+                "Pode reenviar o link do briefing da Sala A?")) {
+            var result = service.reissueRequestedLink(CONTACT, query, NOW.plusSeconds(30));
+            assertThat(result.outcome()).as(query)
+                    .isEqualTo(BriefingLinkDeliveryService.ReissueResult.Outcome.UNKNOWN_UNIT);
+            assertThat(result.linkOptional()).as(query).isEmpty();
+            assertThat(result.environmentLabel()).as(query).isNull();
+            assertThat(charges.saves).as(query).isEmpty();
+            assertThat(charges.current.briefingTokenHash()).as(query).isEqualTo("old-hash");
+        }
+    }
+
+    @Test
+    void briefingReissueSelectsExactCoexistingShortNumberedAndLetteredLabels() {
+        MemoryCharges charges = new MemoryCharges();
+        charges.current = pendingNewPurchaseCharge();
+        MemoryJointCharges joints = new MemoryJointCharges(releasedJointWithSuffixLabels());
+        var service = service(newPurchase(), charges, joints, BASE, new MemoryRetentions());
+
+        Map<String, String> queries = new LinkedHashMap<>();
+        queries.put("Pode reenviar o link do briefing da Sala?", "unit-sala");
+        queries.put("Pode reenviar o link do briefing da Sala 2?", "unit-sala-2");
+        queries.put("Pode reenviar o link do briefing da Sala A?", "unit-sala-a");
+        Map<String, String> hashes = new LinkedHashMap<>(Map.of(
+                "unit-sala", "hash-sala",
+                "unit-sala-2", "hash-sala-2",
+                "unit-sala-a", "hash-sala-a"));
+        for (Map.Entry<String, String> entry : queries.entrySet()) {
+            String query = entry.getKey();
+            String selected = entry.getValue();
+            var result = service.reissueRequestedLink(CONTACT, query, NOW.plusSeconds(30));
+            assertThat(result.outcome()).as(query)
+                    .isEqualTo(BriefingLinkDeliveryService.ReissueResult.Outcome.REISSUED);
+            assertThat(result.unitId()).as(query).isEqualTo(selected);
+            String selectedToken = tokenOf(result.linkOptional().orElseThrow());
+            Map<String, String> expectedHashes = new LinkedHashMap<>(hashes);
+            expectedHashes.put(selected, hash(selectedToken));
+            for (Map.Entry<String, String> hashEntry : expectedHashes.entrySet()) {
+                assertThat(joints.current.itemByContractingUnitId(hashEntry.getKey()).orElseThrow()
+                        .briefingTokenHash()).as(query + " " + hashEntry.getKey())
+                        .isEqualTo(hashEntry.getValue());
+                hashes.put(hashEntry.getKey(), hashEntry.getValue());
+            }
+        }
+        int savesBeforeUnknown = joints.saves.size();
+        Map<String, String> hashesBeforeUnknown = Map.of(
+                "unit-sala", joints.current.itemByContractingUnitId("unit-sala").orElseThrow().briefingTokenHash(),
+                "unit-sala-2", joints.current.itemByContractingUnitId("unit-sala-2").orElseThrow().briefingTokenHash(),
+                "unit-sala-a", joints.current.itemByContractingUnitId("unit-sala-a").orElseThrow().briefingTokenHash());
+
+        var unknown = service.reissueRequestedLink(CONTACT,
+                "Pode reenviar o link do briefing da Sala B?", NOW.plusSeconds(31));
+
+        assertThat(unknown.outcome())
+                .isEqualTo(BriefingLinkDeliveryService.ReissueResult.Outcome.UNKNOWN_UNIT);
+        assertThat(unknown.linkOptional()).isEmpty();
+        assertThat(joints.saves).hasSize(savesBeforeUnknown);
+        assertThat(joints.current.itemByContractingUnitId("unit-sala").orElseThrow().briefingTokenHash())
+                .isEqualTo(hashesBeforeUnknown.get("unit-sala"));
+        assertThat(joints.current.itemByContractingUnitId("unit-sala-2").orElseThrow().briefingTokenHash())
+                .isEqualTo(hashesBeforeUnknown.get("unit-sala-2"));
+        assertThat(joints.current.itemByContractingUnitId("unit-sala-a").orElseThrow().briefingTokenHash())
+                .isEqualTo(hashesBeforeUnknown.get("unit-sala-a"));
+    }
+
+    @Test
     void twoSalasWithDifferentServicesAreDisambiguatedByEnvironmentAndService() {
         MemoryCharges charges = new MemoryCharges();
         charges.current = pendingNewPurchaseCharge();
@@ -778,6 +850,24 @@ class BriefingLinkDeliveryServiceTest {
                         Map.of(unitId, hash), "joint-idem-" + unitId, NOW)
                 .activate(new AsaasPixCharge("pay-" + unitId, "PENDING",
                         "https://sandbox.asaas.com/i/pay-" + unitId, "PIX", null, null),
+                        NOW.plusSeconds(1))
+                .makeCurrent(NOW.plusSeconds(2))
+                .release(NOW.plusSeconds(3));
+    }
+
+    private static JointCharge releasedJointWithSuffixLabels() {
+        List<JointChargeItemDraft> drafts = List.of(
+                draft("unit-sala", "Sala", "DECOR_INTERIORES", "Decor Interiores"),
+                draft("unit-sala-2", "Sala 2", "DECOR_INTERIORES", "Decor Interiores"),
+                draft("unit-sala-a", "Sala A", "DECOR_INTERIORES", "Decor Interiores"));
+        Map<String, String> hashes = Map.of(
+                "unit-sala", "hash-sala",
+                "unit-sala-2", "hash-sala-2",
+                "unit-sala-a", "hash-sala-a");
+        return JointCharge.pendingCreation("joint-suffix-labels", CONTACT, "conversation-1",
+                        drafts, hashes, "joint-suffix-labels-idem", NOW)
+                .activate(new AsaasPixCharge("pay-joint-suffix-labels", "PENDING",
+                        "https://sandbox.asaas.com/i/pay-joint-suffix-labels", "PIX", null, null),
                         NOW.plusSeconds(1))
                 .makeCurrent(NOW.plusSeconds(2))
                 .release(NOW.plusSeconds(3));
