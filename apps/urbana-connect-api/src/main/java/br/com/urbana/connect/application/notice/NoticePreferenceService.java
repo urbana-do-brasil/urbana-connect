@@ -202,7 +202,7 @@ public final class NoticePreferenceService {
     }
 
     public static boolean containsOffer(String text) {
-        String normalized = normalize(text);
+        String normalized = normalize(Objects.toString(text, ""));
         return normalized.contains("AVISOS SIM") && normalized.contains("AVISOS NAO");
     }
 
@@ -403,7 +403,7 @@ public final class NoticePreferenceService {
         if (OPT_OUT_REPLY_ID.equals(normalizedId)) {
             return Optional.of(NoticePreferenceStatus.WITHDRAWN);
         }
-        String normalizedText = normalize(text);
+        String normalizedText = normalize(Objects.toString(text, ""));
         if (GRANT_PHRASES.contains(normalizedText)) {
             return Optional.of(NoticePreferenceStatus.GRANTED);
         }
@@ -414,9 +414,6 @@ public final class NoticePreferenceService {
     }
 
     private static String normalize(String value) {
-        if (value == null) {
-            return "";
-        }
         return java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFD)
                 .replaceAll("\\p{M}+", "")
                 .toUpperCase(Locale.ROOT)
