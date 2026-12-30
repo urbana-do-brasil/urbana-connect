@@ -64,6 +64,7 @@ public final class OperationalNoticeService {
     public static final String IN_FLIGHT = "IN_FLIGHT";
     public static final String DELIVERY_UNKNOWN = "DELIVERY_UNKNOWN";
     public static final String DELIVERY_REJECTED = "DELIVERY_REJECTED";
+    public static final String RETRY_BACKOFF = "RETRY_BACKOFF";
     public static final String DELIVERY_UNCERTAIN = "DELIVERY_UNCERTAIN";
     public static final String BRIEFING_DISPOSING = "BRIEFING_DISPOSING";
     public static final String BRIEFING_DISPOSED = "BRIEFING_DISPOSED";
@@ -205,11 +206,17 @@ public final class OperationalNoticeService {
         if (!properties.isEnabled()) {
             return Optional.empty();
         }
-        return Optional.of(enqueue(OperationalNotice.briefingApproved(handoff.id(),
+        OperationalNotice current = enqueue(OperationalNotice.briefingApproved(handoff.id(),
                 handoff.briefingId(), handoff.briefingRevision(), handoff.chargeId(),
                 handoff.contractingUnitId(), handoff.conversationId(), handoff.contactId(),
                 handoff.serviceType(), handoff.serviceName(), handoff.environmentName(),
-                handoff.bookingUrl(), clock.instant())));
+                handoff.bookingUrl(), clock.instant()));
+        if (current.status() == NoticeStatus.CANCELLED
+                && CONSENT_WITHDRAWN.equals(current.blockedReason())) {
+            return Optional.of(notices.rearmCancelledBriefingApproval(
+                    current.id(), current.version(), clock.instant()).orElse(current));
+        }
+        return Optional.of(current);
     }
 
     public Optional<OperationalNotice> find(String noticeId) {
@@ -234,17 +241,7 @@ public final class OperationalNoticeService {
         }
         recover();
         int sent = 0;
-        Instant now = clock.instant();
         for (OperationalNotice notice : notices.findPending()) {
-            if (DELIVERY_REJECTED.equals(notice.blockedReason())
-                    && notice.lastAttemptAt() != null
-                    && now.isBefore(notice.lastAttemptAt().plus(properties.effectiveSendTimeout()))) {
-                // A known rejection may be permanent (for example, an invalid
-                // recipient). Do not hammer the provider on every tick; keep
-                // the retry available for an authorized operator after the
-                // same send-timeout window.
-                continue;
-            }
             try {
                 if (dispatch(notice.id()).sent()) {
                     sent++;
@@ -297,6 +294,15 @@ public final class OperationalNoticeService {
             }
 
             Instant now = clock.instant();
+            if (DELIVERY_REJECTED.equals(notice.blockedReason())
+                    && notice.lastAttemptAt() != null
+                    && now.isBefore(notice.lastAttemptAt().plus(properties.effectiveSendTimeout()))) {
+                // A known rejection may be permanent (for example, an invalid
+                // recipient). Do not hammer the provider on every tick; keep
+                // the retry available after the same send-timeout window.
+                return NoticeDispatchResult.waiting(notice.id(), NoticeStatus.PENDING,
+                        RETRY_BACKOFF);
+            }
             Gate gate = gate(notice, now);
             if (gate.reason() != null) {
                 return waitOrCancel(notice, gate.reason(), now);

@@ -9,8 +9,6 @@ import java.util.Optional;
 
 /** Extracts the terms resource from the safe tool payload shapes. */
 final class TermsPresentationResources {
-    static final String LOCAL_VERSION = "2026-12-01";
-
     private TermsPresentationResources() {
     }
 
@@ -63,6 +61,6 @@ final class TermsPresentationResources {
     }
 
     static String version(String resource) {
-        return resource.endsWith("-" + LOCAL_VERSION + ".pdf") ? LOCAL_VERSION : null;
+        return TermsDocumentPolicy.version(resource);
     }
 }

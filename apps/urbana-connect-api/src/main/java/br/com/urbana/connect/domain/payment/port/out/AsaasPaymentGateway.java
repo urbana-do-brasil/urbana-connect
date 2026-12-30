@@ -37,6 +37,26 @@ public interface AsaasPaymentGateway {
     }
 
     /**
+     * Reconciles an automatically bound customer after the document lookup.
+     * The lookup must resolve the tax id to exactly the bound customer before
+     * any phone update. Empty, ambiguous, inconsistent or different-customer
+     * results require review and must not create or update another customer.
+     */
+    default AsaasCustomer reconcileBoundCustomer(String customerId, AsaasCustomerRequest request) {
+        throw new PaymentProviderUnavailableException(
+                "Asaas bound customer reconciliation is not supported by this adapter");
+    }
+
+    /**
+     * Updates the phone of an already-bound provider customer without repeating
+     * the document lookup. Used only when finance explicitly chose the customer
+     * and duplicate registrations must not reopen that decision.
+     */
+    default void reconcileCustomerPhone(String customerId, String phone) {
+        // Adapters without a direct customer update keep the bound customer unchanged.
+    }
+
+    /**
      * Creates the provider-hosted single-payment credit-card checkout. The
      * application never receives or forwards card number, CVV or holder data.
      */

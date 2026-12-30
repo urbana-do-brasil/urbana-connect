@@ -10,11 +10,14 @@ import br.com.urbana.connect.domain.reception.port.out.ContractingOrderGateway;
 import br.com.urbana.connect.domain.reception.port.out.ReceptionConversationGateway;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Explicit, unit-scoped notice opt-in and withdrawal. The offer is independent
@@ -31,10 +34,16 @@ import java.util.Set;
 public final class NoticePreferenceService {
     public static final String OFFER_TEXT =
             "Quer receber avisos opcionais desta contratação no WhatsApp? "
-                    + "Você pode seguir sem responder. O link de agendamento faz parte da contratação. "
+                    + "A escolha é opcional e não impede a contratação: você pode seguir sem responder. "
+                    + "O link de agendamento faz parte da contratação. "
                     + "Se quiser, envie AVISOS SIM ou AVISOS NÃO em outra mensagem, antes ou depois de Aceito.";
     public static final String OPT_IN_REPLY_ID = "NOTICE_OPT_IN";
     public static final String OPT_OUT_REPLY_ID = "NOTICE_OPT_OUT";
+
+    private static final Pattern URL_PATTERN = Pattern.compile("https?://\\S+");
+    private static final Pattern URL_PLACEHOLDER = Pattern.compile("@@URL\\d+@@");
+    private static final Pattern CLAUSE_DELIMITER = Pattern.compile(
+            "(?iu)(\\s+(?:e|ou|mas)(?=\\s|[,;])\\s*,?\\s*|\\s*,\\s*(?!\\d)|\\s*;\\s*)");
 
     private static final Set<String> GRANT_PHRASES = Set.of(
             "AVISOS SIM", "SIM AVISOS", "QUERO RECEBER AVISOS", "QUERO OS AVISOS",
@@ -193,8 +202,193 @@ public final class NoticePreferenceService {
     }
 
     public static boolean containsOffer(String text) {
-        String normalized = normalize(text);
+        String normalized = normalize(Objects.toString(text, ""));
         return normalized.contains("AVISOS SIM") && normalized.contains("AVISOS NAO");
+    }
+
+    /**
+     * Backend-owned offer. Any notice question written by the model is
+     * removed before appending the single canonical offer, so the customer
+     * reads the optionality and response order once and only once.
+     */
+    public static String withOffer(String text) {
+        String base = withoutOffer(text);
+        return base.isBlank() ? OFFER_TEXT : base + "\n\n" + OFFER_TEXT;
+    }
+
+    /**
+     * Removes a notice offer from model wording while preserving terms links,
+     * the acceptance instruction and unrelated sentences.
+     */
+    public static String withoutOffer(String text) {
+        if (text == null || text.isBlank()) {
+            return "";
+        }
+        if (text.contains(OFFER_TEXT)) {
+            text = text.replace(OFFER_TEXT, " ").trim();
+            if (text.isEmpty()) {
+                return "";
+            }
+        }
+        List<String> urls = new ArrayList<>();
+        Matcher urlMatcher = URL_PATTERN.matcher(text);
+        StringBuffer protectedText = new StringBuffer();
+        while (urlMatcher.find()) {
+            urls.add(urlMatcher.group());
+            urlMatcher.appendReplacement(protectedText,
+                    Matcher.quoteReplacement("@@URL" + (urls.size() - 1) + "@@"));
+        }
+        urlMatcher.appendTail(protectedText);
+        String value = protectedText.toString();
+        StringBuilder kept = new StringBuilder();
+        int start = 0;
+        int length = value.length();
+        for (int i = 0; i < length; i++) {
+            char current = value.charAt(i);
+            boolean newline = current == '\n';
+            boolean terminator = (current == '.' || current == '!' || current == '?')
+                    && (i + 1 == length || Character.isWhitespace(value.charAt(i + 1)));
+            if (!newline && !terminator) {
+                continue;
+            }
+            int end = newline ? i : i + 1;
+            appendWithoutOfferSentence(kept, value.substring(start, end));
+            if (newline) {
+                kept.append('\n');
+            } else if (i + 1 < length) {
+                kept.append(' ');
+            }
+            start = i + 1;
+        }
+        if (start < length) {
+            appendWithoutOfferSentence(kept, value.substring(start));
+        }
+        String result = kept.toString()
+                .replaceAll("[ \\t]+", " ")
+                .replaceAll(" *\\n *", "\n")
+                .replaceAll("\\n{3,}", "\n\n")
+                .replaceAll("\\s+([.,!?])", "$1")
+                .trim();
+        for (int i = 0; i < urls.size(); i++) {
+            result = result.replace("@@URL" + i + "@@", urls.get(i));
+        }
+        return result;
+    }
+
+    private static void appendWithoutOfferSentence(StringBuilder kept, String sentence) {
+        String trimmed = sentence.strip();
+        if (!mentionsOffer(trimmed)) {
+            kept.append(sentence);
+            return;
+        }
+        String terminator = "";
+        char last = trimmed.charAt(trimmed.length() - 1);
+        String body = trimmed;
+        if (last == '.' || last == '!' || last == '?') {
+            terminator = String.valueOf(last);
+            body = trimmed.substring(0, trimmed.length() - 1).stripTrailing();
+        }
+        List<Clause> keptClauses = new ArrayList<>();
+        List<String> orphanUrls = new ArrayList<>();
+        for (Clause clause : splitClauses(body)) {
+            String part = clause.text();
+            if (part.isBlank()) {
+                continue;
+            }
+            boolean offerPart = mentionsOffer(part) || isOfferFragment(part);
+            if (offerPart) {
+                Matcher url = URL_PLACEHOLDER.matcher(part);
+                while (url.find()) {
+                    if (!orphanUrls.contains(url.group())) {
+                        orphanUrls.add(url.group());
+                    }
+                }
+                continue;
+            }
+            keptClauses.add(new Clause(part.strip(),
+                    keptClauses.isEmpty() ? "" : clause.delimiter()));
+        }
+        String rebuilt = joinClauses(keptClauses);
+        for (String url : orphanUrls) {
+            if (!rebuilt.contains(url)) {
+                rebuilt = rebuilt.isBlank() ? url : rebuilt + " " + url;
+            }
+        }
+        if (rebuilt.isBlank()) {
+            return;
+        }
+        if (!terminator.isEmpty() && !rebuilt.matches(".*[.!?]$")) {
+            rebuilt = rebuilt + terminator;
+        }
+        kept.append(capitalizeFirst(rebuilt));
+    }
+
+    private static List<Clause> splitClauses(String sentence) {
+        List<Clause> clauses = new ArrayList<>();
+        Matcher matcher = CLAUSE_DELIMITER.matcher(sentence);
+        String delimiter = "";
+        int start = 0;
+        while (matcher.find()) {
+            clauses.add(new Clause(sentence.substring(start, matcher.start()), delimiter));
+            delimiter = matcher.group(1);
+            start = matcher.end();
+        }
+        clauses.add(new Clause(sentence.substring(start), delimiter));
+        return clauses;
+    }
+
+    private static String joinClauses(List<Clause> clauses) {
+        StringBuilder joined = new StringBuilder();
+        for (int index = 0; index < clauses.size(); index++) {
+            Clause clause = clauses.get(index);
+            if (index > 0) {
+                String delimiter = clause.delimiter();
+                joined.append(delimiter == null || delimiter.isBlank() ? " " : delimiter);
+            }
+            joined.append(clause.text());
+        }
+        return joined.toString().strip();
+    }
+
+    private static boolean isOfferFragment(String clause) {
+        String normalized = normalize(clause);
+        if (normalized.isEmpty()) {
+            return true;
+        }
+        return normalized.matches("(?:E )?(?:SE (?:QUISER|DESEJAR)|CASO (?:QUEIRA|DESEJE)|SE PREFERIR|SO SE QUISER)")
+                || normalized.matches("(?:E )?(?:OPCIONAL|OPCIONALMENTE)")
+                || normalized.matches("(?:E )?(?:PARA|SOBRE|QUANTO A|REFERENTE A) (?:OS )?AVISOS(?: OPCIONAIS)?")
+                || normalized.matches("(?:E )?(?:AVISO|AVISOS)(?: OPCIONAIS)?");
+    }
+
+    private static String capitalizeFirst(String value) {
+        if (value.isEmpty()) {
+            return value;
+        }
+        int index = 0;
+        while (index < value.length() && !Character.isLetter(value.charAt(index))) {
+            index++;
+        }
+        if (index >= value.length()) {
+            return value;
+        }
+        return value.substring(0, index)
+                + Character.toUpperCase(value.charAt(index))
+                + value.substring(index + 1);
+    }
+
+    private record Clause(String text, String delimiter) {
+    }
+
+    private static boolean mentionsOffer(String sentence) {
+        String normalized = normalize(sentence);
+        if (normalized.contains("AVISOS SIM") || normalized.contains("AVISOS NAO")) {
+            return true;
+        }
+        return normalized.contains("AVISO")
+                && (normalized.contains("QUER") || normalized.contains("QUISER")
+                || normalized.contains("RECEBER") || normalized.contains("OPCIONA")
+                || normalized.contains("SIM") || normalized.contains("NAO"));
     }
 
     public static boolean isNoticeReply(String replyId, String text) {
@@ -209,7 +403,7 @@ public final class NoticePreferenceService {
         if (OPT_OUT_REPLY_ID.equals(normalizedId)) {
             return Optional.of(NoticePreferenceStatus.WITHDRAWN);
         }
-        String normalizedText = normalize(text);
+        String normalizedText = normalize(Objects.toString(text, ""));
         if (GRANT_PHRASES.contains(normalizedText)) {
             return Optional.of(NoticePreferenceStatus.GRANTED);
         }
@@ -220,9 +414,6 @@ public final class NoticePreferenceService {
     }
 
     private static String normalize(String value) {
-        if (value == null) {
-            return "";
-        }
         return java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFD)
                 .replaceAll("\\p{M}+", "")
                 .toUpperCase(Locale.ROOT)

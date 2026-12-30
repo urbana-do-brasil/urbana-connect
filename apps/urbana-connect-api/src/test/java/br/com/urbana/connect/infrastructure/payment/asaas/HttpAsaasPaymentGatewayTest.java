@@ -460,6 +460,121 @@ class HttpAsaasPaymentGatewayTest {
     }
 
     @Test
+    void verifiesTheSameBoundCustomerBeforeUpdatingItsPhone() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        HttpAsaasPaymentGateway gateway = new HttpAsaasPaymentGateway(builder,
+                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test");
+
+        server.expect(requestTo("https://api-sandbox.asaas.com/v3/customers"
+                        + "?cpfCnpj=52998224725&limit=100"))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("""
+                        {"object":"list","hasMore":false,"totalCount":1,"limit":100,"offset":0,
+                         "data":[{"id":"cus_bound","name":"Ana Souza",
+                                  "cpfCnpj":"52998224725","email":"ana@example.com"}]}
+                        """, MediaType.APPLICATION_JSON));
+        server.expect(requestTo("https://api-sandbox.asaas.com/v3/customers/cus_bound"))
+                .andExpect(method(HttpMethod.PUT))
+                .andExpect(jsonPath("$.phone").value("11999998888"))
+                .andExpect(jsonPath("$.mobilePhone").value("11999998888"))
+                .andRespond(withSuccess("""
+                        {"id":"cus_bound","name":"Ana Souza","cpfCnpj":"52998224725",
+                         "phone":"11999998888","mobilePhone":"11999998888"}
+                        """, MediaType.APPLICATION_JSON));
+
+        AsaasCustomer customer = gateway.reconcileBoundCustomer(
+                "cus_bound", requestWithPhone("11999998888"));
+
+        assertThat(customer.customerId()).isEqualTo("cus_bound");
+        server.verify();
+    }
+
+    @Test
+    void emptyLookupForABoundCustomerRequiresReviewWithoutCreatingAnother() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        HttpAsaasPaymentGateway gateway = new HttpAsaasPaymentGateway(builder,
+                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test");
+        server.expect(requestTo("https://api-sandbox.asaas.com/v3/customers"
+                        + "?cpfCnpj=52998224725&limit=100"))
+                .andRespond(withSuccess("""
+                        {"object":"list","hasMore":false,"totalCount":0,"limit":100,"offset":0,
+                         "data":[]}
+                        """, MediaType.APPLICATION_JSON));
+
+        assertThatThrownBy(() -> gateway.reconcileBoundCustomer(
+                "cus_bound", requestWithPhone("11999998888")))
+                .isInstanceOf(FiscalReviewRequiredException.class)
+                .hasMessageContaining("not found");
+        server.verify();
+    }
+
+    @Test
+    void differentLookupCandidateForABoundCustomerRequiresReviewWithoutUpdatingIt() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        HttpAsaasPaymentGateway gateway = new HttpAsaasPaymentGateway(builder,
+                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test");
+        server.expect(requestTo("https://api-sandbox.asaas.com/v3/customers"
+                        + "?cpfCnpj=52998224725&limit=100"))
+                .andRespond(withSuccess("""
+                        {"object":"list","hasMore":false,"totalCount":1,"limit":100,"offset":0,
+                         "data":[{"id":"cus_other","name":"Outra Pessoa",
+                                  "cpfCnpj":"52998224725","phone":"(21) 98888-7777"}]}
+                        """, MediaType.APPLICATION_JSON));
+
+        assertThatThrownBy(() -> gateway.reconcileBoundCustomer(
+                "cus_bound", requestWithPhone("11999998888")))
+                .isInstanceOf(FiscalReviewRequiredException.class)
+                .hasMessageContaining("different");
+        server.verify();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "{\"hasMore\":false,\"totalCount\":2,\"data\":[{\"id\":\"cus_1\",\"cpfCnpj\":\"52998224725\"},{\"id\":\"cus_2\",\"cpfCnpj\":\"52998224725\"}]}",
+            "{\"hasMore\":false,\"totalCount\":2,\"data\":[{\"id\":\"cus_1\",\"cpfCnpj\":\"52998224725\"},{\"id\":\"cus_2\",\"cpfCnpj\":\"11144477735\"}]}",
+            "{\"hasMore\":true,\"data\":[{\"id\":\"cus_1\",\"cpfCnpj\":\"52998224725\"}]}",
+            "{\"totalCount\":1,\"data\":[]}"
+    })
+    void boundCustomerLookupMustBeUniqueAndConsistentBeforeAnyUpdate(String json) {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        HttpAsaasPaymentGateway gateway = new HttpAsaasPaymentGateway(builder,
+                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test");
+        server.expect(requestTo("https://api-sandbox.asaas.com/v3/customers"
+                        + "?cpfCnpj=52998224725&limit=100"))
+                .andRespond(withSuccess(json, MediaType.APPLICATION_JSON));
+
+        assertThatThrownBy(() -> gateway.reconcileBoundCustomer(
+                "cus_1", requestWithPhone("11999998888")))
+                .isInstanceOf(FiscalReviewRequiredException.class);
+        server.verify();
+    }
+
+    @Test
+    void updatesOnlyTheBoundCustomerPhoneWithoutRepeatingTheDocumentLookup() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        HttpAsaasPaymentGateway gateway = new HttpAsaasPaymentGateway(builder,
+                "https://api-sandbox.asaas.com", "sandbox-key", "urbana-connect-test");
+
+        server.expect(requestTo("https://api-sandbox.asaas.com/v3/customers/cus_released"))
+                .andExpect(method(HttpMethod.PUT))
+                .andExpect(jsonPath("$.phone").value("11999998888"))
+                .andExpect(jsonPath("$.mobilePhone").value("11999998888"))
+                .andRespond(withSuccess("""
+                        {"id":"cus_released","name":"Ana Souza","cpfCnpj":"52998224725",
+                         "phone":"11999998888","mobilePhone":"11999998888"}
+                        """, MediaType.APPLICATION_JSON));
+
+        gateway.reconcileCustomerPhone("cus_released", "(11) 99999-8888");
+
+        server.verify();
+    }
+
+    @Test
     void keepsAnExistingAsaasCustomerPhoneWithoutUpdatingIt() {
         RestClient.Builder builder = RestClient.builder();
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();

@@ -205,6 +205,29 @@ class PluginToolsTest(unittest.TestCase):
         self.assertNotIn("envie ao responsável legal o link", collapsed)
         self.assertNotIn("envie o link, peça que a pessoa preencha", collapsed)
 
+    def test_ficha_order_materials_and_optional_video_are_explicit_in_profile(self):
+        soul = (Path(__file__).resolve().parents[2] / "profile" / "SOUL.md").read_text()
+        collapsed = " ".join(soul.lower().split())
+        self.assertIn("na primeira vez que usar a palavra “briefing”, explique", collapsed)
+        self.assertIn("ficha do ambiente", collapsed)
+        self.assertIn("perguntas iniciais da conversa", collapsed)
+        self.assertIn("liberada somente depois da confirmação do pagamento integral", collapsed)
+        order = [
+            collapsed.index("pagamento integral"),
+            collapsed.index("liberação e envio da ficha"),
+            collapsed.index("revisão e aprovação da arquiteta"),
+            collapsed.index("link para escolher o horário"),
+        ]
+        self.assertEqual(order, sorted(order))
+        self.assertIn("materiais obrigatórios no primeiro envio", collapsed)
+        self.assertIn("medidas e fotos dos móveis", collapsed)
+        self.assertIn("tomadas e a localização dos interruptores", collapsed)
+        self.assertIn("vista frontal da fachada ou do muro externo", collapsed)
+        self.assertIn("o vídeo é opcional no primeiro envio nos quatro serviços", collapsed)
+        self.assertIn("peça apenas esses itens, sem exigir tudo de novo", collapsed)
+        self.assertIn("a ficha do ambiente (briefing) será liberada após o pagamento integral", collapsed)
+        self.assertIn("reenviar o link da ficha do ambiente (briefing)", collapsed)
+
     def test_fiscal_dispatch_only_accepts_explicit_method(self):
         requests = []
 
@@ -292,7 +315,57 @@ class PluginToolsTest(unittest.TestCase):
         self.assertIn("preserve as respostas voluntárias", normalized)
         self.assertIn("pular o perfil não dispensa", normalized)
         self.assertIn("responsável legal", normalized)
+        self.assertIn("depois das verificações obrigatórias, apresente os termos", normalized)
         self.assertIn("o sistema inclui a oferta de avisos", normalized)
+
+    def test_offer_clarity_puts_price_limit_and_next_question_first_for_all_services(self):
+        soul = (Path(__file__).resolve().parents[2] / "profile" / "SOUL.md").read_text()
+        normalized = " ".join(soul.lower().split())
+        self.assertIn("no primeiro parágrafo, antes de qualquer lista longa", normalized)
+        self.assertIn("nunca deixe a pergunta depois de uma lista de entregas", normalized)
+        house = normalized.split("na decor fachada", 1)[1].split("separe claramente", 1)[0]
+        self.assertIn("preço é por ambiente/unidade contratada", house)
+        self.assertIn("não o total automático da frente", house)
+        self.assertIn("escopo claro", house)
+        self.assertIn("2 × r$ 350 = r$ 700", house)
+        self.assertIn("parede e muro fizerem parte da mesma frente", house)
+        self.assertIn("não feche total nem prepare termos ou cobrança", house)
+        self.assertIn("antes do pagamento", house)
+        self.assertIn("sem exigir a ficha", house)
+        reform = normalized.split("quando a dúvida for sobre o material da decor reforma", 1)[1]
+        self.assertIn("responda logo na primeira frase", reform)
+        self.assertIn("não garante projeto executivo de marcenaria", reform)
+        self.assertIn("projeto executivo é o desenho técnico detalhado", reform)
+
+    def test_deadline_profile_separates_wait_review_production_and_availability_cases(self):
+        soul = (Path(__file__).resolve().parents[2] / "profile" / "SOUL.md").read_text()
+        collapsed = " ".join(soul.lower().split())
+        self.assertIn("na primeira resposta sobre prazo", collapsed)
+        self.assertIn("quando a pessoa verá os horários", collapsed)
+        self.assertIn("somente depois do pagamento e da aprovação da ficha", collapsed)
+        self.assertIn("ainda não possui reserva", collapsed)
+        self.assertIn("(1) **espera pela primeira reunião**", collapsed)
+        self.assertIn("(2) **revisão dos materiais**", collapsed)
+        self.assertIn("(3) **produção**", collapsed)
+        self.assertIn("só começa depois da confirmação do pagamento integral", collapsed)
+        self.assertIn("validação da ficha e dos materiais", collapsed)
+        self.assertIn("realização da reunião online", collapsed)
+        self.assertIn("pausam esse prazo", collapsed)
+        self.assertIn("disponibilidade confiável retornada pela ferramenta ou pela agenda", collapsed)
+        self.assertIn("fuso horário", collapsed)
+        self.assertIn("não é reserva garantida", collapsed)
+        self.assertIn("sem esse dado, diga que ainda não há previsão ou data confirmada", collapsed)
+        self.assertIn("não há vagas", collapsed)
+        self.assertIn("atendimento humano", collapsed)
+        self.assertIn("sem pagar novamente", collapsed)
+
+    def test_notice_offer_is_single_optional_and_independent_from_terms_acceptance(self):
+        soul = (Path(__file__).resolve().parents[2] / "profile" / "SOUL.md").read_text()
+        collapsed = " ".join(soul.lower().split())
+        self.assertIn("o sistema inclui a oferta de avisos", collapsed)
+        self.assertIn("não escreva nem repita essa pergunta", collapsed)
+        self.assertIn("a escolha é opcional, em mensagem separada antes ou depois do aceite", collapsed)
+        self.assertIn("não bloqueia a compra", collapsed)
 
     def test_prompt_instructions_cover_undefined_scope_and_disputed_terms(self):
         text = (Path(__file__).resolve().parents[2] / "profile" / "SOUL.md").read_text()
@@ -316,6 +389,26 @@ class PluginToolsTest(unittest.TestCase):
         description = plugin._schema("add_order_item")["description"].lower()
         self.assertIn("confirme o serviço, o ambiente e a intenção", description)
         self.assertIn("incluir decor pintura para o quarto no pedido em aberto", description)
+
+    def test_reissue_vocabulary_distinguishes_ficha_from_fiscal_payment_and_agenda(self):
+        soul = (Path(__file__).resolve().parents[2] / "profile" / "SOUL.md").read_text()
+        collapsed = " ".join(soul.lower().split())
+        self.assertIn("inclusive dizendo “ficha”, “briefing” ou “questionário”", collapsed)
+        self.assertIn("não trate a ficha fiscal nem o link de pagamento como esse reenvio", collapsed)
+        self.assertIn("se a pessoa perguntar pela agenda, trate a pergunta como agendamento", collapsed)
+        self.assertIn("sem oferecer o link da ficha", collapsed)
+        self.assertIn("o backend reenvia o localizador da unidade liberada", collapsed)
+
+    def test_paid_and_pending_order_guidance_preserves_previous_purchase_without_new_payment(self):
+        soul = (Path(__file__).resolve().parents[2] / "profile" / "SOUL.md").read_text()
+        collapsed = " ".join(soul.lower().split())
+        self.assertIn("se `get_open_order` retornar `payment_pending`, não solicite nova cobrança", collapsed)
+        self.assertIn("não encaminhe para atendimento humano só por haver uma compra paga", collapsed)
+        self.assertIn("não sugira pagar novamente pelo pedido anterior", collapsed)
+        description = plugin._schema("add_order_item")["description"].lower()
+        self.assertIn("depois de um pedido pago, um novo item abre automaticamente um novo pedido",
+                      description)
+        self.assertIn("preservando o anterior", description)
 
     def test_handler_forwards_runtime_session_only(self):
         requests = []

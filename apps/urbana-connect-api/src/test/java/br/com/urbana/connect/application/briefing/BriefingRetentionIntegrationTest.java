@@ -1,5 +1,7 @@
 package br.com.urbana.connect.application.briefing;
 
+import br.com.urbana.connect.application.reception.TestTermsDocuments;
+import br.com.urbana.connect.application.reception.TermsDocumentPolicy;
 import br.com.urbana.connect.application.conversation.ConversationFlowService;
 import br.com.urbana.connect.domain.briefing.port.out.BriefingAttachmentGateway;
 import br.com.urbana.connect.domain.conversation.port.out.WhatsAppMessageGateway;
@@ -959,6 +961,12 @@ class BriefingRetentionIntegrationTest {
 
     @TestConfiguration(proxyBeanMethods = false)
     static class TestClockAndAddressConfiguration {
+        @Bean
+        @Primary
+        TermsDocumentPolicy testTermsDocumentPolicy() {
+            return TestTermsDocuments.policy();
+        }
+
         @Bean
         @Primary
         MutableClock briefingRetentionTestClock() {

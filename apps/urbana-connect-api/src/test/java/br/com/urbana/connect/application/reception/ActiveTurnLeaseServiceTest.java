@@ -96,6 +96,21 @@ class ActiveTurnLeaseServiceTest {
     }
 
     @Test
+    void releasesLeaseWhenRecoveryFailedBeforeAnyChatDispatchEvenIfCreateTimedOut() {
+        FakeLeaseGateway gateway = new FakeLeaseGateway();
+        ActiveTurnLeaseService service = new ActiveTurnLeaseService(gateway,
+                Clock.fixed(now, ZoneOffset.UTC), Duration.ofSeconds(30));
+
+        assertThatThrownBy(() -> service.withLease("session-1", "turn-1", "contact-1", "message-1", () -> {
+            throw new HermesSessionService.SessionRecoveryException("replacement create timed out",
+                    br.com.urbana.connect.infrastructure.hermes.HttpHermesSessionsGateway.HermesSessionsException
+                            .ambiguous("create timeout"));
+        })).isInstanceOf(HermesSessionService.SessionRecoveryException.class);
+
+        assertThat(gateway.current("session-1").status()).isEqualTo(ActiveTurnLeaseStatus.REVOKED);
+    }
+
+    @Test
     void refreshesLeaseDuringLongActionAndStopsHeartbeatsAfterFinally() throws Exception {
         FakeLeaseGateway gateway = new FakeLeaseGateway();
         ActiveTurnLeaseService service = new ActiveTurnLeaseService(gateway,
@@ -117,6 +132,27 @@ class ActiveTurnLeaseServiceTest {
         assertThat(result).isEqualTo("completed");
         assertThat(heartbeatsAfterCompletion).isGreaterThanOrEqualTo(1);
         assertThat(gateway.heartbeatCalls).isEqualTo(heartbeatsAfterCompletion);
+    }
+
+    @Test
+    void transfersCurrentLeaseToReplacementSessionAndRevokesTheReplacement() {
+        FakeLeaseGateway gateway = new FakeLeaseGateway();
+        ActiveTurnLeaseService service = new ActiveTurnLeaseService(gateway,
+                Clock.fixed(now, ZoneOffset.UTC), Duration.ofSeconds(30));
+
+        String result = service.withLease("session-old", "turn-1", "contact-1", "message-1", () -> {
+            ActiveTurnLease transferred = service.transferCurrent("session-new");
+            assertThat(transferred.hermesSessionId()).isEqualTo("session-new");
+            assertThat(transferred.turnId()).isEqualTo("turn-1");
+            assertThat(transferred.sourceMessageId()).isEqualTo("message-1");
+            assertThat(gateway.current("session-old")).isNull();
+            assertThat(gateway.current("session-new").status()).isEqualTo(ActiveTurnLeaseStatus.RUNNING);
+            return "ok";
+        });
+
+        assertThat(result).isEqualTo("ok");
+        assertThat(gateway.current("session-old")).isNull();
+        assertThat(gateway.current("session-new").status()).isEqualTo(ActiveTurnLeaseStatus.REVOKED);
     }
 
     private static final class FakeLeaseGateway implements ActiveTurnLeaseGateway {
@@ -171,6 +207,26 @@ class ActiveTurnLeaseServiceTest {
             ActiveTurnLease value = leases.get(sessionId).expire(at);
             leases.put(sessionId, value);
             return value;
+        }
+
+        @Override
+        public ActiveTurnLease transfer(String fromSessionId, String toSessionId, String turnId, Instant at) {
+            ActiveTurnLease value = leases.get(fromSessionId);
+            if (value == null || !value.turnId().equals(turnId)
+                    || (value.status() != ActiveTurnLeaseStatus.RUNNING
+                    && value.status() != ActiveTurnLeaseStatus.RECONCILING)) {
+                throw new IllegalArgumentException("lease is not active or turn binding mismatch");
+            }
+            ActiveTurnLease target = leases.get(toSessionId);
+            if (target != null && target.status() != ActiveTurnLeaseStatus.REVOKED) {
+                throw new IllegalArgumentException("target session already has a lease");
+            }
+            ActiveTurnLease moved = new ActiveTurnLease(toSessionId, value.turnId(), value.contactId(),
+                    value.sourceMessageId(), value.status(), value.acquiredAt(), value.expiresAt(),
+                    value.revokedAt(), value.version() + 1, value.claimToken(), value.sourceMessageIds());
+            leases.remove(fromSessionId);
+            leases.put(toSessionId, moved);
+            return moved;
         }
 
         @Override

@@ -144,10 +144,44 @@ PENDING -> CLAIMED -> SENDING -> SENT
 - Claim expirada antes de `SENDING` volta para `PENDING` com segurança, pois o
   provedor ainda não foi chamado. `SENDING` expirado vira `UNKNOWN`; nunca há
   reenvio cego.
-- Rejeição conhecida volta para `PENDING` e o reconciliador aplica o intervalo
-  de `send-timeout` antes de tentar novamente.
+- Rejeição conhecida volta para `PENDING` e todo despacho automático (inclusive
+  o reconciliador de agendamento) aplica o intervalo de `send-timeout` antes de
+  tentar novamente, sem alterar o handoff durante a espera (`RETRY_BACKOFF`).
 - `resolveUnknown` é o seam do operador: registra `SENT` somente depois de
   confirmação externa, ou cancela com referência. Não envia nada.
+- Um aviso de aprovação (`BRIEFING_APPROVED`) cancelado pela regra antiga de
+  consentimento (`CONSENT_WITHDRAWN`) é rearmado uma vez para `PENDING` quando
+  o handoff ainda está na fila. Cancelamentos por expurgo, revisão obsoleta ou
+  decisão do operador continuam terminais.
+- **Consulta de agenda no chat (#126).** Com o agendamento habilitado, uma
+  pergunta explícita sobre link, entrega ou status da agenda é respondida pelo
+  backend com o estado durável do handoff daquele contato e conversa, sem
+  chamar o modelo nem reenviar a ficha. O link só aparece quando o canal aceitou
+  o envio (`HANDOFF_READY` ou `sentAt` registrado); nesse caso a resposta do
+  canal recupera o link da unidade correta e o transcript guarda só a versão
+  sem URL. Unidades pendentes ou bloqueadas recebem o estado real e uma
+  orientação de recuperação, nunca o link ou a confirmação de envio. Uma
+  afirmação do modelo de que o link já foi enviado também é substituída por
+  esse estado quando o canal ainda não confirmou o encaminhamento.
+- Perguntas gerais de horário de atendimento e de quando será possível agendar
+  antes da compra continuam com o Hermes, assim como mensagens que misturam
+  consulta de agenda com intenção de compra ou transferência humana. Elas não
+  são interceptadas pela resposta determinística de agenda (#106 e #118).
+- A consulta de agenda usa o pedido atual da conversa e, quando o cliente cita
+  uma unidade ou ambiente, responde somente por ela; uma unidade pendente ou
+  sem handoff não expõe o link de outra unidade nem de compra anterior. Ambiente
+  composto exige o nome completo e nome curto não responde por ambiente
+  composto: “Sala” não cobre “Sala de jantar”, e menção parcial ou ambígua, como
+  “da sala” com “Sala de estar” e “Sala de jantar”, não retorna link; cortesia
+  no fim do pedido não altera o nome exato. Ambientes numerados preservam os
+  números na comparação: “Sala 1”, “Sala 2” e “Sala 10” são unidades distintas
+  e nunca caem no link umas das outras. Sem pedido no gateway,
+  a consulta considera a unidade atual da conversa para não varrer o histórico;
+  o fallback legado pela conversa permanece apenas sem identificador de unidade.
+  Consulta genérica recebe o estado seguro das unidades do pedido atual. Canal e
+  simulador usam a mesma seleção pela revisão mais recente do handoff. Em modo
+  humano, a consulta de agenda permanece em silêncio e a consulta “status do
+  atendimento” continua com a resposta única da #118.
 - O aviso aprovado atualiza o handoff com **uma** transição atômica
   (`QUEUED -> HANDOFF_READY`, com `sentAt` e `handoffReadyAt`). Se o processo
   cair entre o aceite do provedor e essa transição, o próximo ciclo encontra o

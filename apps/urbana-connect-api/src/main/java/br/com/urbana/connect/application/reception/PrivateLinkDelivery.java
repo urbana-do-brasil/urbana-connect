@@ -72,10 +72,25 @@ public final class PrivateLinkDelivery {
             return;
         }
         Instant now = clock.instant();
-        String prefix = environment == null ? "Aqui está o link do seu briefing: " : "Briefing (" + environment + "): ";
+        String prefix = environment == null
+                ? "Aqui está o link da sua ficha do ambiente (briefing): "
+                : "Ficha do ambiente (briefing — " + environment + "): ";
         String text = prefix + url;
         simulator.compute(new LocalRecipient(conversation.contactId(), Kind.BRIEFING, unitId), (recipient, previous) ->
                 previous != null && previous.expiresAt().isAfter(now)
+                        && previous.messages().getFirst().text().endsWith(": " + url)
+                        ? previous : new LocalDelivery(now.plus(Duration.ofHours(24)),
+                                List.of(message(conversation, text, now))));
+    }
+
+    public void showSchedulingInSimulator(ReceptionConversation conversation, String unitLabel, String url) {
+        if (!conversation.contactId().startsWith("poc:")) {
+            return;
+        }
+        Instant now = clock.instant();
+        String text = "Agenda (" + unitLabel + "): " + url;
+        simulator.compute(new LocalRecipient(conversation.contactId(), Kind.SCHEDULING, unitLabel),
+                (recipient, previous) -> previous != null && previous.expiresAt().isAfter(now)
                         && previous.messages().getFirst().text().endsWith(": " + url)
                         ? previous : new LocalDelivery(now.plus(Duration.ofHours(24)),
                                 List.of(message(conversation, text, now))));
@@ -97,7 +112,8 @@ public final class PrivateLinkDelivery {
     public enum Kind {
         FISCAL("Dados fiscais"),
         MINOR_CONSENT("Consentimento do responsável legal"),
-        BRIEFING("Briefing");
+        BRIEFING("Briefing"),
+        SCHEDULING("Agenda");
 
         private final String label;
 

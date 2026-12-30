@@ -16,6 +16,8 @@ class DefaultSchedulingMessageRendererTest {
         assertThat(text)
                 .contains("Decor Interiores (Sala)")
                 .contains("https://calendar.app.google/fixture")
+                .contains("não confirma reserva")
+                .contains("Google Agenda")
                 .doesNotContain("5511999999999", "briefing-a", "unit-a", "Quarto");
     }
 

@@ -188,8 +188,8 @@ class AsaasWebhookServiceTest {
         assertThat(webhook.process(event, "payload-hash")).isEqualTo(AsaasWebhookService.Result.RELEASED);
         assertThat(webhook.process(event, "payload-hash")).isEqualTo(AsaasWebhookService.Result.ALREADY_RELEASED);
         assertThat(simulator.simulatorMessages(contact)).extracting(ReceptionMessage::text)
-                .containsExactlyInAnyOrder("Briefing (Sala): http://localhost:3000/briefing/one",
-                        "Briefing (Sala): http://localhost:3000/briefing/two");
+                .containsExactlyInAnyOrder("Ficha do ambiente (briefing — Sala): http://localhost:3000/briefing/one",
+                        "Ficha do ambiente (briefing — Sala): http://localhost:3000/briefing/two");
     }
 
     @Test

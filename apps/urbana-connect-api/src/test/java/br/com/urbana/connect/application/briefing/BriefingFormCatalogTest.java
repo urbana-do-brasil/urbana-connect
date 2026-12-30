@@ -110,7 +110,9 @@ class BriefingFormCatalogTest {
                     .filter(question -> question.type() == BriefingFormDefinition.QuestionType.FILE_UPLOAD)
                     .filter(BriefingFormDefinition.Question::required)
                     .map(BriefingFormDefinition.Question::description))
-                    .anySatisfy(description -> assertThat(description).contains("desenho simples"));
+                    .anySatisfy(description -> assertThat(description)
+                            .contains("desenho simples")
+                            .contains("O vídeo é opcional neste primeiro envio."));
         }
         assertThat(catalog.formFor("DECOR_REFORMA").orElseThrow().visibleQuestions(Map.of()).stream()
                 .filter(question -> question.type() == BriefingFormDefinition.QuestionType.FILE_UPLOAD)

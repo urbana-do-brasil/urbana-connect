@@ -79,7 +79,7 @@ class PrivateLinkDeliveryTest {
         assertThat(delivery.simulatorMessages("poc:ana")).extracting(ReceptionMessage::text)
                 .containsExactlyInAnyOrder("Dados fiscais: " + URL,
                         "Código de confirmação (Dados fiscais): 123456",
-                        "Aqui está o link do seu briefing: https://example.test/briefing/test");
+                        "Aqui está o link da sua ficha do ambiente (briefing): https://example.test/briefing/test");
         assertThat(delivery.simulatorMessages("poc:bia")).isEmpty();
         verifyNoInteractions(addresses, transcript, whatsapp);
     }

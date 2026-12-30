@@ -17,8 +17,13 @@ da cobrança correta.
   checkout, a URL hospedada, o valor e a referência interna.
 - O cartão é **à vista** (`chargeTypes: DETACHED`). Parcelamento, recorrência,
   boleto e outros meios continuam fora do escopo.
-- A cobrança conjunta do T02 continua exclusivamente Pix; este recorte não cria
-  um checkout multicartão nem altera a cobrança conjunta.
+- **Nota histórica do recorte T03:** na entrega original, a cobrança conjunta
+  do T02 permanecia exclusivamente Pix e este recorte não criava um checkout
+  multicartão nem alterava aquela cobrança. O fluxo atual aceita Pix e cartão
+  à vista também na cobrança conjunta, conforme descrito em
+  `docs/mvp-joint-charge.md` e `docs/mvp-69-status-implementacao.md`; a
+  validação em homologação/Sandbox e as aprovações externas continuam
+  pendentes, sem que esta nota as atribua.
 - O T01 continua válido: o endpoint legado
   `/api/poc/payments/pix-charges/{alias}` segue aceitando Pix sem corpo de
   requisição.

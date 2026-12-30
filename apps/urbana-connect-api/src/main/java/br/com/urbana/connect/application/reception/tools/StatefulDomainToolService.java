@@ -7,6 +7,7 @@ import br.com.urbana.connect.application.reception.OpenOrderService;
 import br.com.urbana.connect.application.reception.PrivateLinkDelivery;
 import br.com.urbana.connect.application.reception.OrderToolException;
 import br.com.urbana.connect.application.reception.TermsAcceptanceUseCase;
+import br.com.urbana.connect.application.reception.TermsApprovalPendingException;
 import br.com.urbana.connect.application.payment.FiscalFormService;
 import br.com.urbana.connect.application.minorsconsent.MinorConsentService;
 import br.com.urbana.connect.application.payment.FiscalDataService;
@@ -36,6 +37,7 @@ import br.com.urbana.connect.domain.reception.model.ReceptionMessage;
 import br.com.urbana.connect.domain.reception.model.ReceptionMessageDirection;
 import br.com.urbana.connect.domain.reception.model.ReceptionMessageSender;
 import br.com.urbana.connect.domain.reception.model.ReceptionMessageType;
+import br.com.urbana.connect.domain.reception.model.ResumeStatus;
 import br.com.urbana.connect.domain.reception.port.out.CustomerFactGateway;
 import br.com.urbana.connect.domain.reception.port.out.HandoffConfirmationGateway;
 import br.com.urbana.connect.domain.reception.port.out.HumanHandoffNotificationGateway;
@@ -49,11 +51,17 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -73,6 +81,21 @@ public final class StatefulDomainToolService implements DomainToolService {
     private static final String NEXT_ACCEPTANCE_FIELD = "nextAcceptanceItemNumber";
     private static final List<String> FISCAL_FIELDS = List.of("personType", "name", "taxId",
             "email", "postalCode", "street", "number", "district", "city", "state");
+    private static final Pattern PROFILE_SKIP_PATTERN = Pattern.compile(
+            "(?:PODE_|PREFIRO_|QUERO_|VOU_)?PULAR"
+                    + "(?:_(?:PERFIL|O_PERFIL|ESSA|ESTA|ISSO|TUDO|TODAS|TODAS_AS_PERGUNTAS"
+                    + "|AS_PERGUNTAS|ESSAS_PERGUNTAS|ESTAS_PERGUNTAS|PERGUNTAS|ESSA_PERGUNTA"
+                    + "|ESTA_PERGUNTA|A_PERGUNTA|ESSA_ETAPA|ESTA_ETAPA|A_ETAPA|ESSA_PARTE"
+                    + "|ESSA_INFORMACAO|ESSE_DADO|ESSA_RESPOSTA|RESPONDER|DE_RESPONDER"
+                    + "|DA_PERGUNTA|DESSA_PERGUNTA|DESTA_PERGUNTA|O_RESTO|ESSAS|ESTAS"
+                    + "|PROXIMAS_PERGUNTAS|AS_PROXIMAS_PERGUNTAS))?");
+    private static final Pattern PROFILE_REFUSAL_PATTERN = Pattern.compile(
+            "RECUSO(?:_(?:RESPONDER|INFORMAR|PERFIL|O_PERFIL|ESSA|ESTA|ISSO|ESSA_PERGUNTA"
+                    + "|ESTA_PERGUNTA|A_PERGUNTA|RESPONDER_ESSA_PERGUNTA|RESPONDER_ESTA_PERGUNTA"
+                    + "|INFORMAR_ESSE_DADO|INFORMAR_ESSA_INFORMACAO))?");
+
+    private record Evidence(String eventId, String text) { }
+
     public static final String HUMAN_HANDOFF_ACK =
             "Encaminhei sua conversa para a arquiteta. Ela continua o atendimento por aqui, neste mesmo WhatsApp. "
                     + "Ainda sem previsão de horário para a resposta. Acompanhe por aqui enviando “status do atendimento”. "
@@ -239,6 +262,9 @@ public final class StatefulDomainToolService implements DomainToolService {
             RuntimeException rejection) {
         return switch (toolName) {
             case PREPARE_PAYMENT -> {
+                if (rejection instanceof TermsApprovalPendingException) {
+                    yield termsPendingApprovalRejection();
+                }
                 if (rejection instanceof FiscalDataRequiredException) {
                     yield fiscalDataRequiredRejection();
                 }
@@ -262,6 +288,9 @@ public final class StatefulDomainToolService implements DomainToolService {
                     "MINOR_CONSENT_REQUIRED", "ASK_FOR_MINOR_CONSENT", List.of(),
                     "Preciso enviar o termo de consentimento do responsável legal antes de continuar.");
             case PREPARE_TERMS -> {
+                if (rejection instanceof TermsApprovalPendingException) {
+                    yield termsPendingApprovalRejection();
+                }
                 if (rejection.getMessage() != null && rejection.getMessage().contains("environment")) {
                     yield new DomainToolInvocationUseCase.DomainRejectionException(
                             "ENVIRONMENT_NOT_CONFIRMED", "ASK_FOR_ENVIRONMENT", List.of("environment"),
@@ -313,6 +342,9 @@ public final class StatefulDomainToolService implements DomainToolService {
 
     private static DomainToolInvocationUseCase.DomainRejectionException orderPaymentRejection(
             RuntimeException rejection) {
+        if (rejection instanceof TermsApprovalPendingException) {
+            return termsPendingApprovalRejection();
+        }
         if (rejection instanceof JointChargeCancellationRequiresReviewException) {
             return new DomainToolInvocationUseCase.DomainRejectionException(
                     "CHARGE_CANCELLATION_REQUIRES_REVIEW", "WAIT_OR_HANDOFF", List.of(),
@@ -327,7 +359,7 @@ public final class StatefulDomainToolService implements DomainToolService {
         if (message.contains("already released")) {
             return new DomainToolInvocationUseCase.DomainRejectionException(
                     "PAYMENT_ALREADY_CONFIRMED", "NONE", List.of(),
-                    "O pagamento deste pedido já foi confirmado e os briefings estão liberados.");
+                    "O pagamento deste pedido já foi confirmado e as fichas do ambiente (briefing) estão liberadas.");
         }
         if (message.contains("human review") || message.contains("review before")) {
             return new DomainToolInvocationUseCase.DomainRejectionException(
@@ -350,6 +382,13 @@ public final class StatefulDomainToolService implements DomainToolService {
         return new DomainToolInvocationUseCase.DomainRejectionException(
                 "TERMS_NOT_ACCEPTED", "ASK_FOR_CLEAR_ACCEPTANCE", List.of(),
                 "Antes do pagamento, preciso do seu aceite claro dos termos.");
+    }
+
+    private static DomainToolInvocationUseCase.DomainRejectionException termsPendingApprovalRejection() {
+        return new DomainToolInvocationUseCase.DomainRejectionException(
+                "TERMS_PENDING_APPROVAL", "WAIT_OR_HANDOFF", List.of(),
+                "Os termos deste serviço ainda estão em revisão e não podem ser aceitos como contrato definitivo. "
+                        + "A arquiteta pode orientar a contratação.");
     }
 
     private static DomainToolInvocationUseCase.DomainRejectionException serviceSelectionRejection() {
@@ -407,6 +446,7 @@ public final class StatefulDomainToolService implements DomainToolService {
         FactConfidence requestedConfidence = confidence(args);
         FactConfidence confidence = requestedConfidence;
         Instant now = context.now();
+        ReceptionConversation conversation = conversation(contactId);
         String sourceMessageId = sourceMessageIdFor(type, value, context);
         String sourceText = sourceText(sourceMessageId);
         if (isNotInformedValue(value)) {
@@ -430,12 +470,10 @@ public final class StatefulDomainToolService implements DomainToolService {
                 .forEach(previous -> facts.save(previous.supersede(newFact.id(), now)));
         CustomerFact saved = facts.save(newFact);
         if ("SELECTED_SERVICE".equals(type)) {
-            ReceptionConversation conversation = conversation(contactId);
             conversations.save(policy.selectService(conversation, value, now));
         }
         if (ENVIRONMENT.equals(type) && saved.confidence() == FactConfidence.CONFIRMED
                 && !isNotInformedValue(saved.value())) {
-            ReceptionConversation conversation = conversation(contactId);
             String unitId = conversation.contractingUnitId();
             String unitSource = conversation.environmentSourceMessageId();
             boolean sameEnvironment = unitId != null && unitSource != null
@@ -581,6 +619,10 @@ public final class StatefulDomainToolService implements DomainToolService {
                 || !conversation.selectedService().equalsIgnoreCase(canonicalServiceType)) {
             throw new IllegalStateException("service does not match the selected catalog item");
         }
+        if (FacadeScope.applies(canonicalServiceType)) {
+            throw new OrderToolException("FACADE_ORDER_REQUIRED", "GET_OPEN_ORDER", List.of(),
+                    "Vamos confirmar as unidades de Fachada e o total no resumo do pedido antes do aceite.");
+        }
         if (conversation.termsStatus() != br.com.urbana.connect.domain.reception.model.TermsStatus.ACCEPTED
                 || conversation.activeTermsConsentId() == null) {
             throw new IllegalStateException("payment requires accepted terms with durable consent evidence");
@@ -612,7 +654,7 @@ public final class StatefulDomainToolService implements DomainToolService {
         if ("RELEASED".equals(result.status())) {
             payload.put("status", "CONFIRMED");
             payload.put("nextAction", "NONE");
-            payload.put(CUSTOMER_MESSAGE, "O pagamento já foi confirmado e o briefing está liberado.");
+            payload.put(CUSTOMER_MESSAGE, "O pagamento já foi confirmado e a ficha do ambiente (briefing) está liberada.");
         } else if (result.requiresHumanReview()) {
             payload.put("status", "PAYMENT_REVIEW");
             payload.put("nextAction", "WAIT_OR_HANDOFF");
@@ -621,10 +663,10 @@ public final class StatefulDomainToolService implements DomainToolService {
             payload.put("status", "AWAITING_PAYMENT");
             payload.put("nextAction", "AWAIT_PAYMENT_CONFIRMATION");
             payload.put(CUSTOMER_MESSAGE, creditCard
-                    ? "Link de pagamento por cartão gerado. A confirmação é automática; o briefing "
-                    + "será liberado após a confirmação integral da cobrança."
-                    : "Pix gerado. A confirmação é automática; o briefing será "
-                    + "liberado após o pagamento integral da cobrança.");
+                    ? "Link de pagamento por cartão gerado. A confirmação é automática; a ficha do ambiente (briefing) "
+                    + "será liberada após a confirmação integral da cobrança."
+                    : "Pix gerado. A confirmação é automática; a ficha do ambiente (briefing) será "
+                    + "liberada após o pagamento integral da cobrança.");
         }
         payload.put("serviceType", conversation.selectedService());
         payload.put("amount", result.amount().toPlainString());
@@ -669,12 +711,12 @@ public final class StatefulDomainToolService implements DomainToolService {
             case AWAITING_PROVIDER -> Map.of("status", "AWAITING_PAYMENT",
                     "serviceType", conversation.selectedService(),
                     "nextAction", "AWAIT_PAYMENT_CONFIRMATION", PAYMENT_MODE, PAYMENT_MODE_PROVIDER,
-                    CUSTOMER_MESSAGE, "O Pix já foi gerado. A confirmação é automática; o briefing será "
-                            + "liberado após o pagamento integral da cobrança.");
+                    CUSTOMER_MESSAGE, "O Pix já foi gerado. A confirmação é automática; a ficha do ambiente (briefing) será "
+                            + "liberada após o pagamento integral da cobrança.");
             case CONFIRMED -> Map.of("status", "CONFIRMED", "serviceType", conversation.selectedService(),
                     "nextAction", "NONE",
                     CUSTOMER_MESSAGE, pixCheckout != null && pixCheckout.enabled()
-                            ? "O pagamento já foi confirmado e o briefing está liberado."
+                            ? "O pagamento já foi confirmado e a ficha do ambiente (briefing) está liberada."
                             : "O pagamento já foi confirmado pela arquiteta.");
             case NOT_STARTED, REJECTED -> Map.of("status", conversation.paymentStatus().name(),
                     "serviceType", conversation.selectedService(), "nextAction", "NONE",
@@ -724,13 +766,17 @@ public final class StatefulDomainToolService implements DomainToolService {
             throw OrderToolException.serviceRequired();
         }
         CommercialPolicyService.ServiceFixture service = serviceFixture(requested);
-        requireServiceEvidence(service.serviceType(), context);
+        ReceptionConversation conversation = conversation(contactId);
+        requireServiceEvidence(service.serviceType(), conversation, context);
         String environment = optionalStringArg(args, "environment");
         if (environment == null) {
             throw OrderToolException.environmentRequired();
         }
-        String sourceMessageId = verifiedEnvironmentSource(environment, context);
-        ReceptionConversation conversation = conversation(contactId);
+        if (FacadeScope.applies(service.serviceType())) {
+            FacadeScope.requireUnit(service.serviceType(), environment);
+        }
+        String sourceMessageId = verifiedEnvironmentSource(environment, service.serviceType(),
+                conversation, context);
         String unitId = OpenOrderService.contractingUnitId(conversation.id(), sourceMessageId,
                 environment);
         String orderIntent = optionalStringArg(args, "orderIntent");
@@ -757,19 +803,19 @@ public final class StatefulDomainToolService implements DomainToolService {
         if (requested == null && environment == null) {
             throw OrderToolException.changeAmbiguous();
         }
+        ReceptionConversation conversation = conversation(contactId);
         String serviceType = null;
         String serviceName = null;
         if (requested != null) {
             CommercialPolicyService.ServiceFixture service = serviceFixture(requested);
-            requireServiceEvidence(service.serviceType(), context);
+            requireServiceEvidence(service.serviceType(), conversation, context);
             serviceType = service.serviceType();
             serviceName = service.name();
         }
         String sourceMessageId = null;
         String unitId = null;
         if (environment != null) {
-            sourceMessageId = verifiedEnvironmentSource(environment, context);
-            ReceptionConversation conversation = conversation(contactId);
+            sourceMessageId = verifiedEnvironmentSource(environment, serviceType, conversation, context);
             unitId = OpenOrderService.contractingUnitId(conversation.id(), sourceMessageId,
                     environment);
         }
@@ -894,14 +940,21 @@ public final class StatefulDomainToolService implements DomainToolService {
         }
     }
 
-    private void requireServiceEvidence(String serviceType, ToolExecutionContext context) {
-        boolean supported = context.sourceMessageIds().stream()
-                .anyMatch(eventId -> serviceMentioned(serviceType, sourceText(eventId)));
-        if (!supported) {
-            throw new OrderToolException("SERVICE_NOT_CONFIRMED", "CONFIRM_SERVICE",
-                    List.of("serviceType"),
-                    "Preciso confirmar qual serviço você quer incluir neste ambiente.");
+    private void requireServiceEvidence(String serviceType, ReceptionConversation conversation,
+                                        ToolExecutionContext context) {
+        boolean currentSupport = currentEvidence(context).stream()
+                .anyMatch(candidate -> servicePositivelyMentioned(serviceType, candidate.text()));
+        if (currentSupport) {
+            return;
         }
+        if (currentTurnAllowsHumanService(context, serviceType)
+                && pertinentHumanEvaluation(conversation, context, serviceType).stream()
+                        .anyMatch(candidate -> servicePositivelyMentioned(serviceType, candidate.text()))) {
+            return;
+        }
+        throw new OrderToolException("SERVICE_NOT_CONFIRMED", "CONFIRM_SERVICE",
+                List.of("serviceType"),
+                "Preciso confirmar qual serviço você quer incluir neste ambiente.");
     }
 
     private static boolean serviceMentioned(String serviceType, String source) {
@@ -922,17 +975,225 @@ public final class StatefulDomainToolService implements DomainToolService {
         return false;
     }
 
-    private String verifiedEnvironmentSource(String environment, ToolExecutionContext context) {
-        String source = context.sourceMessageIds().stream()
-                .filter(eventId -> explicitlySupports(ENVIRONMENT, environment, sourceText(eventId)))
-                .reduce((first, last) -> last)
-                .orElse(null);
-        if (source == null) {
-            throw new OrderToolException("ENVIRONMENT_NOT_CONFIRMED", "ASK_FOR_ENVIRONMENT",
-                    List.of("environment"),
-                    "Preciso confirmar qual ambiente você quer incluir no pedido.");
+    private static boolean servicePositivelyMentioned(String serviceType, String source) {
+        if (source == null || source.isBlank()) {
+            return false;
         }
-        return source;
+        return positiveClauses(source).stream()
+                .anyMatch(clause -> serviceMentioned(serviceType, clause));
+    }
+
+    private static List<String> positiveClauses(String source) {
+        List<String> clauses = new ArrayList<>();
+        for (String candidate : source.split("[.!?;,\\n]+")) {
+            String trimmed = candidate.trim();
+            if (!trimmed.isEmpty() && !containsNegation(normalizeEvidence(trimmed))) {
+                clauses.add(trimmed);
+            }
+        }
+        return clauses;
+    }
+
+    private String verifiedEnvironmentSource(String environment, String serviceType,
+                                             ReceptionConversation conversation,
+                                             ToolExecutionContext context) {
+        String currentSource = currentEvidence(context).stream()
+                .filter(candidate -> explicitlySupports(ENVIRONMENT, environment, candidate.text()))
+                .reduce((first, last) -> last)
+                .map(Evidence::eventId)
+                .orElse(null);
+        if (currentSource != null) {
+            return currentSource;
+        }
+        if (serviceType != null && currentTurnAcceptsEvaluation(context, serviceType)) {
+            String humanSource = pertinentHumanEvaluation(conversation, context, serviceType).stream()
+                    .filter(message -> explicitlySupports(ENVIRONMENT, environment,
+                            message.text() == null ? "" : message.text()))
+                    .reduce((first, last) -> last)
+                    .map(ReceptionMessage::eventId)
+                    .orElse(null);
+            if (humanSource != null) {
+                return humanSource;
+            }
+        }
+        throw new OrderToolException("ENVIRONMENT_NOT_CONFIRMED", "ASK_FOR_ENVIRONMENT",
+                List.of("environment"),
+                "Preciso confirmar qual ambiente você quer incluir no pedido.");
+    }
+
+    /**
+     * Evidence always comes from the current inbound turn first. A completed
+     * human return may add only the contiguous evaluation block scoped to the
+     * requested service; that proposal never overrides a current restriction
+     * or refusal, never authorizes unrelated services or profile facts, and
+     * cannot become an acceptance without the customer's current decision.
+     */
+    private List<Evidence> currentEvidence(ToolExecutionContext context) {
+        List<Evidence> values = new ArrayList<>();
+        for (String eventId : context.sourceMessageIds()) {
+            if (transcript != null) {
+                Optional<ReceptionMessage> message = transcript.findByEventId(eventId);
+                if (message.isPresent()
+                        && message.get().senderType() != ReceptionMessageSender.CONTACT) {
+                    continue;
+                }
+            }
+            values.add(new Evidence(eventId, transcript == null ? "" : sourceText(eventId)));
+        }
+        return values;
+    }
+
+    private boolean currentTurnAllowsHumanService(ToolExecutionContext context, String serviceType) {
+        List<Evidence> current = currentEvidence(context);
+        if (current.isEmpty()) {
+            return false;
+        }
+        String raw = String.join(" ", current.stream()
+                .map(Evidence::text)
+                .filter(text -> text != null && !text.isBlank())
+                .toList());
+        if (raw.isBlank()) {
+            return false;
+        }
+        for (CommercialPolicyService.ServiceFixture service : policy.services()) {
+            if (!service.serviceType().equalsIgnoreCase(serviceType)
+                    && servicePositivelyMentioned(service.serviceType(), raw)) {
+                return false;
+            }
+        }
+        return !(serviceMentioned(serviceType, raw)
+                && !servicePositivelyMentioned(serviceType, raw));
+    }
+
+    private boolean currentTurnAcceptsEvaluation(ToolExecutionContext context, String serviceType) {
+        List<Evidence> current = currentEvidence(context);
+        if (current.isEmpty()) {
+            return false;
+        }
+        String raw = String.join(" ", current.stream()
+                .map(Evidence::text)
+                .filter(text -> text != null && !text.isBlank())
+                .toList());
+        if (raw.isBlank() || raw.contains("?")) {
+            return false;
+        }
+        String normalized = normalizeEvidence(raw);
+        if (restrictsOrRefuses(normalized) || !approvesEvaluation(normalized)) {
+            return false;
+        }
+        for (CommercialPolicyService.ServiceFixture service : policy.services()) {
+            if (!service.serviceType().equalsIgnoreCase(serviceType)
+                    && servicePositivelyMentioned(service.serviceType(), raw)) {
+                return false;
+            }
+        }
+        return !(FacadeScope.applies(serviceType) && mentionsExplicitFacadeScope(raw));
+    }
+
+    private List<ReceptionMessage> pertinentHumanEvaluation(ReceptionConversation conversation,
+                                                            ToolExecutionContext context,
+                                                            String serviceType) {
+        if (serviceType == null || !humanEvaluationStillCurrent(conversation, context)) {
+            return List.of();
+        }
+        List<ReceptionMessage> human = humanEvaluationMessages(conversation);
+        if (human.isEmpty()) {
+            return List.of();
+        }
+        String combined = String.join("\n", human.stream()
+                .map(message -> message.text() == null ? "" : message.text())
+                .toList());
+        List<String> services = serviceTypesMentioned(combined);
+        return services.size() == 1 && services.getFirst().equalsIgnoreCase(serviceType)
+                ? human : List.of();
+    }
+
+    private List<String> serviceTypesMentioned(String source) {
+        List<String> services = new ArrayList<>();
+        for (String clause : positiveClauses(source)) {
+            for (CommercialPolicyService.ServiceFixture service : policy.services()) {
+                if (serviceMentioned(service.serviceType(), clause)
+                        && !services.contains(service.serviceType())) {
+                    services.add(service.serviceType());
+                }
+            }
+        }
+        return services;
+    }
+
+    private boolean humanEvaluationStillCurrent(ReceptionConversation conversation,
+                                                ToolExecutionContext context) {
+        if (transcript == null || conversation.resumeStatus() != ResumeStatus.COMPLETED
+                || conversation.resumeBoundarySequence() <= 0) {
+            return false;
+        }
+        List<ReceptionMessage> messages = orderedTranscript(conversation.id());
+        int boundary = Math.min(conversation.resumeBoundarySequence(), messages.size());
+        Set<String> currentIds = new HashSet<>(context.sourceMessageIds());
+        for (int index = boundary; index < messages.size(); index++) {
+            ReceptionMessage message = messages.get(index);
+            if (message.createdAt().isAfter(context.now())) {
+                continue;
+            }
+            if (message.senderType() == ReceptionMessageSender.CONTACT
+                    && message.direction() == ReceptionMessageDirection.INBOUND
+                    && !currentIds.contains(message.eventId())
+                    && !currentIds.contains(message.id())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private List<ReceptionMessage> humanEvaluationMessages(ReceptionConversation conversation) {
+        if (transcript == null || conversation.resumeStatus() != ResumeStatus.COMPLETED
+                || conversation.resumeBoundarySequence() <= 0) {
+            return List.of();
+        }
+        List<ReceptionMessage> messages = orderedTranscript(conversation.id());
+        int boundary = Math.min(conversation.resumeBoundarySequence(), messages.size());
+        List<ReceptionMessage> human = new ArrayList<>();
+        for (int index = boundary - 1; index >= 0; index--) {
+            ReceptionMessage message = messages.get(index);
+            if (message.senderType() != ReceptionMessageSender.HUMAN) {
+                break;
+            }
+            human.add(message);
+        }
+        Collections.reverse(human);
+        return human;
+    }
+
+    private List<ReceptionMessage> orderedTranscript(String conversationId) {
+        return transcript.findByConversationId(conversationId).stream()
+                .sorted(Comparator.comparing(ReceptionMessage::createdAt)
+                        .thenComparing(ReceptionMessage::eventId))
+                .toList();
+    }
+
+    private static boolean restrictsOrRefuses(String normalized) {
+        return normalized.matches(".*\\b(nao|nunca|jamais|nem|sem|recuso|recusar|recusei|"
+                + "desisto|desistir|dispenso|cancela|cancelar|cancelei|exceto|menos|so|apenas|"
+                + "somente|mudei|mudar|troquei|trocar|outro|outra)\\b.*")
+                || normalized.matches(".*\\b(?:nova|novo)\\s+(?:compra|pedido|contratacao|contrato)\\b.*")
+                || normalized.matches(".*\\b(?:mais uma|de novo|novamente)\\b.*");
+    }
+
+    private static boolean approvesEvaluation(String normalized) {
+        return normalized.matches(".*\\b(?:pode(?:mos)?\\s+(?:seguir|continuar|incluir|fazer|orcar|"
+                + "fechar|confirmar|aprovar|usar|considerar|manter)|segue|seguir|continuar|fechado|"
+                + "fechar|aprovado|aprovo|aprovar|confirmo|confirmado|concordo|autorizo|aceito|"
+                + "conforme|sim|ok|okay|perfeito|certo|isso)\\b.*")
+                || normalized.matches(".*\\bde acordo\\b.*")
+                || normalized.matches(".*\\bavaliacao da arquiteta\\b.*")
+                || normalized.matches(".*\\b(?:orcamento|proposta|avaliacao)\\b.*\\barquiteta\\b.*")
+                || normalized.matches(".*\\barquiteta\\b.*\\b(?:aprovou|avaliou|indicou)\\b.*");
+    }
+
+    private static boolean mentionsExplicitFacadeScope(String source) {
+        String normalized = normalizeEvidence(source).replace("decor fachada", " ");
+        return Pattern.compile("(?<![\\p{L}\\p{N}])(fachada|muro|parede externa|parede)"
+                + "(?![\\p{L}\\p{N}])").matcher(normalized).find();
     }
 
     private static int itemNumberArg(Map<String, Object> args) {
@@ -1050,11 +1311,11 @@ public final class StatefulDomainToolService implements DomainToolService {
         if (transcript == null) {
             return context.sourceMessageId();
         }
-        String supported = context.sourceMessageIds().stream()
-                .filter(eventId -> explicitlySupports(type, value, sourceText(eventId)))
+        return currentEvidence(context).stream()
+                .filter(candidate -> explicitlySupports(type, value, candidate.text()))
                 .reduce((first, last) -> last)
-                .orElse(null);
-        return supported == null ? context.sourceMessageId() : supported;
+                .map(Evidence::eventId)
+                .orElse(context.sourceMessageId());
     }
 
     private String sourceText(String eventId) {
@@ -1125,7 +1386,8 @@ public final class StatefulDomainToolService implements DomainToolService {
     }
 
     private static boolean containsNegation(String normalizedSource) {
-        return normalizedSource.matches(".*\\b(nao|nunca|jamais|nem)\\b.*");
+        return normalizedSource.matches(".*\\b(nao|nunca|jamais|nem|sem|recuso|recusei|"
+                + "desisto|dispenso)\\b.*");
     }
 
     private static String normalizeEvidence(String value) {
@@ -1169,12 +1431,21 @@ public final class StatefulDomainToolService implements DomainToolService {
     }
 
     private static boolean isNotInformedValue(String value) {
-        return switch (normalizeToken(value)) {
+        String token = normalizeToken(value);
+        boolean sentinel = switch (token) {
             case "NAO_INFORMADO", "PREFIRO_NAO_RESPONDER", "PREFIRO_NAO_INFORMAR",
                     "PREFER_NOT_TO_ANSWER", "NAO_QUERO_INFORMAR", "NAO_QUERO_RESPONDER",
                     "SEM_INFORMACAO" -> true;
             default -> false;
         };
+        if (sentinel) {
+            return true;
+        }
+        if (PROFILE_SKIP_PATTERN.matcher(token).matches()
+                || PROFILE_REFUSAL_PATTERN.matcher(token).matches()) {
+            return true;
+        }
+        return token.endsWith("SEM_RESPONDER") || token.endsWith("SEM_INFORMAR");
     }
 
     private static String normalizeEnvironment(String value) {

@@ -53,7 +53,7 @@ public record ServiceCatalogItem(
     private static final List<String> COMMON_RESPONSIBILITIES = List.of(
             "Urba: triagem, termos, pagamento, ficha do ambiente (briefing) e orientações gerais.",
             "Arquiteta: validação, reunião, produção, opções, ajustes, Manual, Tour e exceções.",
-            "Cliente: aceite, pagamento, briefing, medidas, fotos, vídeo opcional no primeiro envio, materiais, profissionais e execução.");
+            "Cliente: aceite, pagamento, ficha do ambiente (briefing), medidas, fotos, vídeo opcional no primeiro envio, materiais, profissionais e execução.");
 
     private static final List<String> COMMON_EXCLUSIONS = List.of(
             "A Urbana presta consultoria online e não executa obra ou pintura.",
@@ -145,7 +145,7 @@ public record ServiceCatalogItem(
                         ServiceType.DECOR_FACHADA,
                         "Decor Fachada",
                         "🏡",
-                        "Fachada, muro ou parede externa; pode considerar revestimentos, portão, iluminação e paisagismo conforme decisão da arquiteta. Fachada, muro e parede externa são unidades separadas. Confirme a quantidade e o total antes do aceite. Se houver dúvida de escopo, a arquiteta avalia pelo WhatsApp antes do pagamento.",
+                        "Fachada, muro ou parede externa; pode considerar revestimentos, portão, iluminação e paisagismo conforme decisão da arquiteta. O preço é R$ 350 por ambiente/unidade contratada, não o total automático da frente. Fachada, muro e parede externa são unidades separadas. Confirme a quantidade e o total antes do aceite. Se houver dúvida de escopo sobre parede e muro da mesma frente, como definir se entram juntos ou em contratações separadas, a arquiteta avalia pelo WhatsApp antes do pagamento, sem exigir a ficha; não feche total, termos nem cobrança antes dessa avaliação.",
                         new BigDecimal("350.00"),
                         AreaRule.UNLIMITED_BY_CATALOG,
                         "decor-fachada"),

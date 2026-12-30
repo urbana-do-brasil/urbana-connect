@@ -47,24 +47,36 @@ public final class CommercialPolicyService {
     private static final List<String> ALLOWED_PAYMENT_METHODS = List.of("PIX", "CARD");
 
     private final Map<String, ServiceFixture> catalog;
+    private final TermsDocumentPolicy termsPolicy;
 
     public CommercialPolicyService() {
-        this("");
+        this(TermsDocumentPolicy.empty());
+    }
+
+    public CommercialPolicyService(TermsDocumentPolicy termsPolicy) {
+        this(catalog("", termsPolicy), termsPolicy);
     }
 
     public CommercialPolicyService(String localTermsBaseUrl) {
-        this(ServiceCatalogItem.canonicalCatalog().stream()
-                .map(item -> ServiceFixture.from(item, localTermsBaseUrl))
-                .toList());
+        this(localTermsBaseUrl, TermsDocumentPolicy.empty());
+    }
+
+    public CommercialPolicyService(String localTermsBaseUrl, TermsDocumentPolicy termsPolicy) {
+        this(catalog(localTermsBaseUrl, termsPolicy), termsPolicy);
     }
 
     public CommercialPolicyService(Collection<ServiceFixture> catalog) {
+        this(catalog, TermsDocumentPolicy.empty());
+    }
+
+    public CommercialPolicyService(Collection<ServiceFixture> catalog, TermsDocumentPolicy termsPolicy) {
         if (catalog == null || catalog.isEmpty()) {
             throw new IllegalArgumentException("catalog must not be empty");
         }
         Map<String, ServiceFixture> values = new LinkedHashMap<>();
         catalog.forEach(item -> values.put(normalizeService(item.serviceType()), item));
         this.catalog = Collections.unmodifiableMap(new LinkedHashMap<>(values));
+        this.termsPolicy = Objects.requireNonNull(termsPolicy, "termsPolicy");
     }
 
     public List<String> mandatoryIcpFields() {
@@ -123,6 +135,7 @@ public final class CommercialPolicyService {
             throw new IllegalStateException("service must be selected before terms");
         }
         service(conversation.selectedService());
+        termsPolicy.requireApprovedVersion(conversation.selectedService(), termsUrl(conversation.selectedService()));
         if (conversation.termsStatus() == br.com.urbana.connect.domain.reception.model.TermsStatus.ACCEPTED
                 && conversation.activeTermsConsentId() == null) {
             return conversation.reopenTermsForAudit(Objects.requireNonNull(now, "now"));
@@ -136,6 +149,9 @@ public final class CommercialPolicyService {
 
     public ReceptionConversation acceptTerms(ReceptionConversation conversation, Instant now) {
         requireConversation(conversation);
+        if (conversation.selectedService() != null) {
+            termsPolicy.requireApprovedVersion(conversation.selectedService(), termsUrl(conversation.selectedService()));
+        }
         if (conversation.termsStatus() == br.com.urbana.connect.domain.reception.model.TermsStatus.ACCEPTED) {
             return conversation;
         }
@@ -499,8 +515,29 @@ public final class CommercialPolicyService {
         return candidate;
     }
 
+    private static List<ServiceFixture> catalog(String localTermsBaseUrl,
+                                                TermsDocumentPolicy termsPolicy) {
+        TermsDocumentPolicy policy = Objects.requireNonNull(termsPolicy, "termsPolicy");
+        return ServiceCatalogItem.canonicalCatalog().stream()
+                .map(item -> ServiceFixture.from(item, localTermsBaseUrl, policy))
+                .toList();
+    }
+
     public String termsUrl(String serviceType) {
         return service(serviceType).termsUrl();
+    }
+
+    public TermsDocumentPolicy termsPolicy() {
+        return termsPolicy;
+    }
+
+    public boolean isCurrentTerms(String serviceType, String resource, String version) {
+        try {
+            return termsUrl(serviceType).equals(resource)
+                    && termsPolicy.isDefinitive(serviceType, resource, version);
+        } catch (IllegalArgumentException unavailable) {
+            return false;
+        }
     }
 
     public String paymentUrl(String serviceType) {
@@ -657,12 +694,17 @@ public final class CommercialPolicyService {
                     List.of(), List.of(), List.of(), List.of(), "legacy adapter");
         }
 
-        private static ServiceFixture from(ServiceCatalogItem item, String localTermsBaseUrl) {
+        private static ServiceFixture from(ServiceCatalogItem item, String localTermsBaseUrl,
+                                           TermsDocumentPolicy termsPolicy) {
             String termsUrl = item.termsResource();
             if (!localTermsBaseUrl.isBlank()) {
+                String base = localTermsBaseUrl.trim().replaceFirst("/+$", "");
                 String slug = item.type().name().toLowerCase(Locale.ROOT).replace('_', '-');
-                termsUrl = localTermsBaseUrl.replaceFirst("/+$", "") + "/termos/" + slug
-                        + "-" + TermsPresentationResources.LOCAL_VERSION + ".pdf";
+                termsUrl = termsPolicy.approvedFor(item.type().name())
+                        .map(TermsDocumentPolicy.ApprovedDocument::resource)
+                        .filter(resource -> isLocalDocumentForService(resource, base, slug))
+                        .orElse(base + "/termos/" + slug + "-"
+                                + TermsDocumentPolicy.EDITORIAL_MINUTA_VERSION + ".pdf");
             }
             return new ServiceFixture(
                     item.type().name(),
@@ -673,7 +715,7 @@ public final class CommercialPolicyService {
                     item.paymentResource(),
                     termsUrl,
                     item.briefingResource(),
-                    "Briefing " + item.type().name() + " — " + item.scope(),
+                    "Ficha do ambiente (briefing) " + item.type().name() + " — " + item.scope(),
                     item.available(),
                     item.areaRule(),
                     item.scope(),
@@ -682,6 +724,14 @@ public final class CommercialPolicyService {
                     item.responsibilities(),
                     item.exclusions(),
                     item.support());
+        }
+
+        private static boolean isLocalDocumentForService(String resource, String base, String slug) {
+            String prefix = base + "/termos/" + slug;
+            if (resource == null || !resource.startsWith(prefix)) {
+                return false;
+            }
+            return resource.substring(prefix.length()).matches("(?:[-_][^/?#]+)?\\.pdf");
         }
 
         public ServiceFixture {

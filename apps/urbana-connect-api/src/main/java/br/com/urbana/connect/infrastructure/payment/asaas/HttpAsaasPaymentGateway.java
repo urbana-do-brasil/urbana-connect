@@ -272,6 +272,23 @@ public final class HttpAsaasPaymentGateway implements AsaasPaymentGateway {
                 .distinct().toList();
     }
 
+    @Override
+    public void reconcileCustomerPhone(String customerId, String phone) {
+        if (customerId == null || customerId.isBlank()) {
+            throw new IllegalArgumentException("customerId must not be blank");
+        }
+        String normalized = AsaasCustomerRequest.normalizeBrazilianPhone(phone);
+        if (normalized == null) {
+            return;
+        }
+        Map<String, Object> update = new LinkedHashMap<>();
+        update.put("phone", normalized);
+        if (normalized.length() == 11) {
+            update.put("mobilePhone", normalized);
+        }
+        updateCustomerPhone(customerId, update);
+    }
+
     /**
      * Reuses a provider customer with the same CPF/CNPJ or creates one from the
      * fiscal profile collected by Urbana. No fiscal data is trusted from the
@@ -279,21 +296,49 @@ public final class HttpAsaasPaymentGateway implements AsaasPaymentGateway {
      */
     @Override
     public AsaasCustomer ensureCustomer(AsaasCustomerRequest request) {
-        CustomerListResponse existing = lookup(request.taxId());
-        List<CustomerResponse> matches = existing.data().stream()
-                .filter(customer -> matchesTaxId(customer, request.taxId()))
-                .toList();
+        List<CustomerResponse> matches = matchingCustomers(request.taxId());
         if (matches.size() > 1) {
             throw new FiscalReviewRequiredException(
                     "more than one Asaas customer uses the same tax id and requires review");
-        }
-        if (matches.size() != existing.data().size()) {
-            throw new FiscalReviewRequiredException("inconsistent customer lookup");
         }
         if (matches.size() == 1) {
             return reuseCustomer(matches.getFirst(), request);
         }
         return createCustomer(request);
+    }
+
+    @Override
+    public AsaasCustomer reconcileBoundCustomer(String customerId, AsaasCustomerRequest request) {
+        if (customerId == null || customerId.isBlank()) {
+            throw new IllegalArgumentException("customerId must not be blank");
+        }
+        List<CustomerResponse> matches = matchingCustomers(request.taxId());
+        if (matches.isEmpty()) {
+            throw new FiscalReviewRequiredException(
+                    "bound Asaas customer was not found for the fiscal identity");
+        }
+        if (matches.size() > 1) {
+            throw new FiscalReviewRequiredException(
+                    "more than one Asaas customer uses the same tax id and requires review");
+        }
+        CustomerResponse customer = matches.getFirst();
+        if (!customerId.equals(customer.id())) {
+            throw new FiscalReviewRequiredException(
+                    "customer lookup returned a different Asaas customer than the bound one");
+        }
+        ensureCustomerPhone(customer, request.phone());
+        return customerResult(customer, request);
+    }
+
+    private List<CustomerResponse> matchingCustomers(String taxId) {
+        CustomerListResponse existing = lookup(taxId);
+        List<CustomerResponse> matches = existing.data().stream()
+                .filter(customer -> matchesTaxId(customer, taxId))
+                .toList();
+        if (matches.size() != existing.data().size()) {
+            throw new FiscalReviewRequiredException("inconsistent customer lookup");
+        }
+        return matches;
     }
 
     private static boolean matchesTaxId(CustomerResponse customer, String taxId) {
@@ -487,9 +532,13 @@ public final class HttpAsaasPaymentGateway implements AsaasPaymentGateway {
         if (updateMobile) {
             update.put("mobilePhone", phone);
         }
+        updateCustomerPhone(customer.id(), update);
+    }
+
+    private void updateCustomerPhone(String customerId, Map<String, Object> update) {
         try {
             client.put()
-                    .uri("/v3/customers/{id}", customer.id())
+                    .uri("/v3/customers/{id}", customerId)
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(update)
                     .retrieve()

@@ -69,6 +69,22 @@ A resposta contém apenas `id`, `briefingId`, `briefingRevision`, `chargeId`,
 e contagem de tentativas. Telefone, contato e conteúdo do briefing não fazem
 parte da resposta.
 
+Quando o recurso está habilitado, uma pergunta explícita sobre link, entrega ou
+status da agenda no chat usa essa mesma leitura durável, filtrada pelo contato,
+pela conversa, pelo pedido atual e pela unidade citada. O link só é recuperado
+para unidade com envio aceito pelo canal; unidade pendente ou bloqueada recebe
+o estado real e recuperação segura, sem confirmar entrega e sem expor o link de
+outra unidade ou de compra anterior. Nomes compostos de ambiente exigem o nome
+completo e nome curto não responde por ambiente composto; menção parcial ou
+ambígua não devolve link, e cortesia no fim do pedido preserva o nome exato.
+Ambientes numerados distinguem “Sala 1”, “Sala 2” e “Sala 10” sem casamento por
+prefixo. Sem pedido no gateway, a
+unidade atual da conversa limita a leitura e o fallback legado só vale sem esse
+identificador. A mesma seleção pela revisão mais recente do handoff alimenta a
+resposta ao canal e a exibição no simulador. Perguntas gerais de prazo ou
+horário de atendimento continuam com o Hermes, e o modo humano permanece em
+silêncio ([detalhes em `notices-whatsapp-t09.md`](notices-whatsapp-t09.md)).
+
 ## Configuração
 
 | Variável | Padrão | Uso |

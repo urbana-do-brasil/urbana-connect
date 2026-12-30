@@ -39,7 +39,6 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Base64;
-import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -383,7 +382,6 @@ public class JointChargeService {
         }
         List<JointChargeItemDraft> drafts = unique.stream()
                 .map(id -> draftFromEvidence(conversation, id, now))
-                .sorted(Comparator.comparing(JointChargeItemDraft::contractingUnitId))
                 .toList();
         long distinctUnits = drafts.stream().map(JointChargeItemDraft::contractingUnitId).distinct().count();
         if (distinctUnits != drafts.size()) {
@@ -416,7 +414,8 @@ public class JointChargeService {
             throw new TermsNotAcceptedException("facade requires a confirmed unit");
         }
         CommercialPolicyService.ServiceFixture service = policy.service(audit.serviceType());
-        if (!service.termsUrl().equals(audit.termsResource())) {
+        if (!service.termsUrl().equals(audit.termsResource())
+                || !policy.isCurrentTerms(audit.serviceType(), audit.termsResource(), audit.termsVersion())) {
             throw new TermsNotAcceptedException(
                     "terms presentation is not current for this contracting unit");
         }

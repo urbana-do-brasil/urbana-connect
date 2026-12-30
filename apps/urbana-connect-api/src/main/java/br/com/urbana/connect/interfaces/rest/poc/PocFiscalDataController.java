@@ -6,7 +6,9 @@ import br.com.urbana.connect.application.payment.FiscalDataService;
 import br.com.urbana.connect.domain.payment.model.FiscalDataLockedException;
 import br.com.urbana.connect.domain.payment.model.FiscalDataTooEarlyException;
 import br.com.urbana.connect.domain.payment.model.FiscalPersonType;
+import br.com.urbana.connect.domain.payment.model.FiscalReviewRequiredException;
 import br.com.urbana.connect.domain.payment.model.PaymentProviderUnavailableException;
+import br.com.urbana.connect.domain.payment.model.ProviderAuthorizationException;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -70,6 +72,12 @@ public class PocFiscalDataController {
         } catch (FiscalDataLockedException locked) {
             return ResponseEntity.status(HttpStatus.CONFLICT)
                     .body(Map.of("error", "FISCAL_DATA_LOCKED"));
+        } catch (FiscalReviewRequiredException review) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(Map.of("error", "FISCAL_REVIEW_REQUIRED"));
+        } catch (ProviderAuthorizationException unauthorized) {
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
+                    .body(Map.of("error", "PROVIDER_AUTHORIZATION_FAILED"));
         } catch (PaymentProviderUnavailableException unavailable) {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                     .body(Map.of("error", "PAYMENT_PROVIDER_UNAVAILABLE"));

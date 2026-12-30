@@ -14,11 +14,14 @@ import br.com.urbana.connect.domain.reception.port.out.ChannelAddressGateway;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.briefing.BriefingAttachmentDocument;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -1249,6 +1252,227 @@ class BriefingReviewIntegrationTest {
                 .andExpect(jsonPath("$.photoPublication.authorized").value(false));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"DECOR_INTERIORES", "DECOR_PINTURA", "DECOR_FACHADA", "DECOR_REFORMA"})
+    void publicationChoiceIsSeparatePrivateAndRevocableAcrossEveryService(String service) throws Exception {
+        String slug = service.substring("DECOR_".length()).toLowerCase(java.util.Locale.ROOT);
+        String token = "photo-all-" + slug;
+        String unit = "unit-photo-all-" + slug;
+        String api = briefingPath(token) + "/api";
+        String publicationUrl = api + "/photo-publication";
+        releasedCharge("poc:ana", unit, service, token);
+        Cookie browser = verifiedBrowser(token);
+        String page = mvc.perform(get(briefingPath(token)).cookie(browser))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(page)
+                .contains("id=\"publication-version\">fotos-2026-12-17<")
+                .doesNotContain("{{PUBLICATION_VERSION}}")
+                .contains("mantém as fotos privadas", "não muda preço, prazo nem atendimento",
+                        "canais próprios", "Ao adicionar ou substituir");
+        saveDraftFor(token, browser, service, "Ambiente " + slug, 3.5, 4.2, null);
+
+        // Service acceptance/payment already exists; publication remains private.
+        var initial = sessionJson(api, browser);
+        assertThat(initial.at("/status").asText()).isEqualTo("DRAFT");
+        assertThat(initial.at("/photoPublication/authorized").asBoolean()).isFalse();
+        assertThat(initial.at("/photoPublication/photos")).isEmpty();
+        assertThat(initial.at("/photoPublication/termsVersion").asText()).isEqualTo("fotos-2026-12-17");
+
+        // A question-scoped reference image is outside the environment photo set.
+        MvcResult reference = mvc.perform(multipart(api + "/files")
+                        .file(new MockMultipartFile("file", "referencia.jpg", "image/jpeg", jpeg()))
+                        .param("kind", "PHOTO")
+                        .param("questionId", uploadQuestionFor(service))
+                        .cookie(browser))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String referenceId = objectMapper.readTree(reference.getResponse().getContentAsByteArray())
+                .get("id").asText();
+        assertThat(sessionJson(api, browser).at("/photoPublication/photos")).isEmpty();
+
+        String firstPhotoId = uploadGeneralPhoto(api, browser, "sala.jpg");
+        var withPhoto = sessionJson(api, browser);
+        assertThat(withPhoto.at("/photoPublication/authorized").asBoolean()).isFalse();
+        assertThat(textValues(withPhoto.at("/photoPublication/photos")))
+                .containsExactly(firstPhotoId + ":0");
+        assertThat(textValues(withPhoto.at("/photoPublication/photos")))
+                .doesNotContain(referenceId + ":0");
+
+        // Explicit refusal is stored separately and keeps the photos private.
+        var refused = decidePublication(api, browser, false, withPhoto.path("photoPublication"));
+        assertThat(refused.at("/authorized").asBoolean()).isFalse();
+        assertThat(refused.at("/decidedAt").isTextual()).isTrue();
+        assertThat(sessionJson(api, browser).at("/photoPublication/authorized").asBoolean()).isFalse();
+        var savedAfterRefusal = saveDraftFor(token, browser, service, "Ambiente " + slug, 3.5, 4.2, null);
+        assertThat(savedAfterRefusal.at("/photoPublication/authorized").asBoolean()).isFalse();
+        assertThat(savedAfterRefusal.at("/photoPublication/decidedAt").asText())
+                .isEqualTo(refused.at("/decidedAt").asText());
+
+        // Explicit authorization is tied to the exact displayed version and files.
+        var afterRefusal = sessionJson(api, browser);
+        var authorized = decidePublication(api, browser, true, afterRefusal.path("photoPublication"));
+        assertThat(authorized.at("/authorized").asBoolean()).isTrue();
+        assertThat(authorized.at("/termsVersion").asText()).isEqualTo("fotos-2026-12-17");
+
+        // Adding a new environment photo invalidates the earlier permission.
+        ObjectNode staleAuthorization = publicationRequest(true, afterRefusal.path("photoPublication"),
+                authorized.at("/version").asLong());
+        String secondPhotoId = uploadGeneralPhoto(api, browser, "sala-2.jpg");
+        var afterAddition = sessionJson(api, browser);
+        assertThat(afterAddition.at("/photoPublication/authorized").asBoolean()).isFalse();
+        assertThat(textValues(afterAddition.at("/photoPublication/photos")))
+                .containsExactlyInAnyOrder(firstPhotoId + ":0", secondPhotoId + ":0");
+        mvc.perform(put(publicationUrl).cookie(browser)
+                        .contentType(MediaType.APPLICATION_JSON).content(staleAuthorization.toString()))
+                .andExpect(status().isConflict());
+
+        // Authorizing the updated set and submitting preserves the separate decision.
+        ObjectNode validAfterAddition = publicationRequest(true, afterAddition.path("photoPublication"),
+                null);
+        mvc.perform(put(publicationUrl).cookie(browser)
+                        .contentType(MediaType.APPLICATION_JSON).content(validAfterAddition.toString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.authorized").value(true));
+        var submitted = json(submit(token, browser)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("AWAITING_REVIEW"))
+                .andReturn());
+        String briefingId = submitted.at("/briefingId").asText();
+        int submittedRevision = submitted.at("/revision").asInt();
+        assertThat(submitted.at("/photoPublication/authorized").asBoolean()).isTrue();
+        assertThat(textValues(submitted.at("/photoPublication/photos")))
+                .containsExactlyInAnyOrder(firstPhotoId + ":0", secondPhotoId + ":0");
+
+        // Withdrawal after submission does not change the review state or content.
+        var revoked = decidePublication(api, browser, false, submitted.path("photoPublication"));
+        assertThat(revoked.at("/authorized").asBoolean()).isFalse();
+        mvc.perform(put(publicationUrl).cookie(browser)
+                        .contentType(MediaType.APPLICATION_JSON).content(validAfterAddition.toString()))
+                .andExpect(status().isConflict());
+        var afterRevoke = sessionJson(api, browser);
+        assertThat(afterRevoke.at("/status").asText()).isEqualTo("AWAITING_REVIEW");
+        assertThat(afterRevoke.at("/revision").asInt()).isEqualTo(submittedRevision);
+        assertThat(afterRevoke.at("/photoPublication/authorized").asBoolean()).isFalse();
+
+        // A correction that replaces a photo invalidates the previous permission again.
+        reviewWithFields(briefingId, "CHANGES_REQUESTED",
+                List.of("Substitua a foto principal."), List.of("PHOTOS"))
+                .andExpect(status().isOk());
+        var afterReview = sessionJson(api, browser);
+        decidePublication(api, browser, true, afterReview.path("photoPublication"));
+        var authorizedBeforeReplace = sessionJson(api, browser);
+        ObjectNode beforeReplace = publicationRequest(true, authorizedBeforeReplace.path("photoPublication"), null);
+        byte[] replacement = jpeg();
+        replacement[replacement.length - 1] = 0x02;
+        replaceFile(token, browser, firstPhotoId, "sala-nova.jpg", "image/jpeg", replacement)
+                .andExpect(status().isOk());
+        var afterReplace = sessionJson(api, browser);
+        assertThat(afterReplace.at("/status").asText()).isEqualTo("CHANGES_REQUESTED");
+        assertThat(afterReplace.at("/photoPublication/authorized").asBoolean()).isFalse();
+        assertThat(textValues(afterReplace.at("/photoPublication/photos")))
+                .containsExactlyInAnyOrder(firstPhotoId + ":1", secondPhotoId + ":0");
+        mvc.perform(put(publicationUrl).cookie(browser)
+                        .contentType(MediaType.APPLICATION_JSON).content(beforeReplace.toString()))
+                .andExpect(status().isConflict());
+
+        // Re-authorizing the replaced set survives resubmission and reaches the panel.
+        var afterReplaceChoice = decidePublication(api, browser, true, afterReplace.path("photoPublication"));
+        ObjectNode staleAfterReplace = publicationRequest(true, afterReplace.path("photoPublication"), null);
+        var resubmitted = json(submit(token, browser)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("AWAITING_REVIEW"))
+                .andExpect(jsonPath("$.photoPublication.authorized").value(true))
+                .andReturn());
+        assertThat(textValues(resubmitted.at("/photoPublication/photos")))
+                .containsExactlyInAnyOrder(firstPhotoId + ":1", secondPhotoId + ":0");
+        mvc.perform(put(publicationUrl).cookie(browser)
+                        .contentType(MediaType.APPLICATION_JSON).content(staleAfterReplace.toString()))
+                .andExpect(status().isConflict());
+        mvc.perform(get("/api/briefing/architect/" + briefingId)
+                        .header("Authorization", "Bearer " + ARCHITECT_TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.photoPublication.authorized").value(true))
+                .andExpect(jsonPath("$.photoPublication.termsVersion").value("fotos-2026-12-17"))
+                .andExpect(jsonPath("$.attachments.length()").value(3));
+
+        // Withdrawal after approval leaves approval and scheduling untouched.
+        reviewWithFields(briefingId, "APPROVED", List.of(), List.of())
+                .andExpect(status().isOk());
+        var approved = sessionJson(api, browser);
+        assertThat(approved.at("/status").asText()).isEqualTo("APPROVED");
+        assertThat(approved.at("/readyForScheduling").asBoolean()).isTrue();
+        assertThat(approved.at("/photoPublication/authorized").asBoolean()).isTrue();
+        var approvedRevision = approved.at("/revision").asInt();
+        var revokedAfterApproval = decidePublication(api, browser, false,
+                approved.path("photoPublication"));
+        assertThat(revokedAfterApproval.at("/authorized").asBoolean()).isFalse();
+        mvc.perform(put(publicationUrl).cookie(browser)
+                        .contentType(MediaType.APPLICATION_JSON).content(staleAfterReplace.toString()))
+                .andExpect(status().isConflict());
+        var finalState = sessionJson(api, browser);
+        assertThat(finalState.at("/status").asText()).isEqualTo("APPROVED");
+        assertThat(finalState.at("/readyForScheduling").asBoolean()).isTrue();
+        assertThat(finalState.at("/revision").asInt()).isEqualTo(approvedRevision);
+        assertThat(finalState.at("/photoPublication/authorized").asBoolean()).isFalse();
+        assertThat(afterReplaceChoice.at("/authorized").asBoolean()).isTrue();
+        mvc.perform(get("/api/briefing/architect/" + briefingId)
+                        .header("Authorization", "Bearer " + ARCHITECT_TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.photoPublication.authorized").value(false));
+    }
+
+    private JsonNode sessionJson(String api, Cookie browser) throws Exception {
+        return json(mvc.perform(get(api + "/session").cookie(browser))
+                .andExpect(status().isOk())
+                .andReturn());
+    }
+
+    private JsonNode json(MvcResult result) throws Exception {
+        return objectMapper.readTree(result.getResponse().getContentAsByteArray());
+    }
+
+    private static List<String> textValues(JsonNode array) {
+        List<String> values = new ArrayList<>();
+        array.forEach(value -> values.add(value.asText()));
+        return values;
+    }
+
+    private ObjectNode publicationRequest(boolean authorized, JsonNode publication, Long version) {
+        ObjectNode payload = objectMapper.createObjectNode().put("authorized", authorized);
+        payload.put("termsVersion", publication.path("termsVersion").asText());
+        payload.put("version", version == null ? publication.path("version").asLong() : version);
+        payload.set("photos", publication.path("photos").deepCopy());
+        return payload;
+    }
+
+    private JsonNode decidePublication(String api, Cookie browser, boolean authorized,
+                                       JsonNode publication) throws Exception {
+        ObjectNode payload = publicationRequest(authorized, publication, null);
+        return json(mvc.perform(put(api + "/photo-publication").cookie(browser)
+                        .contentType(MediaType.APPLICATION_JSON).content(payload.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.authorized").value(authorized))
+                .andExpect(jsonPath("$.decidedAt").isNotEmpty())
+                .andReturn());
+    }
+
+    private String uploadGeneralPhoto(String api, Cookie browser, String filename) throws Exception {
+        MvcResult uploaded = mvc.perform(multipart(api + "/files")
+                        .file(new MockMultipartFile("file", filename, "image/jpeg", jpeg()))
+                        .param("kind", "PHOTO").cookie(browser))
+                .andExpect(status().isCreated())
+                .andReturn();
+        return objectMapper.readTree(uploaded.getResponse().getContentAsByteArray()).get("id").asText();
+    }
+
+    private static String uploadQuestionFor(String service) {
+        return switch (service) {
+            case "DECOR_PINTURA" -> "s5-q6";
+            case "DECOR_FACHADA" -> "s5-q5";
+            default -> "s5-q7";
+        };
+    }
+
     private ResultActions submit(String token, Cookie browser) throws Exception {
         return mvc.perform(post(briefingPath(token) + "/api/submission").cookie(browser));
     }
@@ -1310,12 +1534,24 @@ class BriefingReviewIntegrationTest {
 
     private void saveDraft(String token, Cookie browser, String environment, Number width,
                            Number length, String notes) throws Exception {
-        saveDraftAttempt(token, browser, environment, width, length, notes)
-                .andExpect(status().isOk());
+        saveDraftFor(token, browser, "DECOR_INTERIORES", environment, width, length, notes);
+    }
+
+    private JsonNode saveDraftFor(String token, Cookie browser, String service, String environment,
+                                  Number width, Number length, String notes) throws Exception {
+        return json(saveDraftAttempt(token, browser, service, environment, width, length, notes)
+                .andExpect(status().isOk())
+                .andReturn());
     }
 
     private ResultActions saveDraftAttempt(String token, Cookie browser, String environment,
                                            Number width, Number length, String notes)
+            throws Exception {
+        return saveDraftAttempt(token, browser, "DECOR_INTERIORES", environment, width, length, notes);
+    }
+
+    private ResultActions saveDraftAttempt(String token, Cookie browser, String service,
+                                           String environment, Number width, Number length, String notes)
             throws Exception {
         StringBuilder body = new StringBuilder("{");
         body.append("\"environmentName\":\"").append(environment).append("\",")
@@ -1325,7 +1561,7 @@ class BriefingReviewIntegrationTest {
             body.append(",\"notes\":\"").append(notes).append("\"");
         }
         body.append(",\"answers\":")
-                .append(BriefingFormFixtures.requiredAnswersJson(objectMapper, "DECOR_INTERIORES"))
+                .append(BriefingFormFixtures.requiredAnswersJson(objectMapper, service))
                 .append("}");
         return mvc.perform(put(briefingPath(token) + "/api/draft")
                 .cookie(browser)
@@ -1450,9 +1686,21 @@ class BriefingReviewIntegrationTest {
     }
 
     private PaymentCharge releasedCharge(String contactId, String unitId, String token) {
+        return releasedCharge(contactId, unitId, "DECOR_INTERIORES", token);
+    }
+
+    private PaymentCharge releasedCharge(String contactId, String unitId, String service, String token) {
+        BigDecimal amount = switch (service) {
+            case "DECOR_PINTURA" -> new BigDecimal("250.00");
+            case "DECOR_FACHADA" -> new BigDecimal("350.00");
+            case "DECOR_REFORMA" -> new BigDecimal("450.00");
+            default -> new BigDecimal("400.00");
+        };
+        String terms = TERMS_URL.replace("decor-interiores",
+                service.substring("DECOR_".length()).toLowerCase(java.util.Locale.ROOT));
         PaymentCharge pending = PaymentCharge.pendingCreation("charge-" + unitId, "conversation-" + unitId,
-                contactId, unitId, "DECOR_INTERIORES", "terms-" + unitId, TERMS_URL,
-                new BigDecimal("400.00"), sha256(token), "idem-" + unitId, START);
+                contactId, unitId, service, "terms-" + unitId, terms,
+                amount, sha256(token), "idem-" + unitId, START);
         PaymentCharge active = charges.save(charges.create(pending).activate(new AsaasPixCharge("pay-" + unitId, "PENDING",
                 "https://fixtures.urbana.local/invoice/" + unitId, "pix-payload", "pix-image",
                 START.plus(Duration.ofDays(1))), START));

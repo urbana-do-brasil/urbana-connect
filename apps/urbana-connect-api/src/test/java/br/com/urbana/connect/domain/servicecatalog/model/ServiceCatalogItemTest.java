@@ -159,6 +159,12 @@ class ServiceCatalogItemTest {
                 .contains("total antes do aceite")
                 .contains("dúvida de escopo")
                 .doesNotContain("20 m²");
+        assertThat(byType.get(ServiceType.DECOR_FACHADA).scope())
+                .contains("R$ 350 por ambiente/unidade")
+                .contains("não o total automático da frente")
+                .contains("parede e muro da mesma frente")
+                .contains("antes do pagamento")
+                .contains("não feche total, termos nem cobrança");
         assertThat(byType.get(ServiceType.DECOR_REFORMA).scope())
                 .containsIgnoringCase("reforma")
                 .containsIgnoringCase("ambiente interno")

@@ -1,5 +1,7 @@
 package br.com.urbana.connect.application.notice;
 
+import br.com.urbana.connect.application.reception.TestTermsDocuments;
+import br.com.urbana.connect.application.reception.TermsDocumentPolicy;
 import br.com.urbana.connect.application.briefing.BriefingDraftService;
 import br.com.urbana.connect.application.funds.AiFundsGate;
 import br.com.urbana.connect.application.reception.ReceptionTurnCoordinator;
@@ -540,6 +542,12 @@ class OperationalNoticeIntegrationTest {
 
     @TestConfiguration(proxyBeanMethods = false)
     static class TestNoticeConfiguration {
+        @Bean
+        @Primary
+        TermsDocumentPolicy testTermsDocumentPolicy() {
+            return TestTermsDocuments.policy();
+        }
+
         @Bean
         @Primary
         MutableClock noticeTestClock() {

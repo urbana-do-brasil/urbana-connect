@@ -33,7 +33,7 @@ import java.util.UUID;
  * is never treated as booking evidence. Google Agenda remains the booking
  * source of truth.</p>
  */
-public final class SchedulingHandoffService {
+public final class SchedulingHandoffService implements SchedulingHandoffLookup {
     private static final Logger LOGGER = LoggerFactory.getLogger(SchedulingHandoffService.class);
 
     public static final String BRIEFING_NOT_READY = "BRIEFING_NOT_READY";
@@ -120,6 +120,20 @@ public final class SchedulingHandoffService {
                 .filter(found -> found.architectId().equals(principal.id()))
                 .orElseThrow(BriefingException::notFound);
         return view(handoff);
+    }
+
+    @Override
+    public List<SchedulingHandoffView> handoffsFor(String contactId, String conversationId) {
+        if (!properties.isEnabled() || contactId == null || contactId.isBlank()
+                || conversationId == null || conversationId.isBlank()) {
+            return List.of();
+        }
+        return handoffs.findByContactId(contactId).stream()
+                .filter(handoff -> conversationId.equals(handoff.conversationId()))
+                .sorted(Comparator.comparing(UnitSchedulingHandoff::queuedAt)
+                        .thenComparing(UnitSchedulingHandoff::id))
+                .map(this::view)
+                .toList();
     }
 
     /**
@@ -216,7 +230,7 @@ public final class SchedulingHandoffService {
             case "DELIVERY_REJECTED" -> DELIVERY_REJECTED;
             case "DELIVERY_UNKNOWN" -> "DELIVERY_UNKNOWN";
             case "DISPATCH_DISABLED" -> "AUTOMATIC_DELIVERY_DISABLED";
-            case "BUSY", "IN_FLIGHT" -> null;
+            case "RETRY_BACKOFF", "BUSY", "IN_FLIGHT" -> null;
             default -> reason;
         };
     }

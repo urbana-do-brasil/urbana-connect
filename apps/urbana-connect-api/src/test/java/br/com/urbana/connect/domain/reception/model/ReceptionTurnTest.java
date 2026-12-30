@@ -43,6 +43,22 @@ class ReceptionTurnTest {
     }
 
     @Test
+    void rebindingAReplacementSessionPreservesTheLiveTurnStateAndCheckpoint() {
+        ReceptionTurn running = ReceptionTurn.queued("turn-4", "corr-4", "contact-1", "session-old",
+                List.of("message-4"), ACCEPTED, "old-cursor|1").start(ACCEPTED.plusSeconds(1));
+
+        ReceptionTurn rebound = running.rebindSession("session-new", "new-cursor|0");
+
+        assertThat(rebound.hermesSessionId()).isEqualTo("session-new");
+        assertThat(rebound.historyCheckpoint()).isEqualTo("new-cursor|0");
+        assertThat(rebound.status()).isEqualTo(ReceptionTurnStatus.RUNNING);
+        assertThat(rebound.correlationId()).isEqualTo("corr-4");
+        assertThat(rebound.inboundMessageIds()).containsExactly("message-4");
+        assertThat(rebound.version()).isEqualTo(running.version() + 1);
+        assertThat(rebound.rebindSession("session-new", "new-cursor|0")).isSameAs(rebound);
+    }
+
+    @Test
     void completionIsIdempotentAndDoesNotReopenAResolvedTurn() {
         ReceptionTurn turn = ReceptionTurn.queued("turn-3", "corr-3", "contact-1", "session-1",
                 List.of("message-3"), ACCEPTED, null).start(ACCEPTED.plusSeconds(1));

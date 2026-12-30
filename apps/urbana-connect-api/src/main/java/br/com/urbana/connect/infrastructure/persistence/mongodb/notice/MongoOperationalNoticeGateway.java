@@ -277,6 +277,28 @@ public final class MongoOperationalNoticeGateway implements OperationalNoticeGat
         return modify(query, update);
     }
 
+    @Override
+    public Optional<OperationalNotice> rearmCancelledBriefingApproval(String id, long expectedVersion,
+                                                                      Instant now) {
+        Query query = Query.query(Criteria.where("_id").is(id)
+                .and(STATUS).is(NoticeStatus.CANCELLED.name())
+                .and("kind").is(NoticeKind.BRIEFING_APPROVED.name())
+                .and("blockedReason").is("CONSENT_WITHDRAWN")
+                .and(VERSION).is(expectedVersion));
+        Update update = new Update()
+                .set(STATUS, NoticeStatus.PENDING.name())
+                .set("blockedReason", null)
+                .set("claimId", null)
+                .set("claimedAt", null)
+                .set("claimExpiresAt", null)
+                .set("failureCode", null)
+                .set("providerMessageId", null)
+                .set("sentAt", null)
+                .set(UPDATED_AT, now)
+                .inc(VERSION, 1);
+        return modify(query, update);
+    }
+
     private Optional<OperationalNotice> modify(Query query, Update update) {
         return Optional.ofNullable(template.findAndModify(query, update,
                         FindAndModifyOptions.options().returnNew(true), OperationalNoticeDocument.class))

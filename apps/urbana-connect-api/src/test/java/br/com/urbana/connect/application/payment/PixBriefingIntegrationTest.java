@@ -1,5 +1,7 @@
 package br.com.urbana.connect.application.payment;
 
+import br.com.urbana.connect.application.reception.TestTermsDocuments;
+import br.com.urbana.connect.application.reception.TermsDocumentPolicy;
 import br.com.urbana.connect.application.operator.OperatorPanelService;
 import br.com.urbana.connect.application.reception.ReceptionOrchestrator;
 import br.com.urbana.connect.application.reception.ReceptionTurnCoordinator;
@@ -471,6 +473,12 @@ class PixBriefingIntegrationTest {
 
     @TestConfiguration(proxyBeanMethods = false)
     static class FakeProviderConfiguration {
+        @Bean
+        @Primary
+        TermsDocumentPolicy testTermsDocumentPolicy() {
+            return TestTermsDocuments.policy();
+        }
+
         @Bean
         @Primary
         FakeAsaasPaymentGateway fakeAsaasPaymentGateway() {

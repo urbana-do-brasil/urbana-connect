@@ -52,7 +52,12 @@ Para cada cenário, anotar SHA, data, serviço, meio de pagamento, resultado obs
 
 ## Primeira mensagem e vínculo de sessão (#115)
 
-1. Usar um contato fictício inédito e outro sem vínculo ativo no MongoDB, com uma sessão antiga de mesmo título no Hermes. Preparar essa condição apenas com dados isolados. Não apagar históricos nem reativar vínculos por título.
-2. Conferir o vínculo ativo pelo identificador de sessão em ambos os sistemas. Se estiver ausente, a primeira mensagem deve criar uma sessão nova. O histórico antigo fica separado e intacto.
-3. Entregar simultaneamente duas cópias do mesmo evento. Confirmar um vínculo ativo, uma execução da primeira pergunta e uma resposta. Conferir que o segundo contato não recebeu conteúdo do primeiro.
-4. Simular recusa de conexão e depois indisponibilidade persistente. Verificar uma única nova tentativa segura e, em caso de falha, orientação para reenviar a pergunta. Se houver dúvida sobre o envio do chat, conferir reconciliação sem novo disparo. Repetir com atendimento humano assumido durante a criação e verificar silêncio da Urba.
+1. Usar um contato fictício inédito e outro sem vínculo ativo no MongoDB, com uma sessão antiga de mesmo título no Hermes. Preparar essa condição apenas com dados isolados. Não apagar históricos nem reativar vínculos por título. Registrar antes do teste, em modo somente leitura, os identificadores e o tamanho do histórico dos contatos vizinhos; nenhuma sessão ou vínculo de outro contato pode ser alterado ou removido.
+2. Conferir o vínculo ativo pelo identificador de sessão em ambos os sistemas. Se estiver ausente, a primeira mensagem deve criar uma sessão nova. O histórico antigo fica separado e intacto. Verificar que a criação de sessão não envia título herdado nem reaproveita sessão antiga por título.
+3. Consistência Hermes ↔ MongoDB, sempre por leitura e sem limpeza destrutiva:
+   - no MongoDB, ler o documento de `reception_agent_session_links` cujo `_id` é o contato fictício e anotar `hermesSessionId`, `status` e `lineage`;
+   - no Hermes, consultar `GET /api/sessions/{hermesSessionId}` e `GET /api/sessions/{hermesSessionId}/messages` com o identificador ativo anotado;
+   - confirmar que o identificador ativo existe no Hermes, que o histórico dessa sessão pertence apenas ao contato de teste e que a sessão antiga de mesmo título continua existindo com o histórico original, sem ter sido apagada ou misturada;
+   - repetir a leitura dos contatos vizinhos e confirmar que seus documentos, sessões e históricos permanecem inalterados. Não usar exclusão em massa, limpeza por título ou remoção de sessões alheias como preparação ou evidência.
+4. Entregar simultaneamente duas cópias do mesmo evento. Confirmar um vínculo ativo, uma execução da primeira pergunta e uma resposta. Conferir que o segundo contato não recebeu conteúdo do primeiro e repetir a checagem de consistência do passo 3.
+5. Simular recusa de conexão e depois indisponibilidade persistente. Verificar uma única nova tentativa segura e, em caso de falha, orientação para reenviar a pergunta. Se houver dúvida sobre o envio do chat, conferir reconciliação sem novo disparo e com o turno apontando para a sessão ativa substituída. Repetir com atendimento humano assumido durante a criação ou recuperação e verificar silêncio da Urba, sem sessão nem mensagem automática nova para o cliente.

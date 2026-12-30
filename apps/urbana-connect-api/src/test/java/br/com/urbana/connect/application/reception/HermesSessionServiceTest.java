@@ -71,6 +71,62 @@ class HermesSessionServiceTest {
         assertThat(sessions.createdContacts).containsExactly("contact-1", "contact-1");
     }
 
+    @Test
+    void blocksReplacementDispatchWhenPermissionIsRevokedDuringHistoryRead() {
+        FakeSessions sessions = new FakeSessions();
+        FakeLinks links = new FakeLinks();
+        HermesSessionService service = new HermesSessionService(sessions, links, fixedClock());
+        service.resolve("contact-1");
+        sessions.throwNotFoundOnce = true;
+        sessions.nextResult = result("s-2", "s-2", "nao deveria enviar");
+        java.util.concurrent.atomic.AtomicBoolean allowed = new java.util.concurrent.atomic.AtomicBoolean(true);
+        HermesSessionsGateway gateway = new HermesSessionsGateway() {
+            @Override public String createSession(String contactId) { return sessions.createSession(contactId); }
+            @Override public HermesChatResult chat(String sessionId, HermesChatRequest request) {
+                return sessions.chat(sessionId, request);
+            }
+            @Override public List<HermesHistoryMessage> history(String sessionId) { return List.of(); }
+            @Override public HermesHistorySnapshot historySnapshot(String sessionId) {
+                allowed.set(false);
+                return new HermesHistorySnapshot("cursor", List.of());
+            }
+        };
+        HermesSessionService recovering = new HermesSessionService(gateway, links, fixedClock());
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> recovering.chat("contact-1",
+                new HermesSessionsGateway.HermesChatRequest("retomar"), allowed::get))
+                .isInstanceOf(HermesSessionService.SessionRecoveryException.class)
+                .hasMessageContaining("before dispatch");
+        assertThat(sessions.chatCalls).isEqualTo(1);
+    }
+
+    @Test
+    void usesTheConcurrentWinningLinkWhenTouchLosesTheRotationRace() {
+        FakeSessions sessions = new FakeSessions();
+        FakeLinks links = new FakeLinks();
+        links.active.put("contact-1", AgentSessionLink.active("contact-1", "s-old", NOW));
+        links.history.put("s-old", links.active.get("contact-1"));
+        FakeLinks racing = new FakeLinks() {
+            @Override
+            public AgentSessionLink touchActive(String contactId, String expectedSessionId, Instant lastUsedAt) {
+                links.active.put(contactId, AgentSessionLink.active(contactId, "s-raced", NOW.plusSeconds(1)));
+                throw new IllegalStateException("changed concurrently");
+            }
+
+            @Override
+            public Optional<AgentSessionLink> findActiveByContactId(String contactId) {
+                return Optional.ofNullable(links.active.get(contactId));
+            }
+        };
+        HermesSessionService service = new HermesSessionService(sessions, racing, fixedClock());
+
+        HermesSessionService.SessionResolution resolution = service.resolve("contact-1");
+
+        assertThat(resolution.sessionId()).isEqualTo("s-raced");
+        assertThat(resolution.created()).isFalse();
+        assertThat(sessions.createdContacts).isEmpty();
+    }
+
     private static Clock fixedClock() {
         return Clock.fixed(NOW, ZoneOffset.UTC);
     }
@@ -84,6 +140,7 @@ class HermesSessionServiceTest {
         private final List<String> createdContacts = new ArrayList<>();
         private HermesChatResult nextResult;
         private boolean throwNotFoundOnce;
+        private int chatCalls;
 
         @Override
         public String createSession(String contactId) {
@@ -94,6 +151,7 @@ class HermesSessionServiceTest {
 
         @Override
         public HermesChatResult chat(String sessionId, HermesChatRequest request) {
+            chatCalls++;
             if (throwNotFoundOnce) {
                 throwNotFoundOnce = false;
                 throw HttpHermesSessionsGateway.HermesSessionsException.fromStatus(404, "missing");
@@ -107,7 +165,7 @@ class HermesSessionServiceTest {
         }
     }
 
-    private static final class FakeLinks implements AgentSessionLinkGateway {
+    private static class FakeLinks implements AgentSessionLinkGateway {
         private final Map<String, AgentSessionLink> active = new HashMap<>();
         private final Map<String, AgentSessionLink> history = new HashMap<>();
 

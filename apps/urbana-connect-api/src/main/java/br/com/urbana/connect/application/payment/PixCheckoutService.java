@@ -374,7 +374,9 @@ public class PixCheckoutService {
         String currentResource = policy.termsUrl(conversation.selectedService());
         if (!conversation.selectedService().equals(evidence.serviceType())
                 || !conversation.contractingUnitId().equals(evidence.contractingUnitId())
-                || !currentResource.equals(evidence.termsResource())) {
+                || !currentResource.equals(evidence.termsResource())
+                || !policy.isCurrentTerms(conversation.selectedService(),
+                evidence.termsResource(), evidence.termsVersion())) {
             throw new TermsNotAcceptedException("terms presentation is not current for this contracting unit");
         }
         return new CurrentTerms(evidence.presentationId(), evidence.termsResource());

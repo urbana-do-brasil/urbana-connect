@@ -275,11 +275,13 @@ public class PaymentConfiguration {
             JointChargeGateway jointCharges,
             PaymentProperties properties,
             ObjectProvider<BriefingLocatorVault> locatorVault,
-            ObjectProvider<BriefingRetentionGateway> retentions) {
+            ObjectProvider<BriefingRetentionGateway> retentions,
+            ObjectProvider<ContractingOrderGateway> orders) {
         BriefingLinkDeliveryService service = new BriefingLinkDeliveryService(
                 conversations, charges, jointCharges, properties);
         locatorVault.ifAvailable(service::setBriefingLocatorVault);
         retentions.ifAvailable(service::setBriefingRetentionGateway);
+        orders.ifAvailable(service::setContractingOrders);
         return service;
     }
 }

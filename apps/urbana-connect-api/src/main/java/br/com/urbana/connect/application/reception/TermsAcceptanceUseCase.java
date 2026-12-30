@@ -15,16 +15,28 @@ import java.util.Objects;
 public class TermsAcceptanceUseCase {
     private final TermsConsentAuditGateway audits;
     private final ReceptionConversationGateway conversations;
+    private final TermsDocumentPolicy termsPolicy;
 
-    /** Compatibility constructor for isolated domain tests and legacy callers. */
+    /** Compatibility constructor for isolated callers; uses the fail-closed empty policy. */
     public TermsAcceptanceUseCase(TermsConsentAuditGateway audits) {
-        this(audits, null);
+        this(audits, null, TermsDocumentPolicy.empty());
+    }
+
+    public TermsAcceptanceUseCase(TermsConsentAuditGateway audits, TermsDocumentPolicy termsPolicy) {
+        this(audits, null, termsPolicy);
     }
 
     public TermsAcceptanceUseCase(TermsConsentAuditGateway audits,
                                   ReceptionConversationGateway conversations) {
+        this(audits, conversations, TermsDocumentPolicy.empty());
+    }
+
+    public TermsAcceptanceUseCase(TermsConsentAuditGateway audits,
+                                  ReceptionConversationGateway conversations,
+                                  TermsDocumentPolicy termsPolicy) {
         this.audits = Objects.requireNonNull(audits);
         this.conversations = conversations;
+        this.termsPolicy = Objects.requireNonNull(termsPolicy, "termsPolicy");
     }
 
     public TermsConsentAudit recordAcceptance(String presentationId, String eventId, String messageId,
@@ -37,6 +49,7 @@ public class TermsAcceptanceUseCase {
             throw new IllegalArgumentException("conversationVersion must be non-negative");
         }
         Objects.requireNonNull(now, "now");
+        audits.findByPresentationId(presentationId).ifPresent(this::requireDefinitiveEvidence);
         return audits.acceptIfPresented(presentationId, eventId, messageId, exactText, conversationVersion, now);
     }
 
@@ -44,6 +57,7 @@ public class TermsAcceptanceUseCase {
         if (presentation.status() != br.com.urbana.connect.domain.reception.model.TermsConsentStatus.PRESENTED) {
             throw new IllegalArgumentException("only a presented audit can be recorded as presentation evidence");
         }
+        requireDefinitiveEvidence(presentation);
         return audits.savePresentationIfAbsent(presentation);
     }
 
@@ -69,6 +83,7 @@ public class TermsAcceptanceUseCase {
                 || !Objects.equals(conversation.selectedService(), presented.serviceType())) {
             throw new IllegalStateException("terms presentation evidence does not match the current contracting unit");
         }
+        requireDefinitiveEvidence(presented);
         if (presented.status() == TermsConsentStatus.PRESENTED) {
             recordAcceptance(presented.presentationId(), eventId, messageId, exactText,
                     conversation.version(), now);
@@ -96,7 +111,16 @@ public class TermsAcceptanceUseCase {
                 || !Objects.equals(conversation.selectedService(), audit.serviceType())) {
             throw new IllegalStateException("durable terms acceptance evidence does not match the current contracting unit");
         }
+        requireDefinitiveEvidence(audit);
         return audit;
+    }
+
+    public String requireApprovedVersion(String serviceType, String resource) {
+        return termsPolicy.requireApprovedVersion(serviceType, resource);
+    }
+
+    private void requireDefinitiveEvidence(TermsConsentAudit audit) {
+        termsPolicy.requireDefinitive(audit.serviceType(), audit.termsResource(), audit.termsVersion());
     }
 
     private static void require(String value, String field) {

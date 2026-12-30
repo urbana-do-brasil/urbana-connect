@@ -12,6 +12,7 @@ import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.Spring
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataHandoffConfirmationRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataReceptionConversationRepository;
 import br.com.urbana.connect.infrastructure.persistence.mongodb.reception.SpringDataTermsConsentAuditRepository;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
@@ -27,6 +28,7 @@ import org.springframework.data.mongodb.core.MongoTemplate;
  */
 @Configuration(proxyBeanMethods = false)
 @Profile("!test")
+@EnableConfigurationProperties(TermsProperties.class)
 public class ReceptionCoreConfiguration {
 
     @Bean
@@ -54,15 +56,23 @@ public class ReceptionCoreConfiguration {
     }
 
     @Bean
+    public TermsDocumentPolicy termsDocumentPolicy(TermsProperties properties) {
+        return TermsDocumentPolicy.of(properties.approvedDocuments());
+    }
+
+    @Bean
     public TermsAcceptanceUseCase termsAcceptanceUseCase(TermsConsentAuditGateway audits,
-                                                         ReceptionConversationGateway conversations) {
-        return new TermsAcceptanceUseCase(audits, conversations);
+                                                         ReceptionConversationGateway conversations,
+                                                         TermsDocumentPolicy termsDocumentPolicy) {
+        return new TermsAcceptanceUseCase(audits, conversations, termsDocumentPolicy);
     }
 
     @Bean
     public CommercialPolicyService commercialPolicyService(Environment environment,
-            @Value("${urbana.poc.terms-base-url:}") String localTermsBaseUrl) {
+            @Value("${urbana.poc.terms-base-url:}") String localTermsBaseUrl,
+            TermsDocumentPolicy termsDocumentPolicy) {
         return environment.acceptsProfiles(Profiles.of("poc & !hml & !prod"))
-                ? new CommercialPolicyService(localTermsBaseUrl) : new CommercialPolicyService();
+                ? new CommercialPolicyService(localTermsBaseUrl, termsDocumentPolicy)
+                : new CommercialPolicyService(termsDocumentPolicy);
     }
 }

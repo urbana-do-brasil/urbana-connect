@@ -14,6 +14,7 @@ import br.com.urbana.connect.domain.reception.model.ReceptionMessage;
 import br.com.urbana.connect.domain.reception.model.ReceptionMessageDirection;
 import br.com.urbana.connect.domain.reception.model.ReceptionMessageSender;
 import br.com.urbana.connect.domain.reception.model.ReceptionMessageType;
+import br.com.urbana.connect.domain.scheduling.model.UnitSchedulingHandoff;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -250,6 +251,31 @@ class OperationalNoticeServiceTest {
     }
 
     @Test
+    void approvalCancelledByTheOldConsentRuleIsRearmedOnceAndSendsWithoutConsent() {
+        inboundAt(NOW.minus(Duration.ofMinutes(5)));
+        new NoticePreferenceService(preferences, conversations).offer(CONTACT, UNIT, "conv",
+                "terms-1", "outbound-terms", NOW);
+        new NoticePreferenceService(preferences, conversations).recordChoice(CONTACT, UNIT,
+                NoticePreferenceStatus.WITHDRAWN, "message-no", "event-no", "AVISOS NÃO", NOW.plusSeconds(1));
+        String bookingUrl = "https://calendar.app.google/test-booking";
+        OperationalNotice pending = notices.insertIfAbsent(OperationalNotice.briefingApproved("handoff-1",
+                "briefing-1", 2, CHARGE, UNIT, "conv", CONTACT, "DECOR_INTERIORES",
+                "Decor Interiores", "Sala", bookingUrl, NOW)).notice();
+        notices.cancel(pending.id(), pending.version(), OperationalNoticeService.CONSENT_WITHDRAWN,
+                NOW.plusSeconds(1));
+        UnitSchedulingHandoff handoff = UnitSchedulingHandoff.queued("handoff-1", "briefing-1", 2,
+                CHARGE, UNIT, "conv", CONTACT, "arch-demo", "DECOR_INTERIORES",
+                "Decor Interiores", "Sala", bookingUrl, NOW);
+
+        OperationalNotice rearmed = service.briefingApproved(handoff).orElseThrow();
+        assertThat(rearmed.status()).isEqualTo(NoticeStatus.PENDING);
+        assertThat(service.dispatch(rearmed.id()).sent()).isTrue();
+        assertThat(transport.sent).singleElement().satisfies(outbound ->
+                assertThat(outbound.body()).contains(bookingUrl));
+        assertThat(notices.findById(rearmed.id()).orElseThrow().status()).isEqualTo(NoticeStatus.SENT);
+    }
+
+    @Test
     void staleApprovalIsCancelledBeforeUsingTheBookingUrl() {
         grantConsent();
         inboundAt(NOW.minus(Duration.ofMinutes(5)));
@@ -457,7 +483,7 @@ class OperationalNoticeServiceTest {
     }
 
     @Test
-    void aKnownRejectionCanBeRetriedButIsNotTreatedAsSent() {
+    void aKnownRejectionWaitsTheSendTimeoutBeforeRetryAndIsNotTreatedAsSent() {
         grantConsent();
         inboundAt(NOW.minus(Duration.ofMinutes(5)));
         OperationalNotice notice = service.paymentApproved(charge()).orElseThrow();
@@ -468,6 +494,12 @@ class OperationalNoticeServiceTest {
         assertThat(notices.findById(notice.id()).orElseThrow().status())
                 .isEqualTo(NoticeStatus.PENDING);
 
+        NoticeDispatchResult tooSoon = service.dispatch(notice.id());
+        assertThat(tooSoon.sent()).isFalse();
+        assertThat(tooSoon.reason()).isEqualTo(OperationalNoticeService.RETRY_BACKOFF);
+        assertThat(transport.sent).hasSize(1);
+
+        clock.advance(properties.effectiveSendTimeout());
         NoticeDispatchResult retried = service.dispatch(notice.id());
         assertThat(retried.sent()).isTrue();
         assertThat(transport.sent).hasSize(2);

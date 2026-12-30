@@ -86,7 +86,7 @@ class OperatorConversationReadIntegrationTest {
 
     @BeforeEach
     void resetDatabase() {
-        clock.now = Instant.parse("2026-12-23T12:00:00Z");
+        clock.now = Instant.parse("2099-12-23T12:00:00Z");
         for (String collection : new String[]{"reception_conversations", "reception_messages",
                 "reception_human_attendance", "operator_accounts", "operator_sessions",
                 "operator_login_limits"}) {
@@ -98,7 +98,7 @@ class OperatorConversationReadIntegrationTest {
 
     @Test
     void listsOnlyHumanWaitingAndAssumedConversationsWithContextResponsibleAndWaitingCount() throws Exception {
-        Instant base = Instant.parse("2026-12-23T11:00:00Z");
+        Instant base = Instant.parse("2099-12-23T11:00:00Z");
         saveConversation("conv-waiting", "poc:waiting", "HUMAN", "dúvida técnica",
                 "DECOR_INTERIORES", 2, base);
         saveConversation("conv-assumed", "poc:assumed", "HUMAN", "orçamento",
@@ -133,7 +133,7 @@ class OperatorConversationReadIntegrationTest {
                 .andExpect(jsonPath("$.conversations[1].contactId").value("poc:assumed"))
                 .andExpect(jsonPath("$.conversations[1].status").value("ASSUMED"))
                 .andExpect(jsonPath("$.conversations[1].version").value(3))
-                .andExpect(jsonPath("$.conversations[1].assumedAt").value("2026-12-23T11:05:00Z"))
+                .andExpect(jsonPath("$.conversations[1].assumedAt").value("2099-12-23T11:05:00Z"))
                 .andExpect(jsonPath("$.conversations[1].responsible.name").value("Atendente de teste"))
                 .andExpect(jsonPath("$.conversations[1].responsible.maskedReference").value("op_****0001"))
                 .andExpect(jsonPath("$.conversations[2].contactId").value("poc:legacy"))
@@ -153,7 +153,7 @@ class OperatorConversationReadIntegrationTest {
 
     @Test
     void readsOrderedHistoryWithContextVersionForCeoAndAttendant() throws Exception {
-        Instant base = Instant.parse("2026-12-23T11:00:00Z");
+        Instant base = Instant.parse("2099-12-23T11:00:00Z");
         saveConversation("conv-history", "poc:history", "HUMAN", "dúvida técnica",
                 "DECOR_INTERIORES", 5, base.plusSeconds(60));
         saveAttendance("conv-history", ATTENDANT_ID, base.plusSeconds(60), base.plusSeconds(60));
@@ -173,7 +173,7 @@ class OperatorConversationReadIntegrationTest {
                     .andExpect(jsonPath("$.ownership").value("HUMAN"))
                     .andExpect(jsonPath("$.status").value("ASSUMED"))
                     .andExpect(jsonPath("$.version").value(5))
-                    .andExpect(jsonPath("$.assumedAt").value("2026-12-23T11:01:00Z"))
+                    .andExpect(jsonPath("$.assumedAt").value("2099-12-23T11:01:00Z"))
                     .andExpect(jsonPath("$.responsible.name").value("Atendente de teste"))
                     .andExpect(jsonPath("$.conversation.id").value("conv-history"))
                     .andExpect(jsonPath("$.conversation.mode").value("HUMAN"))
@@ -193,7 +193,7 @@ class OperatorConversationReadIntegrationTest {
 
     @Test
     void handlesLegacyRecordsWithoutAuthorAndContactsThatLeftHumanMode() throws Exception {
-        Instant base = Instant.parse("2026-12-23T11:00:00Z");
+        Instant base = Instant.parse("2099-12-23T11:00:00Z");
         saveConversation("conv-legacy", "poc:legacy", "HUMAN", "reforma", "DECOR_REFORMA",
                 1, base);
         saveAttendance("conv-legacy", null, base, base);
@@ -233,7 +233,7 @@ class OperatorConversationReadIntegrationTest {
 
     @Test
     void rejectsMissingExpiredSharedTokenAndDisallowedRoleSessions() throws Exception {
-        Instant base = Instant.parse("2026-12-23T11:00:00Z");
+        Instant base = Instant.parse("2099-12-23T11:00:00Z");
         saveConversation("conv-auth", "poc:auth", "HUMAN", "dúvida técnica",
                 "DECOR_INTERIORES", 1, base);
 
@@ -277,7 +277,7 @@ class OperatorConversationReadIntegrationTest {
     @Test
     void auditsConsultationsFromTheSessionWithoutCopyingContentOrSecrets(CapturedOutput output)
             throws Exception {
-        Instant base = Instant.parse("2026-12-23T11:00:00Z");
+        Instant base = Instant.parse("2099-12-23T11:00:00Z");
         saveConversation("conv-audit", "poc:audit", "HUMAN", "dúvida técnica",
                 "DECOR_INTERIORES", 2, base);
         saveAttendance("conv-audit", ATTENDANT_ID, base, base);
@@ -300,7 +300,7 @@ class OperatorConversationReadIntegrationTest {
                 .contains("operatorId=" + ATTENDANT_ID)
                 .contains("conversationRef=conv-audit")
                 .contains("result=ok")
-                .contains("at=2026-12-23T12:00:00Z")
+                .contains("at=2099-12-23T12:00:00Z")
                 .contains("action=queue")
                 .contains("count=1")
                 .doesNotContain("segredo-do-cliente-123")
@@ -383,7 +383,7 @@ class OperatorConversationReadIntegrationTest {
     }
 
     static final class MutableClock extends Clock {
-        private Instant now = Instant.parse("2026-12-23T12:00:00Z");
+        private Instant now = Instant.parse("2099-12-23T12:00:00Z");
         @Override public ZoneId getZone() { return ZoneOffset.UTC; }
         @Override public Clock withZone(ZoneId zone) { return Clock.fixed(now, zone); }
         @Override public Instant instant() { return now; }

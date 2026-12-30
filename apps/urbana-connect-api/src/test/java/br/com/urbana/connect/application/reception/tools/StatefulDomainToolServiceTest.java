@@ -8,6 +8,7 @@ import br.com.urbana.connect.application.payment.OrderPaymentResult;
 import br.com.urbana.connect.application.payment.PixCheckoutResult;
 import br.com.urbana.connect.application.payment.PixCheckoutService;
 import br.com.urbana.connect.application.reception.CommercialPolicyService;
+import br.com.urbana.connect.application.reception.TestTermsDocuments;
 import br.com.urbana.connect.application.reception.OpenOrderService;
 import br.com.urbana.connect.domain.payment.model.FiscalDataLockedException;
 import br.com.urbana.connect.domain.payment.model.FiscalDataRequiredException;
@@ -72,7 +73,7 @@ class StatefulDomainToolServiceTest {
                 .bindContractingUnit("unit-1", "sala", "message-environment", NOW);
         transcript.messages.put("message-1", message("message-1", "Sou designer"));
         transcript.messages.put("message-2", message("message-2", "Oi"));
-        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+        StatefulDomainToolService tools = new StatefulDomainToolService(TestTermsDocuments.service(),
                 conversations, facts, transcript);
 
         Map<String, Object> supported = tools.execute(DomainToolName.UPDATE_CUSTOMER_FACT, "contact-1",
@@ -97,7 +98,7 @@ class StatefulDomainToolServiceTest {
         conversations.value = ReceptionConversation.start("conversation-1", "contact-1", NOW);
         transcript.messages.put("environment-event", message("environment-event", "Quero contratar para a sala de estar."));
         transcript.messages.put("occupation-event", message("occupation-event", "Sou designer."));
-        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+        StatefulDomainToolService tools = new StatefulDomainToolService(TestTermsDocuments.service(),
                 conversations, facts, transcript);
 
         tools.execute(DomainToolName.UPDATE_CUSTOMER_FACT, "contact-1",
@@ -123,7 +124,7 @@ class StatefulDomainToolServiceTest {
                 message("environment-event", "Quero contratar para a sala de estar."));
         transcript.messages.put("repeat-event",
                 message("repeat-event", "Confirmo que é a sala de estar."));
-        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+        StatefulDomainToolService tools = new StatefulDomainToolService(TestTermsDocuments.service(),
                 conversations, facts, transcript);
 
         tools.execute(DomainToolName.UPDATE_CUSTOMER_FACT, "contact-1",
@@ -142,7 +143,7 @@ class StatefulDomainToolServiceTest {
         conversations.value = ReceptionConversation.start("conversation-1", "contact-1", NOW);
         transcript.messages.put("environment-refusal",
                 message("environment-refusal", "Prefiro não informar o ambiente."));
-        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+        StatefulDomainToolService tools = new StatefulDomainToolService(TestTermsDocuments.service(),
                 conversations, facts, transcript);
 
         Map<String, Object> recorded = tools.execute(DomainToolName.UPDATE_CUSTOMER_FACT, "contact-1",
@@ -162,7 +163,7 @@ class StatefulDomainToolServiceTest {
         MemoryTranscript transcript = new MemoryTranscript();
         conversations.value = ReceptionConversation.start("conversation-1", "contact-1", NOW);
         transcript.messages.put("environment-message", message("environment-message", "Quero decorar a sala."));
-        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+        StatefulDomainToolService tools = new StatefulDomainToolService(TestTermsDocuments.service(),
                 conversations, facts, transcript);
 
         Map<String, Object> recorded = tools.execute(DomainToolName.UPDATE_CUSTOMER_FACT, "contact-1",
@@ -182,7 +183,7 @@ class StatefulDomainToolServiceTest {
         conversations.value = ReceptionConversation.start("contact-1", NOW);
         transcript.messages.put("message-occupation", message("message-occupation", "Não sou designer"));
         transcript.messages.put("message-first-time", message("message-first-time", "Não é a primeira vez"));
-        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+        StatefulDomainToolService tools = new StatefulDomainToolService(TestTermsDocuments.service(),
                 conversations, facts, transcript);
 
         Map<String, Object> occupation = tools.execute(DomainToolName.UPDATE_CUSTOMER_FACT, "contact-1",
@@ -204,7 +205,7 @@ class StatefulDomainToolServiceTest {
         conversations.value = ReceptionConversation.start("contact-1", NOW);
         transcript.messages.put("message-occupation-1", message("message-occupation-1", "Sou designer."));
         transcript.messages.put("message-occupation-2", message("message-occupation-2", "Sou arquiteto."));
-        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+        StatefulDomainToolService tools = new StatefulDomainToolService(TestTermsDocuments.service(),
                 conversations, facts, transcript);
 
         tools.execute(DomainToolName.UPDATE_CUSTOMER_FACT, "contact-1",
@@ -233,7 +234,7 @@ class StatefulDomainToolServiceTest {
         transcript.messages.put("message-pronoun", message("message-pronoun", "Meu pronome é ela/dela."));
         transcript.messages.put("message-occupation", message("message-occupation", "Sou designer."));
 
-        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+        StatefulDomainToolService tools = new StatefulDomainToolService(TestTermsDocuments.service(),
                 conversations, facts, transcript);
 
         tools.execute(DomainToolName.UPDATE_CUSTOMER_FACT, "contact-1",
@@ -261,7 +262,7 @@ class StatefulDomainToolServiceTest {
         transcript.messages.put("message-occupation", message("message-occupation", "Sou designer."));
         transcript.messages.put("message-service", message("message-service", "Quero contratar Decor."));
 
-        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+        StatefulDomainToolService tools = new StatefulDomainToolService(TestTermsDocuments.service(),
                 conversations, facts, transcript);
 
         tools.execute(DomainToolName.UPDATE_CUSTOMER_FACT, "contact-1",
@@ -293,7 +294,7 @@ class StatefulDomainToolServiceTest {
         transcript.messages.put("message-first-yes", message("message-first-yes", "Sim, é a primeira vez."));
         transcript.messages.put("message-first-no", message("message-first-no", "Não, já contratei antes."));
         transcript.messages.put("message-first-unknown", message("message-first-unknown", "Prefiro não informar."));
-        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+        StatefulDomainToolService tools = new StatefulDomainToolService(TestTermsDocuments.service(),
                 conversations, facts, transcript);
 
         tools.execute(DomainToolName.UPDATE_CUSTOMER_FACT, "contact-1",
@@ -324,7 +325,7 @@ class StatefulDomainToolServiceTest {
             conversations.value = ReceptionConversation.start("contact-1", NOW);
             transcript.messages.put("message-yes-" + input,
                     message("message-yes-" + input, "Sim, é a primeira vez."));
-            StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+            StatefulDomainToolService tools = new StatefulDomainToolService(TestTermsDocuments.service(),
                     conversations, facts, transcript);
 
             tools.execute(DomainToolName.UPDATE_CUSTOMER_FACT, "contact-1",
@@ -340,7 +341,7 @@ class StatefulDomainToolServiceTest {
             conversations.value = ReceptionConversation.start("contact-1", NOW);
             transcript.messages.put("message-no-" + input,
                     message("message-no-" + input, "Não, já contratei antes."));
-            StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+            StatefulDomainToolService tools = new StatefulDomainToolService(TestTermsDocuments.service(),
                     conversations, facts, transcript);
 
             tools.execute(DomainToolName.UPDATE_CUSTOMER_FACT, "contact-1",
@@ -363,7 +364,7 @@ class StatefulDomainToolServiceTest {
                 "Prefiro não informar."));
         transcript.messages.put("message-occupation-unknown", message("message-occupation-unknown",
                 "Não quero informar."));
-        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+        StatefulDomainToolService tools = new StatefulDomainToolService(TestTermsDocuments.service(),
                 conversations, facts, transcript);
 
         tools.execute(DomainToolName.UPDATE_CUSTOMER_FACT, "contact-1",
@@ -380,10 +381,68 @@ class StatefulDomainToolServiceTest {
                 .containsExactly("NÃO INFORMADO", "NÃO INFORMADO", "NÃO INFORMADO");
         assertThat(facts.values).extracting(CustomerFact::confidence)
                 .containsOnly(FactConfidence.CONFIRMED);
-        @SuppressWarnings("unchecked")
-        List<String> missing = (List<String>) tools.execute(DomainToolName.GET_CUSTOMER_PROFILE,
+        List<?> missing = (List<?>) tools.execute(DomainToolName.GET_CUSTOMER_PROFILE,
                 "contact-1", Map.of(), context("message-occupation-unknown")).get("missingIcpFields");
         assertThat(missing).isEmpty();
+    }
+
+    @Test
+    void acceptsShortSkipProfilePhrasesAsNotInformedForEveryOptionalField() {
+        for (String phrase : List.of("pular perfil", "pode pular o perfil",
+                "pular todas as perguntas", "recuso responder")) {
+            MemoryConversation conversations = new MemoryConversation();
+            MemoryFacts facts = new MemoryFacts();
+            MemoryTranscript transcript = new MemoryTranscript();
+            conversations.value = ReceptionConversation.start("contact-1", NOW);
+            transcript.messages.put("message-skip", message("message-skip", phrase));
+            StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+                    conversations, facts, transcript);
+
+            for (String type : List.of("PRONOUN_PREFERENCE", "FIRST_TIME_HIRING", "OCCUPATION")) {
+                tools.execute(DomainToolName.UPDATE_CUSTOMER_FACT, "contact-1",
+                        Map.of("factType", type, "value", phrase, "confidence", "CONFIRMED"),
+                        context("message-skip"));
+            }
+
+            assertThat(facts.values)
+                    .extracting(CustomerFact::type, CustomerFact::value, CustomerFact::confidence)
+                    .containsExactlyInAnyOrder(
+                            org.assertj.core.groups.Tuple.tuple("PRONOUN_PREFERENCE", "NÃO INFORMADO", FactConfidence.CONFIRMED),
+                            org.assertj.core.groups.Tuple.tuple("FIRST_TIME_HIRING", "NÃO INFORMADO", FactConfidence.CONFIRMED),
+                            org.assertj.core.groups.Tuple.tuple("OCCUPATION", "NÃO INFORMADO", FactConfidence.CONFIRMED));
+            List<?> missing = (List<?>) tools.execute(DomainToolName.GET_CUSTOMER_PROFILE,
+                    "contact-1", Map.of(), context("message-skip")).get("missingIcpFields");
+            assertThat(missing).isEmpty();
+        }
+    }
+
+    @Test
+    void doesNotTreatSkippingPaymentTermsOrMinorCheckAsAProfileRefusal() {
+        for (String phrase : List.of("pular pagamento", "pular termos",
+                "pular verificação de menor")) {
+            MemoryConversation conversations = new MemoryConversation();
+            MemoryFacts facts = new MemoryFacts();
+            MemoryTranscript transcript = new MemoryTranscript();
+            conversations.value = ReceptionConversation.start("contact-1", NOW);
+            transcript.messages.put("message-non-profile-skip",
+                    message("message-non-profile-skip", phrase));
+            StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+                    conversations, facts, transcript);
+
+            for (String type : List.of("PRONOUN_PREFERENCE", "OCCUPATION")) {
+                Map<String, Object> result = tools.execute(DomainToolName.UPDATE_CUSTOMER_FACT, "contact-1",
+                        Map.of("factType", type, "value", phrase, "confidence", "CONFIRMED"),
+                        context("message-non-profile-skip"));
+                assertThat(result.get("value")).isEqualTo(phrase).isNotEqualTo("NÃO INFORMADO");
+            }
+            assertThatThrownBy(() -> tools.execute(DomainToolName.UPDATE_CUSTOMER_FACT, "contact-1",
+                    Map.of("factType", "FIRST_TIME_HIRING", "value", phrase, "confidence", "CONFIRMED"),
+                    context("message-non-profile-skip")))
+                    .isInstanceOf(DomainToolInvocationUseCase.DomainRejectionException.class);
+            assertThat(facts.values).extracting(CustomerFact::value)
+                    .containsExactly(phrase, phrase)
+                    .doesNotContain("NÃO INFORMADO");
+        }
     }
 
     @Test
@@ -394,7 +453,7 @@ class StatefulDomainToolServiceTest {
         conversations.value = ReceptionConversation.start("contact-1", NOW);
         transcript.messages.put("message-correction", message("message-correction",
                 "Corrigindo: não quero só decoração; quero Decor Pintura para a sala."));
-        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+        StatefulDomainToolService tools = new StatefulDomainToolService(TestTermsDocuments.service(),
                 conversations, facts, transcript);
 
         Map<String, Object> result = tools.execute(DomainToolName.UPDATE_CUSTOMER_FACT, "contact-1",
@@ -409,7 +468,7 @@ class StatefulDomainToolServiceTest {
     void listsOnlyCanonicalServicesWithTheSafeRichCatalogFields() {
         MemoryConversation conversations = new MemoryConversation();
         conversations.value = ReceptionConversation.start("contact-1", NOW);
-        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+        StatefulDomainToolService tools = new StatefulDomainToolService(TestTermsDocuments.service(),
                 conversations, new MemoryFacts(), new MemoryTranscript());
 
         Map<String, Object> result = tools.execute(DomainToolName.LIST_AVAILABLE_SERVICES, "contact-1",
@@ -426,7 +485,7 @@ class StatefulDomainToolServiceTest {
 
     @Test
     void requiresDurableAcceptanceBeforePreparingPayment() {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         MemoryConversation conversations = new MemoryConversation();
         MemoryFacts facts = new MemoryFacts();
         MemoryTranscript transcript = new MemoryTranscript();
@@ -452,7 +511,7 @@ class StatefulDomainToolServiceTest {
 
     @Test
     void rejectsAnUnsupportedPaymentMethodWithACommercialCorrectionWithoutReaskingTerms() {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         MemoryConversation conversations = new MemoryConversation();
         MemoryFacts facts = new MemoryFacts();
         MemoryTranscript transcript = new MemoryTranscript();
@@ -477,7 +536,7 @@ class StatefulDomainToolServiceTest {
 
     @Test
     void reportsMissingPaymentMethodWithoutClassifyingItAsMissingTerms() {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         MemoryConversation conversations = new MemoryConversation();
         ReceptionConversation accepted = policy.acceptTerms(policy.presentTerms(
                 policy.selectService(ReceptionConversation.start("contact-1", NOW), "DECOR", NOW),
@@ -500,7 +559,7 @@ class StatefulDomainToolServiceTest {
 
     @Test
     void reportsServiceMismatchWithoutClassifyingItAsMissingTerms() {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         MemoryConversation conversations = new MemoryConversation();
         ReceptionConversation accepted = policy.acceptTerms(policy.presentTerms(
                 policy.selectService(ReceptionConversation.start("contact-1", NOW), "DECOR_PINTURA", NOW),
@@ -526,7 +585,7 @@ class StatefulDomainToolServiceTest {
 
     @Test
     void acceptsTermsWhenAcceptanceIsEmbeddedInTheInboundPaymentPreference() {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         MemoryConversation conversations = new MemoryConversation();
         MemoryFacts facts = new MemoryFacts();
         MemoryTranscript transcript = new MemoryTranscript();
@@ -549,7 +608,7 @@ class StatefulDomainToolServiceTest {
 
     @Test
     void doesNotReissuePaymentInstructionAfterPaymentWasConfirmed() {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         MemoryConversation conversations = new MemoryConversation();
         AuditedAcceptance audited = auditedAccepted(policy, conversations, "contact-1");
         ReceptionConversation confirmed = policy.approvePaymentProof(
@@ -573,7 +632,7 @@ class StatefulDomainToolServiceTest {
 
     @Test
     void rejectsOkAsInsufficientAcceptanceAndUsesTheStructuredSafeBusinessRejection() {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         MemoryConversation conversations = new MemoryConversation();
         MemoryFacts facts = new MemoryFacts();
         MemoryTranscript transcript = new MemoryTranscript();
@@ -600,7 +659,7 @@ class StatefulDomainToolServiceTest {
     @Test
     void acceptsTheTwoApprovedExplicitTermsPhrasesWithTheDecorAlias() {
         for (String acceptance : List.of("aceito os termos", "concordo com os termos")) {
-            CommercialPolicyService policy = new CommercialPolicyService();
+            CommercialPolicyService policy = TestTermsDocuments.service();
             MemoryConversation conversations = new MemoryConversation();
             MemoryFacts facts = new MemoryFacts();
             MemoryTranscript transcript = new MemoryTranscript();
@@ -621,7 +680,7 @@ class StatefulDomainToolServiceTest {
 
     @Test
     void rejectsAnExplicitTermsRefusalEvenWhenItContainsTheWordConcordo() {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         MemoryConversation conversations = new MemoryConversation();
         MemoryFacts facts = new MemoryFacts();
         MemoryTranscript transcript = new MemoryTranscript();
@@ -648,7 +707,7 @@ class StatefulDomainToolServiceTest {
 
     @Test
     void persistsServiceSelectionBeforeTermsSoVersionedTransitionsDoNotSkipARevision() {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         MemoryConversation conversations = new MemoryConversation();
         MemoryFacts facts = new MemoryFacts();
         MemoryTranscript transcript = new MemoryTranscript();
@@ -673,7 +732,7 @@ class StatefulDomainToolServiceTest {
         MemoryTranscript transcript = new MemoryTranscript();
         conversations.value = ReceptionConversation.start("contact-1", NOW)
                 .requestHumanHandoff("cliente pediu uma pessoa", NOW);
-        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+        StatefulDomainToolService tools = new StatefulDomainToolService(TestTermsDocuments.service(),
                 conversations, facts, transcript);
 
         assertThatThrownBy(() -> tools.execute(DomainToolName.UPDATE_CUSTOMER_FACT, "contact-1",
@@ -698,7 +757,7 @@ class StatefulDomainToolServiceTest {
         MemoryTranscript transcript = new MemoryTranscript();
         conversations.value = ReceptionConversation.start("conversation-1", "contact-1", NOW)
                 .bindContractingUnit("unit-1", "sala", "message-environment", NOW);
-        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+        StatefulDomainToolService tools = new StatefulDomainToolService(TestTermsDocuments.service(),
                 conversations, facts, transcript);
 
         Map<String, Object> first = tools.execute(DomainToolName.REQUEST_HUMAN_HANDOFF, "contact-1",
@@ -720,8 +779,56 @@ class StatefulDomainToolServiceTest {
     }
 
     @Test
+    void editorialMinutaTermsRejectPreparationWithHandoffGuidance() {
+        CommercialPolicyService policy = new CommercialPolicyService("http://localhost:3000");
+        MemoryConversation conversations = new MemoryConversation();
+        MemoryFacts facts = new MemoryFacts();
+        MemoryTranscript transcript = new MemoryTranscript();
+        conversations.value = ReceptionConversation.start("contact-1", NOW)
+                .bindContractingUnit("unit-1", "sala", "message-environment", NOW);
+        StatefulDomainToolService tools = new StatefulDomainToolService(policy, conversations, facts,
+                transcript);
+
+        assertThatThrownBy(() -> tools.execute(DomainToolName.PREPARE_TERMS, "contact-1",
+                Map.of("serviceType", "DECOR_PINTURA"), context("message-terms")))
+                .isInstanceOf(DomainToolInvocationUseCase.DomainRejectionException.class)
+                .satisfies(error -> {
+                    var rejection = (DomainToolInvocationUseCase.DomainRejectionException) error;
+                    assertThat(rejection.code()).isEqualTo("TERMS_PENDING_APPROVAL");
+                    assertThat(rejection.nextAction()).isEqualTo("WAIT_OR_HANDOFF");
+                    assertThat(rejection.customerMessage())
+                            .contains("revisão", "contrato definitivo");
+                });
+        assertThat(conversations.value.termsStatus()).isEqualTo(TermsStatus.NOT_PRESENTED);
+        assertThat(conversations.value.paymentStatus()).isEqualTo(PaymentStatus.NOT_STARTED);
+    }
+
+    @Test
+    void externalCatalogTermsWithoutExplicitApprovalRejectSafelyBeforePresentation() {
+        CommercialPolicyService policy = new CommercialPolicyService();
+        MemoryConversation conversations = new MemoryConversation();
+        conversations.value = ReceptionConversation.start("contact-1", NOW)
+                .bindContractingUnit("unit-1", "sala", "message-environment", NOW);
+        StatefulDomainToolService tools = new StatefulDomainToolService(policy, conversations,
+                new MemoryFacts(), new MemoryTranscript());
+
+        assertThatThrownBy(() -> tools.execute(DomainToolName.PREPARE_TERMS, "contact-1",
+                Map.of("serviceType", "DECOR_PINTURA"), context("message-terms")))
+                .isInstanceOf(DomainToolInvocationUseCase.DomainRejectionException.class)
+                .satisfies(error -> {
+                    var rejection = (DomainToolInvocationUseCase.DomainRejectionException) error;
+                    assertThat(rejection.code()).isEqualTo("TERMS_PENDING_APPROVAL");
+                    assertThat(rejection.nextAction()).isEqualTo("WAIT_OR_HANDOFF");
+                    assertThat(rejection.customerMessage())
+                            .contains("revisão", "contrato definitivo");
+                });
+        assertThat(conversations.value.termsStatus()).isEqualTo(TermsStatus.NOT_PRESENTED);
+        assertThat(conversations.value.paymentStatus()).isEqualTo(PaymentStatus.NOT_STARTED);
+    }
+
+    @Test
     void prepareTermsKeepsTheCommercialResultAndRecordsOneOpaqueIcpSkipObservation() {
-        CommercialPolicyService policy = spy(new CommercialPolicyService());
+        CommercialPolicyService policy = spy(TestTermsDocuments.service());
         doReturn(List.of("PRONOUN_PREFERENCE", "FIRST_TIME_HIRING", "OCCUPATION"))
                 .when(policy).missingIcpFields(anyCollection(), eq(NOW));
         MemoryConversation conversations = new MemoryConversation();
@@ -761,7 +868,7 @@ class StatefulDomainToolServiceTest {
         MemoryIcpObservations observations = new MemoryIcpObservations();
         MemoryHandoffNotifications notifications = new MemoryHandoffNotifications();
         conversations.value = ReceptionConversation.start("conversation-1", "contact-1", NOW);
-        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+        StatefulDomainToolService tools = new StatefulDomainToolService(TestTermsDocuments.service(),
                 conversations, facts, transcript, observations, notifications);
 
         Map<String, Object> first = tools.execute(DomainToolName.REQUEST_HUMAN_HANDOFF, "contact-1",
@@ -785,7 +892,7 @@ class StatefulDomainToolServiceTest {
         MemoryFacts facts = new MemoryFacts();
         MemoryTranscript transcript = new MemoryTranscript();
         conversations.value = ReceptionConversation.start("conversation-1", "contact-1", NOW);
-        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+        StatefulDomainToolService tools = new StatefulDomainToolService(TestTermsDocuments.service(),
                 conversations, facts, transcript);
 
         Map<String, Object> recorded = tools.execute(DomainToolName.UPDATE_CUSTOMER_FACT, "contact-1",
@@ -805,7 +912,7 @@ class StatefulDomainToolServiceTest {
 
     @Test
     void requiresTheBackendExecutionContextAndValidContactForStatefulTools() {
-        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+        StatefulDomainToolService tools = new StatefulDomainToolService(TestTermsDocuments.service(),
                 new MemoryConversation(), new MemoryFacts());
         ToolExecutionContext context = context("message");
         Map<String, Object> noArguments = Map.of();
@@ -827,7 +934,7 @@ class StatefulDomainToolServiceTest {
         MemoryTranscript transcript = new MemoryTranscript();
         conversations.value = ReceptionConversation.start("conversation-1", "contact-1", NOW);
         transcript.messages.put("message-service", message("message-service", "Quero Decor."));
-        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+        StatefulDomainToolService tools = new StatefulDomainToolService(TestTermsDocuments.service(),
                 conversations, facts, transcript);
 
         tools.execute(DomainToolName.UPDATE_CUSTOMER_FACT, "contact-1",
@@ -856,7 +963,7 @@ class StatefulDomainToolServiceTest {
         MemoryConversation conversations = new MemoryConversation();
         MemoryFacts facts = new MemoryFacts();
         conversations.value = ReceptionConversation.start("contact-1", NOW);
-        StatefulDomainToolService noTranscript = new StatefulDomainToolService(new CommercialPolicyService(),
+        StatefulDomainToolService noTranscript = new StatefulDomainToolService(TestTermsDocuments.service(),
                 conversations, facts);
 
         Map<String, Object> unsupported = noTranscript.execute(DomainToolName.UPDATE_CUSTOMER_FACT, "contact-1",
@@ -869,7 +976,7 @@ class StatefulDomainToolServiceTest {
 
         MemoryTranscript transcript = new MemoryTranscript();
         transcript.messages.put("message-service-alias", message("message-service-alias", "Quero contratar Decor."));
-        StatefulDomainToolService withTranscript = new StatefulDomainToolService(new CommercialPolicyService(),
+        StatefulDomainToolService withTranscript = new StatefulDomainToolService(TestTermsDocuments.service(),
                 conversations, facts, transcript);
         Map<String, Object> service = withTranscript.execute(DomainToolName.UPDATE_CUSTOMER_FACT, "contact-1",
                 Map.of("factType", "SELECTED_SERVICE", "value", "Decor", "confidence", "CONFIRMED"),
@@ -886,7 +993,7 @@ class StatefulDomainToolServiceTest {
         conversations.value = ReceptionConversation.start("contact-1", NOW);
         transcript.messages.put("message-prefix", message("message-prefix", "Quero contratar para o salao."));
         transcript.messages.put("message-exact", message("message-exact", "Quero contratar para a sala."));
-        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+        StatefulDomainToolService tools = new StatefulDomainToolService(TestTermsDocuments.service(),
                 conversations, facts, transcript);
 
         Map<String, Object> prefix = tools.execute(DomainToolName.UPDATE_CUSTOMER_FACT, "contact-1",
@@ -903,7 +1010,7 @@ class StatefulDomainToolServiceTest {
 
     @Test
     void returnsStablePaymentResultsForPreparedProofAndRejectedStates() {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         for (PaymentStatus status : List.of(PaymentStatus.PREPARED, PaymentStatus.PROOF_RECEIVED,
                 PaymentStatus.REJECTED, PaymentStatus.CONFIRMED)) {
             MemoryConversation conversations = new MemoryConversation();
@@ -955,7 +1062,7 @@ class StatefulDomainToolServiceTest {
 
     @Test
     void keepsTermsTransitionSafeWhenDeclinedOrOptionalObservabilityFails() {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         MemoryConversation conversations = new MemoryConversation();
         MemoryFacts facts = new MemoryFacts();
         MemoryTranscript transcript = new MemoryTranscript();
@@ -978,7 +1085,7 @@ class StatefulDomainToolServiceTest {
 
     @Test
     void leavesTheNoticeChoiceOutOfTheTermsResult() {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         MemoryConversation conversations = new MemoryConversation();
         conversations.value = ReceptionConversation.start("contact-1", NOW)
                 .bindContractingUnit("unit-1", "sala", "message-environment", NOW)
@@ -996,7 +1103,7 @@ class StatefulDomainToolServiceTest {
 
     @Test
     void delegatesPixPreparationToTheServerOwnedCheckoutAndAwaitsProviderConfirmation() {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         MemoryConversation conversations = new MemoryConversation();
         AuditedAcceptance audited = auditedAccepted(policy, conversations, "contact-1");
         StatefulDomainToolService tools = new StatefulDomainToolService(policy, conversations,
@@ -1020,14 +1127,14 @@ class StatefulDomainToolServiceTest {
                 .containsEntry("amount", "400.00")
                 .doesNotContainKey("instruction");
         assertThat((String) result.get("customerMessage"))
-                .contains("confirmação é automática")
+                .contains("confirmação é automática", "ficha do ambiente (briefing)")
                 .doesNotContain("comprovante");
         verify(checkout).createOrResume(any(ReceptionConversation.class), eq("PIX"), any(Instant.class));
     }
 
     @Test
     void delegatesCardPreparationToTheHostedCheckoutAndReturnsOnlyTheProviderLink() {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         MemoryConversation conversations = new MemoryConversation();
         AuditedAcceptance audited = auditedAccepted(policy, conversations, "contact-1");
         StatefulDomainToolService tools = new StatefulDomainToolService(policy, conversations,
@@ -1056,6 +1163,7 @@ class StatefulDomainToolServiceTest {
         assertThat((String) result.get("customerMessage"))
                 .contains("cartão")
                 .contains("confirmação é automática")
+                .contains("ficha do ambiente (briefing)")
                 .doesNotContain("comprovante")
                 .doesNotContain("Pix");
         verify(checkout).createOrResume(any(ReceptionConversation.class), eq("CARD"), any(Instant.class));
@@ -1063,7 +1171,7 @@ class StatefulDomainToolServiceTest {
 
     @Test
     void mapsAnUnavailablePixProviderToASafeCommercialRejection() {
-        CommercialPolicyService policy = new CommercialPolicyService();
+        CommercialPolicyService policy = TestTermsDocuments.service();
         MemoryConversation conversations = new MemoryConversation();
         AuditedAcceptance audited = auditedAccepted(policy, conversations, "contact-1");
         StatefulDomainToolService tools = new StatefulDomainToolService(policy, conversations,
@@ -1087,7 +1195,7 @@ class StatefulDomainToolServiceTest {
     void rejectsOrderPaymentWithoutAPaymentMethodBeforeReadingTheOrder() {
         MemoryConversation conversations = new MemoryConversation();
         conversations.value = ReceptionConversation.start("conversation-1", "contact-1", NOW);
-        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+        StatefulDomainToolService tools = new StatefulDomainToolService(TestTermsDocuments.service(),
                 conversations, new MemoryFacts(), new MemoryTranscript());
 
         DomainToolInvocationUseCase.DomainRejectionException rejection = assertThrows(
@@ -1155,7 +1263,7 @@ class StatefulDomainToolServiceTest {
                         orderView(List.of(orderItem(2, false)), false, 2), 2,
                         "https://connect.test/termos/2",
                         "Antes de pagar, preciso do seu aceite dos termos do item 2.", true, null));
-        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+        StatefulDomainToolService tools = new StatefulDomainToolService(TestTermsDocuments.service(),
                 conversations, new MemoryFacts(), new MemoryTranscript());
         tools.setOpenOrderService(orders);
 
@@ -1178,7 +1286,7 @@ class StatefulDomainToolServiceTest {
                 new IllegalStateException("charge already released"));
         assertThat(alreadyReleased.code()).isEqualTo("PAYMENT_ALREADY_CONFIRMED");
         assertThat(alreadyReleased.nextAction()).isEqualTo("NONE");
-        assertThat(alreadyReleased.customerMessage()).contains("briefings estão liberados");
+        assertThat(alreadyReleased.customerMessage()).contains("fichas do ambiente (briefing) estão liberadas");
 
         DomainToolInvocationUseCase.DomainRejectionException review = orderPaymentRejectionFor(
                 new IllegalStateException("joint charge requires human review before continuing"));
@@ -1203,7 +1311,7 @@ class StatefulDomainToolServiceTest {
     void rejectsOpenMinorConsentWhenTheServiceIsUnavailable() {
         MemoryConversation conversations = new MemoryConversation();
         conversations.value = ReceptionConversation.start("conversation-1", "contact-1", NOW);
-        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+        StatefulDomainToolService tools = new StatefulDomainToolService(TestTermsDocuments.service(),
                 conversations, new MemoryFacts(), new MemoryTranscript());
 
         DomainToolInvocationUseCase.DomainRejectionException rejection = assertThrows(
@@ -1229,7 +1337,7 @@ class StatefulDomainToolServiceTest {
                 .thenReturn(new MinorConsentService.OpenResult(request, "raw-token",
                         "/consentimento-menores/raw", "https://connect.test/consentimento-menores/raw",
                         "654321"));
-        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+        StatefulDomainToolService tools = new StatefulDomainToolService(TestTermsDocuments.service(),
                 conversations, new MemoryFacts(), new MemoryTranscript());
         tools.setOpenOrderService(orders);
         tools.setMinorConsentService(minorConsent);
@@ -1301,7 +1409,7 @@ class StatefulDomainToolServiceTest {
         MemoryConversation conversations = new MemoryConversation();
         conversations.value = ReceptionConversation.start("conversation-1", "contact-1", NOW);
         StatefulDomainToolService withoutOrders = new StatefulDomainToolService(
-                new CommercialPolicyService(), conversations, new MemoryFacts(), new MemoryTranscript());
+                TestTermsDocuments.service(), conversations, new MemoryFacts(), new MemoryTranscript());
         DomainToolInvocationUseCase.DomainRejectionException unavailable = assertThrows(
                 DomainToolInvocationUseCase.DomainRejectionException.class,
                 () -> withoutOrders.execute(DomainToolName.GET_OPEN_ORDER, "contact-1", Map.of(),
@@ -1316,7 +1424,7 @@ class StatefulDomainToolServiceTest {
         conversations.value = ReceptionConversation.start("conversation-1", "contact-1", NOW);
         transcript.messages.put("message-service",
                 message("message-service", "Quero o serviço Decor Interiores."));
-        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+        StatefulDomainToolService tools = new StatefulDomainToolService(TestTermsDocuments.service(),
                 conversations, new MemoryFacts(), transcript);
 
         DomainToolInvocationUseCase.DomainRejectionException withoutService = assertThrows(
@@ -1367,7 +1475,7 @@ class StatefulDomainToolServiceTest {
                         "message-new-purchase", "quarto"));
         when(orders.addItem(eq("contact-1"), eq(item), eq("NEW_CONTRACT"), any(Instant.class)))
                 .thenReturn(newOrder);
-        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+        StatefulDomainToolService tools = new StatefulDomainToolService(TestTermsDocuments.service(),
                 conversations, new MemoryFacts(), transcript);
         tools.setOpenOrderService(orders);
 
@@ -1404,7 +1512,7 @@ class StatefulDomainToolServiceTest {
                         "message-second-turn", "quarto"));
         when(orders.addItem(eq("contact-1"), eq(item), eq("ADD_TO_OPEN_ORDER"), any(Instant.class)))
                 .thenReturn(order);
-        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+        StatefulDomainToolService tools = new StatefulDomainToolService(TestTermsDocuments.service(),
                 conversations, new MemoryFacts(), transcript);
         tools.setOpenOrderService(orders);
 
@@ -1420,7 +1528,7 @@ class StatefulDomainToolServiceTest {
     void requiresAnItemNumberAndAnExplicitChangeToChangeAnOrderItem() {
         MemoryConversation conversations = new MemoryConversation();
         conversations.value = ReceptionConversation.start("conversation-1", "contact-1", NOW);
-        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+        StatefulDomainToolService tools = new StatefulDomainToolService(TestTermsDocuments.service(),
                 conversations, new MemoryFacts(), new MemoryTranscript());
 
         DomainToolInvocationUseCase.DomainRejectionException withoutItemNumber = assertThrows(
@@ -1477,7 +1585,8 @@ class StatefulDomainToolServiceTest {
         audits.acceptIfPresented("presentation-1", "event-accept", "message-accept", "Aceito",
                 accepted.version(), NOW.plusSeconds(2));
         conversations.value = accepted;
-        return new AuditedAcceptance(accepted, new br.com.urbana.connect.application.reception.TermsAcceptanceUseCase(audits));
+        return new AuditedAcceptance(accepted,
+                new br.com.urbana.connect.application.reception.TermsAcceptanceUseCase(audits, policy.termsPolicy()));
     }
 
     private static DomainToolInvocationUseCase.DomainRejectionException orderPaymentRejectionFor(
@@ -1486,7 +1595,7 @@ class StatefulDomainToolServiceTest {
         conversations.value = ReceptionConversation.start("conversation-1", "contact-1", NOW);
         OpenOrderService orders = mock(OpenOrderService.class);
         when(orders.preparePayment(eq("contact-1"), eq("PIX"), any(Instant.class))).thenThrow(failure);
-        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+        StatefulDomainToolService tools = new StatefulDomainToolService(TestTermsDocuments.service(),
                 conversations, new MemoryFacts(), new MemoryTranscript());
         tools.setOpenOrderService(orders);
         return assertThrows(DomainToolInvocationUseCase.DomainRejectionException.class,
@@ -1502,7 +1611,7 @@ class StatefulDomainToolServiceTest {
                 .thenReturn(new OpenOrderService.PaymentOutcome(payment.status(),
                         orderView(List.of(orderItem(1, true)), true, null), null, null,
                         "Pagamento gerado para o resumo aprovado.", false, payment));
-        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+        StatefulDomainToolService tools = new StatefulDomainToolService(TestTermsDocuments.service(),
                 conversations, new MemoryFacts(), new MemoryTranscript());
         tools.setOpenOrderService(orders);
         return tools.execute(DomainToolName.PREPARE_ORDER_PAYMENT, "contact-1",
@@ -1525,7 +1634,7 @@ class StatefulDomainToolServiceTest {
         OpenOrderService orders = mock(OpenOrderService.class);
         when(orders.consult("contact-1")).thenReturn(
                 new OpenOrderService.Consultation(view, OpenOrderService.OrderState.OPEN));
-        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+        StatefulDomainToolService tools = new StatefulDomainToolService(TestTermsDocuments.service(),
                 conversations, new MemoryFacts(), new MemoryTranscript());
         tools.setOpenOrderService(orders);
         return tools.execute(DomainToolName.GET_OPEN_ORDER, "contact-1", Map.of(),
@@ -1536,7 +1645,7 @@ class StatefulDomainToolServiceTest {
             FiscalFormService forms) {
         MemoryConversation conversations = new MemoryConversation();
         conversations.value = ReceptionConversation.start("conversation-1", "contact-1", NOW);
-        StatefulDomainToolService tools = new StatefulDomainToolService(new CommercialPolicyService(),
+        StatefulDomainToolService tools = new StatefulDomainToolService(TestTermsDocuments.service(),
                 conversations, new MemoryFacts(), new MemoryTranscript());
         if (forms != null) {
             tools.setFiscalFormService(forms);

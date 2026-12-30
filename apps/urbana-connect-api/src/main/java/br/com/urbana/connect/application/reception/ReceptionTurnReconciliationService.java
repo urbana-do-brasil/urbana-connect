@@ -1,5 +1,6 @@
 package br.com.urbana.connect.application.reception;
 
+import br.com.urbana.connect.application.notice.NoticePreferenceService;
 import br.com.urbana.connect.application.reception.tools.StatefulDomainToolService;
 import br.com.urbana.connect.application.funds.AiFundsHandoff;
 import br.com.urbana.connect.domain.reception.model.AgentNextAction;
@@ -44,6 +45,7 @@ public final class ReceptionTurnReconciliationService {
     private final CommercialPolicyService policy;
     private final TermsAcceptanceUseCase termsAcceptance;
     private final DomainToolInvocationGateway invocations;
+    private final NoticePreferenceService noticePreferences;
     private final HermesAgentOutputParser parser = new HermesAgentOutputParser();
 
     public ReceptionTurnReconciliationService(HermesSessionService hermes,
@@ -51,7 +53,7 @@ public final class ReceptionTurnReconciliationService {
                                               ReceptionTranscriptGateway transcript,
                                               ReceptionTurnGateway turns,
                                               Clock clock) {
-        this(hermes, conversations, transcript, turns, clock, new Dependencies(null, null, null, null));
+        this(hermes, conversations, transcript, turns, clock, new Dependencies(null, null, null, null, null));
     }
 
     public ReceptionTurnReconciliationService(HermesSessionService hermes,
@@ -60,7 +62,7 @@ public final class ReceptionTurnReconciliationService {
                                               ReceptionTurnGateway turns,
                                               Clock clock,
                                               ActiveTurnLeaseService leases) {
-        this(hermes, conversations, transcript, turns, clock, new Dependencies(leases, null, null, null));
+        this(hermes, conversations, transcript, turns, clock, new Dependencies(leases, null, null, null, null));
     }
 
     public ReceptionTurnReconciliationService(HermesSessionService hermes,
@@ -79,12 +81,21 @@ public final class ReceptionTurnReconciliationService {
         this.policy = configured.policy();
         this.termsAcceptance = configured.termsAcceptance();
         this.invocations = configured.invocations();
+        this.noticePreferences = configured.noticePreferences();
     }
 
     public record Dependencies(ActiveTurnLeaseService leases,
                                CommercialPolicyService policy,
                                TermsAcceptanceUseCase termsAcceptance,
-                               DomainToolInvocationGateway invocations) {
+                               DomainToolInvocationGateway invocations,
+                               NoticePreferenceService noticePreferences) {
+        /** Compatibility constructor for callers without the optional notice offer service. */
+        public Dependencies(ActiveTurnLeaseService leases,
+                            CommercialPolicyService policy,
+                            TermsAcceptanceUseCase termsAcceptance,
+                            DomainToolInvocationGateway invocations) {
+            this(leases, policy, termsAcceptance, invocations, null);
+        }
     }
 
     public Optional<String> reconcile(String turnOrEventId) {
@@ -159,11 +170,21 @@ public final class ReceptionTurnReconciliationService {
             return Optional.empty();
         }
         AgentOutput safeOutput = reconcileOutput(output, conversation);
-        Optional<DomainToolInvocation> terms = invocations == null || conversation.termsStatus() != TermsStatus.PRESENTED
+        Optional<DomainToolInvocation> terms = invocations == null
                 ? Optional.empty() : TermsPresentationResources.latest(invocations.findByTurnId(turn.id()));
         String quoted = TermsPresentationResources.withQuote(
                 terms.isPresent() ? terms.get().resultPayload() : null, safeOutput.message());
         String customerMessage = ensureInitialPresentation(conversation, quoted);
+        if (noticePreferences != null) {
+            if (noticeOfferForTurn(conversation, terms, customerMessage)) {
+                customerMessage = NoticePreferenceService.withOffer(customerMessage);
+            } else if (termsDisclosedThisTurn(terms, customerMessage)) {
+                // A repeated terms turn must not leave a bare notice question
+                // written without the reply commands; keep the stricter check
+                // above only for recording an actually delivered offer.
+                customerMessage = NoticePreferenceService.withoutOffer(customerMessage);
+            }
+        }
         safeOutput = new AgentOutput(customerMessage, safeOutput.nextAction(), safeOutput.handoffReason());
         if (hasNewerInbound(conversation, turn)) {
             turns.save(turn.failSafeToRetry("STALE_INBOUND_BEFORE_RECONCILIATION", clock.instant()));
@@ -213,7 +234,7 @@ public final class ReceptionTurnReconciliationService {
                             + "cada ambiente contratado e envie o comprovante por aqui.",
                     AgentNextAction.AWAIT_PAYMENT_PROOF);
             case AWAITING_PROVIDER -> new AgentOutput(
-                    "O Pix já foi gerado. A confirmação é automática; o briefing será liberado após o "
+                    "O Pix já foi gerado. A confirmação é automática; a ficha do ambiente (briefing) será liberada após o "
                             + "pagamento integral da cobrança.",
                     AgentNextAction.AWAIT_PAYMENT_CONFIRMATION);
             case NOT_STARTED, REJECTED -> new AgentOutput(
@@ -262,16 +283,56 @@ public final class ReceptionTurnReconciliationService {
         if (!TermsPresentationResources.disclosed(payload, conversation.selectedService(), outbound.text())) {
             return conversation;
         }
+        String version;
+        try {
+            version = termsAcceptance.requireApprovedVersion(conversation.selectedService(), resource);
+        } catch (TermsApprovalPendingException pending) {
+            return conversation;
+        }
         String presentationId = "terms:" + conversation.id() + ":" + conversation.contractingUnitId()
                 + ":" + invocation.get().id();
         TermsConsentAudit audit = new TermsConsentAudit(presentationId, conversation.id(), conversation.contactId(),
                 turn.id(), conversation.contractingUnitId(), conversation.environmentLabel(),
                 conversation.environmentSourceMessageId(), conversation.selectedService(), resource,
-                TermsPresentationResources.version(resource),
+                version,
                 invocation.get().id(), outbound.id(), outbound.createdAt(), null, null, null, null, outbound.createdAt(),
                 TermsConsentStatus.PRESENTED, conversation.version(), null);
         termsAcceptance.recordPresentation(audit);
-        return conversations.save(conversation.activateTermsConsent(presentationId, outbound.createdAt()));
+        ReceptionConversation activated = conversations.save(
+                conversation.activateTermsConsent(presentationId, outbound.createdAt()));
+        if (noticePreferences != null && NoticePreferenceService.containsOffer(outbound.text())) {
+            try {
+                noticePreferences.offer(conversation.contactId(), conversation.contractingUnitId(),
+                        conversation.id(), presentationId, outbound.id(), outbound.createdAt());
+            } catch (RuntimeException ignored) {
+                // The terms evidence remains authoritative; a missing offer can
+                // be presented again later, never inferred as permission.
+            }
+        }
+        return activated;
+    }
+
+    private boolean noticeOfferForTurn(ReceptionConversation conversation,
+                                       Optional<DomainToolInvocation> terms,
+                                       String message) {
+        if (conversation.termsStatus() != TermsStatus.PRESENTED
+                || conversation.activeTermsConsentId() != null
+                || conversation.contractingUnitId() == null) {
+            return false;
+        }
+        return termsDisclosedThisTurn(terms, message)
+                && noticePreferences.find(conversation.contactId(), conversation.contractingUnitId()).isEmpty();
+    }
+
+    private boolean termsDisclosedThisTurn(Optional<DomainToolInvocation> terms, String message) {
+        if (message == null) {
+            return false;
+        }
+        return terms
+                .map(DomainToolInvocation::resultPayload)
+                .map(TermsPresentationResources::resource)
+                .filter(message::contains)
+                .isPresent();
     }
 
     private AgentOutput parseSafely(String content) {

@@ -20,6 +20,10 @@ public interface UnitSchedulingHandoffGateway {
 
     List<UnitSchedulingHandoff> findByArchitectId(String architectId);
 
+    default List<UnitSchedulingHandoff> findByContactId(String contactId) {
+        return List.of();
+    }
+
     List<UnitSchedulingHandoff> findQueued();
 
     default List<UnitSchedulingHandoff> findSent() {

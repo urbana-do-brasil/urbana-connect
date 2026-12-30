@@ -147,6 +147,22 @@ public record ReceptionTurn(
                 attempt + 1, null, false, historyCheckpoint, version + 1, AgentUsage.empty(), null, null);
     }
 
+    /** Rebinds a live turn to the replacement session before its first dispatch/checkpoint. */
+    public ReceptionTurn rebindSession(String sessionId, String checkpoint) {
+        require(sessionId, "sessionId");
+        if (sessionId.equals(hermesSessionId) && Objects.equals(checkpoint, historyCheckpoint)) {
+            return this;
+        }
+        return new ReceptionTurn(id, correlationId, contactId, sessionId, inboundMessageIds,
+                status, acceptedAt, startedAt, finishedAt, attempt, failureClass, retryAllowed,
+                checkpoint, version + 1, usage, failureCode, output);
+    }
+
+    /** Rebinds a live turn after a successful session rotation, preserving its checkpoint. */
+    public ReceptionTurn rebindSession(String sessionId) {
+        return rebindSession(sessionId, historyCheckpoint);
+    }
+
     public ReceptionTurn blockByHuman(Instant now) {
         Objects.requireNonNull(now, "now");
         if (isTerminal()) {

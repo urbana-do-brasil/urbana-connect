@@ -86,7 +86,7 @@ class ReceptionFailureRecoveryTest {
         ReceptionOrchestrator orchestrator = new ReceptionOrchestrator(
                 new HermesSessionService(sessions, links, Clock.fixed(NOW, ZoneOffset.UTC)),
                 conversations, mock(CustomerFactGateway.class), transcript, turns,
-                new CommercialPolicyService(), new ReceptionTurnCoordinator(), Clock.fixed(NOW, ZoneOffset.UTC));
+                TestTermsDocuments.service(), new ReceptionTurnCoordinator(), Clock.fixed(NOW, ZoneOffset.UTC));
 
         ReceptionOrchestrator.TurnReceipt receipt = orchestrator.process(
                 new InboundConversationEvent("failure-1", "poc:ana",

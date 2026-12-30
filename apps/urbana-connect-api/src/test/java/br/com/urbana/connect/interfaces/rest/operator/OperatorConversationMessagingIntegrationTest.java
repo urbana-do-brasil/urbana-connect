@@ -831,7 +831,7 @@ class OperatorConversationMessagingIntegrationTest extends OperatorConversationM
                 .contains("operatorId=" + ATTENDANT_A_ID)
                 .contains("conversationRef=conv-audit-id-001")
                 .contains("conversationRef=conv-audit-closed-002")
-                .contains("at=2026-12-23T12:00:00Z")
+                .contains("at=2099-12-23T12:00:00Z")
                 .contains("result=ok")
                 .contains("result=duplicate")
                 .contains("result=idempotency_conflict")

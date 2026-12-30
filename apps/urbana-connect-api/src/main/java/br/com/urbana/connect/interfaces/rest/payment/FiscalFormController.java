@@ -47,8 +47,15 @@ public class FiscalFormController {
 
     @GetMapping(value = "/{token}", produces = "text/html;charset=UTF-8")
     public ResponseEntity<ClassPathResource> page(@PathVariable String token) {
-        service.view(token);
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+        HttpStatus status = HttpStatus.OK;
+        try {
+            service.view(token);
+        } catch (IllegalStateException unavailable) {
+            // Render the same private page so the browser shows the friendly
+            // unavailable state instead of raw JSON; the page never receives order data.
+            status = HttpStatus.GONE;
+        }
+        return ResponseEntity.status(status).cacheControl(CacheControl.noStore())
                 .header("Referrer-Policy", "no-referrer")
                 .header("X-Content-Type-Options", "nosniff")
                 .header("X-Robots-Tag", "noindex, nofollow")

@@ -22,6 +22,7 @@ public class ActiveTurnLeaseService {
     private final ActiveTurnLeaseGateway gateway;
     private final Clock clock;
     private final Duration ttl;
+    private final ThreadLocal<AtomicReference<ActiveTurnLease>> currentLeaseScope = new ThreadLocal<>();
 
     public ActiveTurnLeaseService(ActiveTurnLeaseGateway gateway) {
         this(gateway, Clock.systemUTC(), Duration.ofSeconds(60));
@@ -105,6 +106,23 @@ public class ActiveTurnLeaseService {
                 clock.instant(), ttl);
     }
 
+    /** Transfers the lease owned by the current withLease scope to a replacement session. */
+    public ActiveTurnLease transferCurrent(String sessionId) {
+        AtomicReference<ActiveTurnLease> reference = currentLeaseScope.get();
+        if (reference == null) {
+            throw new IllegalStateException("no lease is owned by the current call");
+        }
+        ActiveTurnLease lease = reference.get();
+        if (lease == null || sessionId == null || sessionId.isBlank()
+                || sessionId.equals(lease.hermesSessionId())) {
+            return lease;
+        }
+        ActiveTurnLease transferred = gateway.transfer(
+                lease.hermesSessionId(), sessionId, lease.turnId(), clock.instant());
+        reference.set(transferred);
+        return transferred;
+    }
+
     /** Releases a gate only after the reconciler has persisted a canonical result. */
     public void releaseForReconciliation(String sessionId, String turnId) {
         try {
@@ -124,6 +142,7 @@ public class ActiveTurnLeaseService {
                            List<String> sourceMessageIds, Supplier<T> action) {
         ActiveTurnLease lease = acquire(sessionId, turnId, contactId, sourceMessageId, sourceMessageIds);
         AtomicReference<ActiveTurnLease> currentLease = new AtomicReference<>(lease);
+        currentLeaseScope.set(currentLease);
         ScheduledExecutorService heartbeatExecutor = newHeartbeatExecutor();
         ScheduledFuture<?> heartbeatTask = scheduleHeartbeat(heartbeatExecutor, currentLease);
         Throwable actionFailure = null;
@@ -137,14 +156,26 @@ public class ActiveTurnLeaseService {
                 // still be running. Keeping the gate prevents a second turn on
                 // this session from racing the unknown first result.
                 retainForReconciliation = true;
+                ActiveTurnLease retained = currentLease.get();
+                if (failure instanceof HermesSessionService.RecoveredChatFailureException recovered
+                        && !retained.hermesSessionId().equals(recovered.sessionId())) {
+                    try {
+                        retained = gateway.transfer(retained.hermesSessionId(), recovered.sessionId(),
+                                retained.turnId(), clock.instant());
+                        currentLease.set(retained);
+                    } catch (RuntimeException transferFailure) {
+                        failure.addSuppressed(transferFailure);
+                    }
+                }
                 try {
-                    holdForReconciliation(lease);
+                    holdForReconciliation(retained);
                 } catch (RuntimeException holdFailure) {
                     failure.addSuppressed(holdFailure);
                 }
             }
             throw failure;
         } finally {
+            currentLeaseScope.remove();
             stopHeartbeat(heartbeatExecutor, heartbeatTask);
             if (!retainForReconciliation) {
                 try {
@@ -208,6 +239,11 @@ public class ActiveTurnLeaseService {
     private static boolean isAmbiguousHermesFailure(Throwable failure) {
         Throwable current = failure;
         while (current != null) {
+            if (current instanceof HermesSessionService.SessionRecoveryException) {
+                // No customer chat was dispatched, even when session creation
+                // timed out ambiguously; the lease must not stay held.
+                return false;
+            }
             if (current instanceof HttpHermesSessionsGateway.HermesSessionsException exception
                     && exception.phase() == HttpHermesSessionsGateway.HermesFailurePhase.POST_DISPATCH_AMBIGUOUS) {
                 return true;

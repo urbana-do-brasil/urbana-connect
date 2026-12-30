@@ -5,6 +5,10 @@ import br.com.urbana.connect.application.notice.NoticePreferenceService;
 import br.com.urbana.connect.application.payment.BriefingLinkDeliveryService;
 import br.com.urbana.connect.application.payment.BriefingLinkRequestDetector;
 import br.com.urbana.connect.application.reception.tools.StatefulDomainToolService;
+import br.com.urbana.connect.application.scheduling.SchedulingHandoffLookup;
+import br.com.urbana.connect.application.scheduling.SchedulingHandoffService;
+import br.com.urbana.connect.application.scheduling.SchedulingQueryDetector;
+import br.com.urbana.connect.application.scheduling.SchedulingQueryResponder;
 import br.com.urbana.connect.application.funds.AiFundsGate;
 import br.com.urbana.connect.application.funds.AiFundsHandoff;
 import br.com.urbana.connect.domain.reception.model.AgentNextAction;
@@ -33,6 +37,7 @@ import br.com.urbana.connect.domain.reception.model.DomainToolInvocationStatus;
 import br.com.urbana.connect.domain.reception.model.DomainToolName;
 import br.com.urbana.connect.domain.reception.port.out.CustomerFactGateway;
 import br.com.urbana.connect.domain.reception.port.out.DomainToolInvocationGateway;
+import br.com.urbana.connect.domain.reception.port.out.ContractingOrderGateway;
 import br.com.urbana.connect.domain.reception.port.out.HermesResumeGateway;
 import br.com.urbana.connect.domain.reception.port.out.HermesSessionsGateway;
 import br.com.urbana.connect.domain.reception.port.out.HandoffConfirmationGateway;
@@ -89,11 +94,11 @@ public final class ReceptionOrchestrator {
     private static final String SAFE_PAYMENT_PROOF_MESSAGE =
             "O pagamento está preparado. No link da POC, que é uma simulação, considere 1 serviço para cada ambiente contratado. Depois do pagamento, envie o comprovante por aqui.";
     private static final String BRIEFING_LINK_REISSUED_REDACTED =
-            "Reenviei o link do briefing nesta conversa. O acesso continua exigindo a confirmação pelo WhatsApp desta contratação.";
+            "Reenviei o link da ficha do ambiente (briefing) nesta conversa. O acesso continua exigindo a confirmação pelo WhatsApp desta contratação.";
     private static final String SAFE_PAYMENT_PROOF_HANDOFF_MESSAGE =
             StatefulDomainToolService.PAYMENT_PROOF_HANDOFF_ACK;
     private static final String SAFE_PAYMENT_PROVIDER_MESSAGE =
-            "O Pix já foi gerado. A confirmação é automática; o briefing será liberado após o pagamento integral da cobrança.";
+            "O Pix já foi gerado. A confirmação é automática; a ficha do ambiente (briefing) será liberada após o pagamento integral da cobrança.";
     private static final String SAFE_COMMERCIAL_RECOVERY_MESSAGE =
             "Não consigo confirmar essa etapa com segurança. Posso te orientar sobre o próximo passo?";
     private static final ObjectMapper RESUME_JSON = new ObjectMapper()
@@ -123,6 +128,8 @@ public final class ReceptionOrchestrator {
     private AiFundsGate aiFunds;
     private NoticePreferenceService noticePreferences;
     private BriefingLinkDeliveryService briefingLinks;
+    private SchedulingHandoffLookup schedulingHandoffs;
+    private ContractingOrderGateway contractingOrders;
     private PrivateLinkDelivery privateLinks;
     private final Map<String, NonProspectPolicy.State> nonProspectStates = new ConcurrentHashMap<>();
     private final Map<String, LongAdder> hermesChatCallsByContact = new ConcurrentHashMap<>();
@@ -238,6 +245,16 @@ public final class ReceptionOrchestrator {
     /** Optional additive wiring for a reactive, non-billed briefing locator reissue. */
     public void setBriefingLinkDeliveryService(BriefingLinkDeliveryService briefingLinks) {
         this.briefingLinks = briefingLinks;
+    }
+
+    /** Optional additive read-only lookup for durable scheduling state. */
+    public void setSchedulingHandoffLookup(SchedulingHandoffLookup schedulingHandoffs) {
+        this.schedulingHandoffs = schedulingHandoffs;
+    }
+
+    /** Optional additive read used to keep chat queries inside the current purchase. */
+    public void setContractingOrderGateway(ContractingOrderGateway contractingOrders) {
+        this.contractingOrders = contractingOrders;
     }
 
     public void setPrivateLinkDelivery(PrivateLinkDelivery privateLinks) {
@@ -1047,7 +1064,7 @@ public final class ReceptionOrchestrator {
                     () -> runTurn(List.of(event), conversation, activeRetryTurn));
         } catch (RuntimeException exception) {
             recordLeaseBlockIfApplicable(exception, activeRetryTurn);
-            return failedTurn(List.of(event), conversation, retryTurn, exception);
+            return handleTurnFailure(List.of(event), conversation, activeRetryTurn, exception);
         }
     }
 
@@ -1055,8 +1072,10 @@ public final class ReceptionOrchestrator {
         try {
             return hermes.resolve(contactId);
         } catch (HermesSessionsException failure) {
-            // No chat has been sent. Only retry a rejected connection or session conflict.
-            if (!failure.retryAllowed() || (failure.status() != 0 && failure.status() != 409)
+            // No chat has been sent. Retry once a rejected connection or a
+            // session title/id conflict (Hermes uses 400 invalid_title and 409).
+            if (!failure.retryAllowed()
+                    || (failure.status() != 0 && failure.status() != 400 && failure.status() != 409)
                     || conversations.findByContactId(contactId).orElseThrow().isHuman()
                     || !paidInferenceAllowed()) {
                 throw failure;
@@ -1074,7 +1093,7 @@ public final class ReceptionOrchestrator {
     }
 
     private TurnReceipt sessionUnavailable(InboundConversationEvent last, ReceptionTurn turn,
-                                           HermesSessionsException failure) {
+                                           RuntimeException failure) {
         ReceptionConversation current = conversations.findByContactId(last.contactId()).orElseThrow();
         if (current.isHuman()) {
             return blockForExistingHuman(turn, last.eventId());
@@ -1082,9 +1101,13 @@ public final class ReceptionOrchestrator {
         if (!paidInferenceAllowed()) {
             return blockRunningTurnForAiFunds(turn, last.eventId());
         }
-        // An ambiguous create may have left an empty session, never a chat to reconcile.
+        // A failed session resolution/recovery can leave an empty session,
+        // never a chat to reconcile. No automated message was dispatched.
         LOGGER.warn("reception_session_unavailable correlationId={} phase={} status={}",
-                turn.correlationId(), failure.phase(), failure.status());
+                turn.correlationId(),
+                failure instanceof HermesSessionsException hermesFailure
+                        ? hermesFailure.phase() : failure.getClass().getSimpleName(),
+                failure instanceof HermesSessionsException hermesFailure ? hermesFailure.status() : 0);
         AgentOutput output = new AgentOutput(
                 "Não consegui iniciar o atendimento. Por favor, reenvie sua mensagem por aqui em alguns instantes.",
                 AgentNextAction.AWAIT_CUSTOMER);
@@ -1130,7 +1153,7 @@ public final class ReceptionOrchestrator {
                     () -> runTurn(events, conversation, activeTurn));
         } catch (RuntimeException exception) {
             recordLeaseBlockIfApplicable(exception, activeTurn);
-            return failedTurn(events, conversation, turn, exception);
+            return handleTurnFailure(events, conversation, activeTurn, exception);
         }
     }
 
@@ -1163,6 +1186,39 @@ public final class ReceptionOrchestrator {
         turns.save(completed);
         metrics.recordTurn(completed);
         return new TurnReceipt(last.eventId(), correlationId, TurnStatus.COMPLETED, decision.output(), null);
+    }
+
+    private List<SchedulingHandoffService.SchedulingHandoffView> currentPurchaseHandoffs(
+            String contactId, ReceptionConversation conversation) {
+        if (schedulingHandoffs == null) {
+            return List.of();
+        }
+        List<SchedulingHandoffService.SchedulingHandoffView> views =
+                schedulingHandoffs.handoffsFor(contactId, conversation.id());
+        if (views == null || views.isEmpty()) {
+            return views == null ? List.of() : views;
+        }
+        if (contractingOrders != null) {
+            Optional<br.com.urbana.connect.domain.reception.model.ContractingOrder> currentOrder =
+                    contractingOrders.findByConversationId(conversation.id());
+            if (currentOrder.isPresent()) {
+                var currentUnits = currentOrder.orElseThrow().items().stream()
+                        .map(item -> item.contractingUnitId())
+                        .collect(java.util.stream.Collectors.toSet());
+                return views.stream()
+                        .filter(Objects::nonNull)
+                        .filter(view -> currentUnits.contains(view.contractingUnitId()))
+                        .toList();
+            }
+        }
+        String currentUnitId = conversation.contractingUnitId();
+        if (currentUnitId != null && !currentUnitId.isBlank()) {
+            return views.stream()
+                    .filter(Objects::nonNull)
+                    .filter(view -> currentUnitId.equals(view.contractingUnitId()))
+                    .toList();
+        }
+        return views;
     }
 
     private TurnReceipt runTurn(List<InboundConversationEvent> events, ReceptionConversation initial,
@@ -1223,17 +1279,22 @@ public final class ReceptionOrchestrator {
                 .filter(text -> text != null && !text.isBlank())
                 .reduce((left, right) -> left + "\n" + right).orElse("");
         if (briefingLinks != null && BriefingLinkRequestDetector.matches(inboundText)) {
-            Optional<String> reissued;
+            BriefingLinkDeliveryService.ReissueResult reissued = null;
             try {
-                reissued = briefingLinks.reissueCurrentLink(first.contactId(), last.occurredAt());
+                reissued = briefingLinks.reissueRequestedLink(
+                        first.contactId(), inboundText, last.occurredAt());
             } catch (RuntimeException unavailable) {
                 LOGGER.warn("briefing_link_reissue_failed contact={} reason={}",
                         first.contactId(), unavailable.getClass().getSimpleName());
-                reissued = Optional.empty();
             }
-            if (reissued.isPresent()) {
+            if (reissued != null
+                    && reissued.outcome()
+                    == BriefingLinkDeliveryService.ReissueResult.Outcome.REISSUED
+                    && reissued.linkOptional().isPresent()) {
+                String link = reissued.linkOptional().orElseThrow();
                 if (privateLinks != null) {
-                    privateLinks.showBriefingInSimulator(initial, reissued.orElseThrow());
+                    privateLinks.showBriefingInSimulator(initial, reissued.unitId(),
+                            reissued.environmentLabel(), link);
                 }
                 // The durable transcript and turn keep only a redacted marker;
                 // the locator exists only in the channel-bound receipt.
@@ -1244,13 +1305,48 @@ public final class ReceptionOrchestrator {
                 ReceptionTurn completed = turn.complete(AgentUsage.empty(), clock.instant(), stored);
                 turns.save(completed);
                 metrics.recordTurn(completed);
+                String label = reissued.environmentLabel();
+                String labelSuffix = label == null || label.isBlank() ? "" : " — " + label;
                 AgentOutput channel = new AgentOutput(
-                        "Aqui está o link do seu briefing: " + reissued.orElseThrow()
+                        "Aqui está o link da sua ficha do ambiente (briefing)"
+                                + labelSuffix + ": " + link
                                 + "\nO acesso continua exigindo a confirmação pelo WhatsApp desta contratação.",
                         AgentNextAction.AWAIT_CUSTOMER);
                 return new TurnReceipt(last.eventId(), turn.correlationId(),
                         TurnStatus.COMPLETED, channel, null);
             }
+            if (reissued != null) {
+                String message = briefingReissueMessage(reissued);
+                appendOutbound(initial, last.eventId() + ":briefing-status",
+                        turn.correlationId(), message);
+                AgentOutput output = new AgentOutput(message, AgentNextAction.AWAIT_CUSTOMER);
+                ReceptionTurn completed = turn.complete(AgentUsage.empty(), clock.instant(), output);
+                turns.save(completed);
+                metrics.recordTurn(completed);
+                return new TurnReceipt(last.eventId(), turn.correlationId(),
+                        TurnStatus.COMPLETED, output, null);
+            }
+        }
+        if (schedulingHandoffs != null && SchedulingQueryDetector.matches(inboundText)) {
+            var handoffViews = currentPurchaseHandoffs(first.contactId(), initial);
+            var reply = SchedulingQueryResponder.respond(handoffViews, inboundText);
+            if (privateLinks != null) {
+                for (var confirmed : SchedulingQueryResponder.confirmedLinks(handoffViews, inboundText)) {
+                    privateLinks.showSchedulingInSimulator(initial, confirmed.unitLabel(),
+                            confirmed.bookingUrl());
+                }
+            }
+            appendOutbound(initial, last.eventId() + ":scheduling-query",
+                    turn.correlationId(), reply.storedMessage());
+            AgentOutput stored = new AgentOutput(reply.storedMessage(),
+                    AgentNextAction.AWAIT_CUSTOMER);
+            ReceptionTurn completed = turn.complete(AgentUsage.empty(), clock.instant(), stored);
+            turns.save(completed);
+            metrics.recordTurn(completed);
+            AgentOutput channel = new AgentOutput(reply.channelMessage(),
+                    AgentNextAction.AWAIT_CUSTOMER);
+            return new TurnReceipt(last.eventId(), turn.correlationId(),
+                    TurnStatus.COMPLETED, channel, null);
         }
         ReceptionConversation beforeChat = initial;
         Optional<InboundConversationEvent> interactiveSelection = events.stream()
@@ -1307,6 +1403,7 @@ public final class ReceptionOrchestrator {
         hermesChatCallsByContact.computeIfAbsent(first.contactId(), ignored -> new LongAdder()).increment();
         HermesSessionsGateway.HermesChatResult chat = chatWithDelayTracking(first.contactId(),
                 new HermesSessionsGateway.HermesChatRequest(input, images, null, null, null), turn);
+        turn = rebindTurnIfSessionChanged(turn, chat.effectiveSessionId());
         ReceptionConversation canonical = conversations.findByContactId(first.contactId()).orElse(beforeChat);
         // An inbound message cannot accept terms that Hermes has only just
         // prepared in this same turn.  Only the pre-chat checkpoint above may
@@ -1333,6 +1430,18 @@ public final class ReceptionOrchestrator {
         // a customer-safe checkpoint instead of becoming an application
         // failure or exposing an internal rejection.
         AgentOutput candidate = parser.parse(chat.content());
+        if (schedulingHandoffs != null
+                && SchedulingQueryDetector.claimsLinkSent(candidate.message())) {
+            var handoffViews = currentPurchaseHandoffs(first.contactId(), canonical);
+            boolean confirmed = !handoffViews.isEmpty()
+                    && handoffViews.stream().allMatch(view ->
+                    view.handoffReady() || view.sentAt() != null);
+            if (!confirmed) {
+                candidate = new AgentOutput(
+                        SchedulingQueryResponder.respond(handoffViews, inboundText).storedMessage(),
+                        AgentNextAction.AWAIT_CUSTOMER);
+            }
+        }
         AgentOutput output;
         try {
             output = policy.reconcileOutput(candidate, canonical);
@@ -1351,9 +1460,15 @@ public final class ReceptionOrchestrator {
         String quoted = TermsPresentationResources.withQuote(
                 terms.isPresent() ? terms.get().resultPayload() : null, output.message());
         String customerMessage = ensureInitialPresentation(canonical, quoted);
-        if (noticePreferences != null && noticeOfferForTurn(canonical, ledger, customerMessage)
-                && !NoticePreferenceService.containsOffer(customerMessage)) {
-            customerMessage = customerMessage + "\n\n" + NoticePreferenceService.OFFER_TEXT;
+        if (noticePreferences != null) {
+            if (noticeOfferForTurn(canonical, ledger, customerMessage)) {
+                customerMessage = NoticePreferenceService.withOffer(customerMessage);
+            } else if (termsDisclosedThisTurn(ledger, customerMessage)) {
+                // A repeated terms turn after the order was already offered
+                // must not ask the notice question again, even when the model
+                // wrote only a bare question without the reply commands.
+                customerMessage = NoticePreferenceService.withoutOffer(customerMessage);
+            }
         }
         output = new AgentOutput(customerMessage, output.nextAction());
         if (hasNewerInboundThan(canonical, last)) {
@@ -1421,7 +1536,15 @@ public final class ReceptionOrchestrator {
                 },
                 thresholdNanos, TimeUnit.NANOSECONDS);
         try {
-            return hermes.chat(contactId, request);
+            if (leases == null) {
+                return hermes.chat(contactId, request, () ->
+                        paidInferenceAllowed() && conversations.findByContactId(contactId)
+                                .map(conversation -> !conversation.isHuman()).orElse(false));
+            }
+            return hermes.chat(contactId, request, () ->
+                    paidInferenceAllowed() && conversations.findByContactId(contactId)
+                            .map(conversation -> !conversation.isHuman()).orElse(false),
+                    leases::transferCurrent);
         } finally {
             chatFinished.set(true);
             if (!delayedRecorded.get()
@@ -1481,6 +1604,43 @@ public final class ReceptionOrchestrator {
                         selection.occurredAt())));
         facts.save(CustomerFact.confirmed(contactId, "SELECTED_SERVICE", serviceType,
                 selection.eventId(), selection.occurredAt()));
+    }
+
+    private TurnReceipt handleTurnFailure(List<InboundConversationEvent> events,
+                                          ReceptionConversation conversation,
+                                          ReceptionTurn turn,
+                                          RuntimeException exception) {
+        ReceptionTurn current = turns.findById(turn.id()).orElse(turn);
+        if (exception instanceof HermesSessionService.SessionRecoveryException) {
+            return sessionUnavailable(events.getLast(), current, exception);
+        }
+        if (exception instanceof HermesSessionService.RecoveredChatFailureException recovered) {
+            if (!current.isTerminal()) {
+                ReceptionTurn rebound = current.rebindSession(recovered.sessionId(), recovered.historyCheckpoint());
+                if (rebound != current) {
+                    ReceptionTurn saved = turns.save(rebound);
+                    current = saved == null ? rebound : saved;
+                }
+            }
+            return failedTurn(events, conversation, current, recovered.failure());
+        }
+        return failedTurn(events, conversation, current, exception);
+    }
+
+    private ReceptionTurn rebindTurnIfSessionChanged(ReceptionTurn turn, String sessionId) {
+        if (sessionId == null || sessionId.isBlank() || sessionId.equals(turn.hermesSessionId())) {
+            return turn;
+        }
+        ReceptionTurn current = turns.findById(turn.id()).orElse(turn);
+        if (current.isTerminal() || current.status() == ReceptionTurnStatus.RECONCILING) {
+            return current;
+        }
+        ReceptionTurn rebound = current.rebindSession(sessionId);
+        if (rebound == current) {
+            return current;
+        }
+        ReceptionTurn saved = turns.save(rebound);
+        return saved == null ? rebound : saved;
     }
 
     private TurnReceipt failedTurn(List<InboundConversationEvent> events,
@@ -1608,6 +1768,121 @@ public final class ReceptionOrchestrator {
                 || normalized.contains("unavailable");
     }
 
+    private static String briefingReissueMessage(
+            BriefingLinkDeliveryService.ReissueResult result) {
+        String label = result.environmentLabel();
+        String target = label == null || label.isBlank() ? "" : " de " + label;
+        return switch (result.outcome()) {
+            case CLARIFICATION_REQUIRED -> briefingClarificationMessage(result);
+            case UNKNOWN_UNIT -> briefingUnknownUnitMessage(result);
+            case PAYMENT_PENDING -> "A ficha do ambiente (briefing)" + target
+                    + " ainda não foi liberada. Ela fica disponível após a confirmação do pagamento.";
+            case PAYMENT_UNDER_REVIEW -> "O pagamento" + target
+                    + " está em conferência. A ficha do ambiente (briefing) será liberada após a confirmação.";
+            case NOT_RELEASED -> "A ficha do ambiente (briefing)" + target
+                    + " ainda não está disponível. A contratação desse ambiente ainda não foi concluída.";
+            case UNAVAILABLE -> "Não é possível reenviar a ficha do ambiente (briefing)" + target
+                    + " no momento.";
+            case NO_BRIEFING -> "Ainda não há uma ficha do ambiente (briefing) liberada para reenvio "
+                    + "nesta conversa.";
+            case REISSUED -> "";
+        };
+    }
+
+    private static String briefingClarificationMessage(
+            BriefingLinkDeliveryService.ReissueResult result) {
+        List<String> released = result.options();
+        List<String> pending = result.pendingOptions();
+        StringBuilder message = new StringBuilder();
+        if (released.size() > 1) {
+            message.append("Você tem mais de uma ficha do ambiente (briefing) liberada: ")
+                    .append(joinPortuguese(released)).append(". ");
+        } else if (released.size() == 1) {
+            message.append("Encontrei mais de uma ficha do ambiente (briefing) para ")
+                    .append(released.getFirst()).append(". ");
+        } else {
+            message.append("Encontrei mais de uma contratação com esse nome. ");
+        }
+        String pendingSentence = pendingOptionsSentence(pending);
+        if (!pendingSentence.isEmpty()) {
+            message.append(pendingSentence).append(" ");
+        }
+        if (!released.isEmpty()) {
+            boolean needsService = released.stream().anyMatch(option -> option.contains(" ("));
+            message.append("Qual delas você quer receber? Responda com o ambiente");
+            if (needsService) {
+                message.append(", o serviço");
+            }
+            message.append(" e a expressão “link da ficha do ambiente”, por exemplo: ")
+                    .append(exampleBriefingRequest(released.getFirst())).append(".");
+        } else {
+            message.append("Qual delas você quer consultar? Responda com o ambiente, o serviço "
+                    + "e a expressão “link da ficha do ambiente”.");
+        }
+        return message.toString();
+    }
+
+    private static String briefingUnknownUnitMessage(
+            BriefingLinkDeliveryService.ReissueResult result) {
+        List<String> released = result.options();
+        List<String> pending = result.pendingOptions();
+        StringBuilder message = new StringBuilder(
+                "Não encontrei uma ficha do ambiente (briefing) para esse ambiente ou serviço.");
+        if (!released.isEmpty()) {
+            message.append(" Você tem ficha do ambiente (briefing) liberada para ")
+                    .append(joinPortuguese(released)).append(".");
+        }
+        String pendingSentence = pendingOptionsSentence(pending);
+        if (!pendingSentence.isEmpty()) {
+            message.append(" ").append(pendingSentence);
+        }
+        if (!released.isEmpty()) {
+            boolean needsService = released.stream().anyMatch(option -> option.contains(" ("));
+            message.append(" Para receber, responda com o ambiente");
+            if (needsService) {
+                message.append(", o serviço");
+            }
+            message.append(" e a expressão “link da ficha do ambiente”, por exemplo: ")
+                    .append(exampleBriefingRequest(released.getFirst())).append(".");
+        } else {
+            message.append(" Confira o ambiente ou o serviço e tente novamente.");
+        }
+        return message.toString();
+    }
+
+    private static String pendingOptionsSentence(List<String> pending) {
+        if (pending.isEmpty()) {
+            return "";
+        }
+        if (pending.size() == 1) {
+            return "A ficha do ambiente (briefing) de " + pending.getFirst()
+                    + " ainda aguarda a confirmação do pagamento.";
+        }
+        return "As fichas do ambiente (briefing) de " + joinPortuguese(pending)
+                + " ainda aguardam a confirmação do pagamento.";
+    }
+
+    private static String exampleBriefingRequest(String option) {
+        int separator = option.indexOf(" (");
+        if (separator > 0 && option.endsWith(")")) {
+            String environment = option.substring(0, separator);
+            String service = option.substring(separator + 2, option.length() - 1);
+            return "link da ficha do ambiente para " + environment + " com " + service;
+        }
+        return "link da ficha do ambiente para " + option;
+    }
+
+    private static String joinPortuguese(List<String> values) {
+        if (values.size() == 1) {
+            return values.getFirst();
+        }
+        if (values.size() == 2) {
+            return values.get(0) + " e " + values.get(1);
+        }
+        return String.join(", ", values.subList(0, values.size() - 1))
+                + " e " + values.getLast();
+    }
+
     private ReceptionMessage appendOutbound(ReceptionConversation conversation, String eventId,
                                 String correlationId, String text) {
         ReceptionMessage message = new ReceptionMessage(UUID.randomUUID().toString(),
@@ -1623,14 +1898,23 @@ public final class ReceptionOrchestrator {
                                        String message) {
         if (conversation.termsStatus() != TermsStatus.PRESENTED
                 || conversation.activeTermsConsentId() != null
-                || conversation.contractingUnitId() == null
-                || message == null) {
+                || conversation.contractingUnitId() == null) {
+            return false;
+        }
+        return termsDisclosedThisTurn(ledger, message)
+                && noticePreferences.find(conversation.contactId(), conversation.contractingUnitId()).isEmpty();
+    }
+
+    private boolean termsDisclosedThisTurn(
+            List<br.com.urbana.connect.domain.reception.model.DomainToolInvocation> ledger,
+            String message) {
+        if (message == null) {
             return false;
         }
         return TermsPresentationResources.latest(ledger)
                 .map(invocation -> TermsPresentationResources.resource(invocation.resultPayload()))
                 .filter(message::contains)
-                .isPresent() && noticePreferences.find(conversation.contactId(), conversation.contractingUnitId()).isEmpty();
+                .isPresent();
     }
 
     private ReceptionConversation recordTermsPresentationIfNeeded(ReceptionConversation conversation,
@@ -1648,12 +1932,18 @@ public final class ReceptionOrchestrator {
         if (!TermsPresentationResources.disclosed(payload, conversation.selectedService(), outbound.text())) {
             return conversation;
         }
+        String version;
+        try {
+            version = termsAcceptance.requireApprovedVersion(conversation.selectedService(), resource);
+        } catch (TermsApprovalPendingException pending) {
+            return conversation;
+        }
         String presentationId = "terms:" + conversation.id() + ":" + conversation.contractingUnitId()
                 + ":" + invocation.get().id();
         TermsConsentAudit audit = new TermsConsentAudit(presentationId, conversation.id(), conversation.contactId(),
                 turn.id(), conversation.contractingUnitId(), conversation.environmentLabel(),
                 conversation.environmentSourceMessageId(), conversation.selectedService(), resource,
-                TermsPresentationResources.version(resource),
+                version,
                 invocation.get().id(), outbound.id(), outbound.createdAt(), null, null, null, null, outbound.createdAt(),
                 TermsConsentStatus.PRESENTED, conversation.version(), null);
         termsAcceptance.recordPresentation(audit);

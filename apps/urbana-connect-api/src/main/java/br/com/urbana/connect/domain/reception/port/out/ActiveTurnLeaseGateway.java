@@ -18,6 +18,13 @@ public interface ActiveTurnLeaseGateway {
 
     ActiveTurnLease revoke(String sessionId, String turnId, Instant now);
 
+    /**
+     * Moves an active or reconciling lease to a replacement Hermes session
+     * before dispatch, preserving turn and claim bindings. Fails closed when
+     * the original lease is not found or the target already has a live lease.
+     */
+    ActiveTurnLease transfer(String fromSessionId, String toSessionId, String turnId, Instant now);
+
     default ActiveTurnLease revoke(String sessionId, String turnId, String claimToken, Instant now) {
         return revoke(sessionId, turnId, now);
     }

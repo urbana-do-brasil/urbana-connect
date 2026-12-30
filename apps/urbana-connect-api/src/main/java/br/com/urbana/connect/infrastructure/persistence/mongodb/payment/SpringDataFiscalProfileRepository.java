@@ -13,11 +13,19 @@ public interface SpringDataFiscalProfileRepository extends MongoRepository<Fisca
 
     boolean existsByIdAndReviewPendingTrue(String id);
 
+    boolean existsByIdAndReviewedAtNotNull(String id);
+
+    Optional<FiscalProfileDocument> findByIdAndReviewedAtNotNull(String id);
+
     List<FiscalProfileDocument> findByReviewPendingTrueOrderByCreatedAtAsc();
 
     @Query("{'_id': ?0, 'asaasCustomerId': null}")
     @Update("{'$set': {'reviewPending': true}}")
     long flagReview(String id);
+
+    @Query("{'_id': ?0, 'asaasCustomerId': ?1, 'reviewedAt': null}")
+    @Update("{'$set': {'asaasCustomerId': null, 'reviewPending': true, 'updatedAt': ?2}}")
+    long reopenReview(String id, String expectedCustomerId, java.time.Instant now);
 
     @Query("{'_id': ?0}")
     @Update("{'$set': {'phone': ?1, 'updatedAt': ?2}}")
